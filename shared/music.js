@@ -11,27 +11,18 @@
 // Cello, Contrabass -- with each part's single keyswitch artifact at
 // note 0 dropped).
 //
-// Track selection: decided once per browsing session (same "decided once,
-// stays fixed for the session" convention this project already uses
-// elsewhere, e.g. level15's color-sequence solution), not per level --
-// picking a fresh random track on every level would mean the score
-// restarting and possibly changing theme entirely at every win/next,
-// which would read as broken continuity rather than music. The choice is
-// stored in sessionStorage alongside the playback position, so every
-// level in the same tab keeps playing the SAME theme, picking back up
-// from the same position, exactly like the single-theme version did.
-//
-// Continuity across levels: each level is a full page load, not an SPA, so
-// there's no in-memory way to "keep playing" across a navigation. Instead,
-// the current song position is written to sessionStorage the moment a level
-// is won (before the player even clicks Restart/Next), and every level
-// reads it back on its own unlock gesture — sessionStorage survives page
-// loads in the same tab but clears with the tab, so a fresh browsing
-// session naturally starts the score over from the top (and re-rolls
-// which theme plays).
+// Track selection: re-rolled fresh (50/50) on every level's own load, each
+// starting its picked track from the top. An earlier version of this
+// persisted one track (and the playback position) across the whole
+// browsing tab via sessionStorage for a single continuous score -- but
+// that meant whichever track got picked the FIRST time a tab loaded any
+// level was the only one that tab would ever hear, since normal play
+// (reloading, clicking Next Level) reuses the same tab. That read as "the
+// second track never plays" even though the random pick itself was
+// working correctly. Re-rolling per level trades away that seamless
+// cross-level continuity for actually hearing both themes in a normal
+// playthrough, which is the tradeoff that was asked for here.
 const Music = (() => {
-  const STORAGE_KEY = "mazeMusicPositionSec";
-  const TRACK_KEY = "mazeMusicTrackIndex";
   const TRACKS = [
     (typeof MUSIC_DATA !== "undefined") ? MUSIC_DATA : null,
     (typeof MUSIC_DATA_2 !== "undefined") ? MUSIC_DATA_2 : null,
@@ -56,28 +47,14 @@ const Music = (() => {
   let masterGain = null;
   let started = false;
   let stopped = true;
-  let playStartCtxTime = 0; // ctx.currentTime when the current offset began playing
-  let playStartOffset = 0;  // song-seconds (mod duration) at that moment
+  let playStartCtxTime = 0; // ctx.currentTime when the current track began playing
   let noteIdx = 0;
   let loopOffset = 0;       // multiples of duration added to notes[i][0] once looped
   let schedulerTimer = null;
-  let currentTrack = null;  // MUSIC_DATA or MUSIC_DATA_2, picked once in start()
+  let currentTrack = null;  // MUSIC_DATA or MUSIC_DATA_2, picked fresh every start()
 
-  // Which track this session uses -- persisted so every level in the same
-  // tab agrees, picked fresh (and re-persisted) only when nothing's stored
-  // yet for this session.
   function pickTrackIndex() {
-    if (TRACKS.length <= 1) return 0;
-    try {
-      const raw = sessionStorage.getItem(TRACK_KEY);
-      if (raw !== null) {
-        const idx = parseInt(raw, 10);
-        if (idx >= 0 && idx < TRACKS.length) return idx;
-      }
-    } catch (e) { /* sessionStorage unavailable -- fall through to a fresh pick */ }
-    const idx = Math.floor(Math.random() * TRACKS.length);
-    try { sessionStorage.setItem(TRACK_KEY, String(idx)); } catch (e) { /* ignore */ }
-    return idx;
+    return Math.floor(Math.random() * TRACKS.length);
   }
 
   function noteFreq(midi) {
@@ -148,26 +125,16 @@ const Music = (() => {
     osc2.stop(stopAt);
   }
 
-  function findStartIndex(offset) {
-    const notes = currentTrack.notes;
-    let lo = 0, hi = notes.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (notes[mid][0] < offset) lo = mid + 1; else hi = mid;
-    }
-    return lo % notes.length;
-  }
-
   function schedulerTick() {
     if (stopped) return;
     const notes = currentTrack.notes;
-    const nowElapsed = playStartOffset + (ctx.currentTime - playStartCtxTime);
+    const nowElapsed = ctx.currentTime - playStartCtxTime;
     let guard = 0;
     while (guard++ < 500) {
       const n = notes[noteIdx];
       const absStart = n[0] + loopOffset;
       if (absStart > nowElapsed + LOOKAHEAD) break;
-      const t = playStartCtxTime + (absStart - playStartOffset);
+      const t = playStartCtxTime + absStart;
       if (t >= ctx.currentTime - 0.02) scheduleNote(n, Math.max(t, ctx.currentTime));
       noteIdx++;
       if (noteIdx >= notes.length) {
@@ -175,11 +142,6 @@ const Music = (() => {
         loopOffset += currentTrack.duration;
       }
     }
-  }
-
-  function currentSongPosition() {
-    const elapsed = playStartOffset + (ctx.currentTime - playStartCtxTime);
-    return elapsed % currentTrack.duration;
   }
 
   function ensureContext() {
@@ -191,8 +153,7 @@ const Music = (() => {
   }
 
   // A level calls this once, from the same user-gesture unlock that calls
-  // SFX.start() -- picks up wherever the previous level's win left off
-  // (sessionStorage), or the top of the piece on a fresh session.
+  // SFX.start() -- picks a track fresh and starts it from the top.
   function start() {
     if (started) return;
     if (TRACKS.length === 0) return; // neither music-data.js nor music-data-2.js loaded -- nothing to play
@@ -202,15 +163,8 @@ const Music = (() => {
 
     currentTrack = TRACKS[pickTrackIndex()];
 
-    let offset = 0;
-    try {
-      const raw = sessionStorage.getItem(STORAGE_KEY);
-      if (raw !== null) offset = Math.max(0, Math.min(currentTrack.duration, parseFloat(raw) || 0));
-    } catch (e) { /* sessionStorage unavailable (e.g. private mode) -- just start from the top */ }
-
-    playStartOffset = offset;
     playStartCtxTime = ctx.currentTime;
-    noteIdx = findStartIndex(offset);
+    noteIdx = 0;
     loopOffset = 0;
     stopped = false;
 
@@ -222,14 +176,11 @@ const Music = (() => {
     schedulerTimer = setInterval(schedulerTick, TICK_MS);
   }
 
-  // Called the instant a level is won -- saves the current position (before
-  // the player even clicks Restart/Next) and fades the score to silence
-  // over FADE_OUT_DUR rather than cutting it off.
+  // Called the instant a level is won -- fades the score to silence over
+  // FADE_OUT_DUR rather than cutting it off. The next level's own start()
+  // will pick a fresh track and begin it from the top.
   function fadeOutAndStop() {
     if (stopped || !ctx) return;
-    const pos = currentSongPosition();
-    try { sessionStorage.setItem(STORAGE_KEY, String(pos)); } catch (e) { /* ignore */ }
-
     stopped = true;
     if (schedulerTimer) { clearInterval(schedulerTimer); schedulerTimer = null; }
     const now = ctx.currentTime;
