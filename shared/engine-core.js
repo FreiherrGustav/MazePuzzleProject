@@ -177,6 +177,78 @@ const Engine = (() => {
     ctx.strokeStyle = "rgba(255,255,255,0.12)";
     ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(player.x, player.y, fogRadius, 0, Math.PI * 2); ctx.stroke();
+
+    // Polish pass: the animated grayscale pixel-noise vignette border (see
+    // drawPolishVignette below). Drawn last, after the fog clip/restore
+    // above, so it's a stable frame around the whole canvas rather than
+    // something the circular fog clip or the player's position affects.
+    // The one guarded call in this whole function that isn't original --
+    // everything else above is untouched.
+    if (POLISH_ENABLED) drawPolishVignette(ctx, canvasW, canvasH);
+  }
+
+  // ==========================================================================
+  // Polish pass: animated grayscale pixel-noise vignette border, replacing
+  // the flat CSS box-shadow frame an earlier polish pass used. Built from
+  // three pre-recolored variants of the user-supplied reference art
+  // ("map border.png", desaturated to grayscale and re-derived to a real
+  // per-pixel alpha channel by scripts/make_vignette.py -- see that file
+  // for exactly how) rather than anything generated here. Cross-fading
+  // slowly between the three at runtime is what makes it "very subtly
+  // animated" without redoing any per-pixel work in JS every frame.
+  //
+  // Gated by POLISH_ENABLED at the single call site above -- this function
+  // and the images it loads are otherwise inert.
+  // ==========================================================================
+
+  const VIGNETTE_CYCLE_SEC = 12; // full loop through all 3 variants
+  const VIGNETTE_BASE_PATH = "vignette-"; // + N + ".png", resolved below per level depth
+
+  let vignetteImages = null; // Image[3] once loading has started
+
+  function ensureVignetteImages() {
+    if (vignetteImages) return vignetteImages;
+    if (typeof document === "undefined" || typeof Image === "undefined") return null;
+    const inSubfolder = typeof location !== "undefined" && /\/level\d+\//.test(location.pathname);
+    const dir = inSubfolder ? "../shared/" : "shared/";
+    vignetteImages = [1, 2, 3].map((n) => {
+      const img = new Image();
+      img.src = dir + VIGNETTE_BASE_PATH + n + ".png";
+      return img;
+    });
+    return vignetteImages;
+  }
+
+  // Manual "background-size: cover" scale+crop -- fills the full
+  // canvasW x canvasH rect with no distortion, cropping whichever axis of
+  // the (square) source has room to spare rather than stretching it.
+  function drawImageCover(ctx, img, canvasW, canvasH) {
+    const scale = Math.max(canvasW / img.naturalWidth, canvasH / img.naturalHeight);
+    const visW = canvasW / scale, visH = canvasH / scale;
+    const srcX = (img.naturalWidth - visW) / 2, srcY = (img.naturalHeight - visH) / 2;
+    ctx.drawImage(img, srcX, srcY, visW, visH, 0, 0, canvasW, canvasH);
+  }
+
+  function drawPolishVignette(ctx, canvasW, canvasH) {
+    const images = ensureVignetteImages();
+    if (!images) return;
+    const [a, b, c] = images;
+    if (!a.complete || !b.complete || !c.complete || !a.naturalWidth) return; // still loading -- skip this frame rather than draw nothing forever
+
+    const now = (typeof performance !== "undefined" && performance.now) ? performance.now() / 1000 : Date.now() / 1000;
+    const segment = VIGNETTE_CYCLE_SEC / 3;
+    const phase = (now % VIGNETTE_CYCLE_SEC) / segment;
+    const index = Math.floor(phase);
+    const frac = phase - index;
+    const current = images[index % 3];
+    const next = images[(index + 1) % 3];
+
+    ctx.save();
+    ctx.globalAlpha = 1 - frac;
+    drawImageCover(ctx, current, canvasW, canvasH);
+    ctx.globalAlpha = frac;
+    drawImageCover(ctx, next, canvasW, canvasH);
+    ctx.restore();
   }
 
   // ==========================================================================
@@ -684,22 +756,19 @@ const Engine = (() => {
     // --------------------------------------------------------------------
     // Shared styles — one injected <style>, only when enabled. Everything
     // in it is scoped to classes this block adds itself (`.polish-*`, plus
-    // `canvas#game.polish-frame`/`.polish-winbeat`, both requiring a class
-    // this same code attaches), so it can never affect a page whose script
-    // didn't also run this init. The frame rule's box-shadow repeats the
-    // original glow value from every level's own style.css (`0 0 60px
-    // rgba(0,0,0,0.6)`) alongside the new vignette/border layers, rather
-    // than dropping it, since a more specific selector fully replaces
-    // (not merges with) the original box-shadow declaration.
+    // `canvas#game.polish-winbeat`, which also requires a class this same
+    // code attaches), so it can never affect a page whose script didn't
+    // also run this init. The canvas frame/vignette itself is NOT a CSS
+    // rule here anymore -- an earlier version of this pass used a
+    // box-shadow-based frame, but it's been replaced by the canvas-drawn,
+    // animated grayscale pixel-noise vignette (see drawPolishVignette,
+    // defined inside the Engine IIFE above and called from
+    // renderWithFog), which can actually replicate the reference art's
+    // blocky noise texture and be subtly animated -- neither of which a
+    // flat CSS shadow could do.
     // --------------------------------------------------------------------
     const style = document.createElement("style");
     style.textContent = `
-      canvas#game.polish-frame {
-        box-shadow: 0 0 60px rgba(0,0,0,0.6),
-                    inset 0 0 70px rgba(0,0,0,0.55),
-                    inset 0 0 16px rgba(0,0,0,0.35),
-                    0 0 0 3px rgba(150,125,90,0.5);
-      }
       .polish-title-card {
         position: absolute; inset: 0; z-index: 60;
         display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -740,11 +809,6 @@ const Engine = (() => {
       }
     `;
     document.head.appendChild(style);
-
-    // --------------------------------------------------------------------
-    // Canvas frame — purely a class flip; the rule itself lives above.
-    // --------------------------------------------------------------------
-    canvas.classList.add("polish-frame");
 
     // --------------------------------------------------------------------
     // Title card — derives its text from document.title (every level page
