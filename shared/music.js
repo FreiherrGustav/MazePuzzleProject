@@ -1,12 +1,25 @@
 "use strict";
-// Background score — plays the string parts of maze-puzzle-theme-2.mid,
-// resynthesized live with plain Web Audio oscillators (same zero-sample,
-// zero-dependency approach SFX in every level's audio.js already uses).
-// MUSIC_DATA (shared/music-data.js, loaded just before this file) holds the
-// note list pre-extracted offline from the .mid: the orchestral template's
-// only populated tracks turned out to already BE the string section
-// (Violins 1/2, Viola, Cello, Contrabass), so no instrument filtering was
-// needed beyond dropping 6 keyswitch artifacts at note 0.
+// Background score — plays the string parts of one of two themes
+// (maze-puzzle-theme-2.mid or maze-puzzle-theme-4.mid), resynthesized
+// live with plain Web Audio oscillators (same zero-sample, zero-
+// dependency approach SFX in every level's audio.js already uses).
+// MUSIC_DATA / MUSIC_DATA_2 (shared/music-data.js and music-data-2.js,
+// both loaded just before this file) each hold a note list pre-extracted
+// offline from their own .mid -- see scripts/transcribe_theme4.py for
+// exactly how the second one was done (same approach the original theme-2
+// transcription used: only the string section -- Violins 1/2, Viola,
+// Cello, Contrabass -- with each part's single keyswitch artifact at
+// note 0 dropped).
+//
+// Track selection: decided once per browsing session (same "decided once,
+// stays fixed for the session" convention this project already uses
+// elsewhere, e.g. level15's color-sequence solution), not per level --
+// picking a fresh random track on every level would mean the score
+// restarting and possibly changing theme entirely at every win/next,
+// which would read as broken continuity rather than music. The choice is
+// stored in sessionStorage alongside the playback position, so every
+// level in the same tab keeps playing the SAME theme, picking back up
+// from the same position, exactly like the single-theme version did.
 //
 // Continuity across levels: each level is a full page load, not an SPA, so
 // there's no in-memory way to "keep playing" across a navigation. Instead,
@@ -14,9 +27,15 @@
 // is won (before the player even clicks Restart/Next), and every level
 // reads it back on its own unlock gesture — sessionStorage survives page
 // loads in the same tab but clears with the tab, so a fresh browsing
-// session naturally starts the score over from the top.
+// session naturally starts the score over from the top (and re-rolls
+// which theme plays).
 const Music = (() => {
   const STORAGE_KEY = "mazeMusicPositionSec";
+  const TRACK_KEY = "mazeMusicTrackIndex";
+  const TRACKS = [
+    (typeof MUSIC_DATA !== "undefined") ? MUSIC_DATA : null,
+    (typeof MUSIC_DATA_2 !== "undefined") ? MUSIC_DATA_2 : null,
+  ].filter(Boolean);
   const MASTER_VOLUME = 0.16; // sits well under SFX -- ambient bed, not a lead voice
   const FADE_IN_DUR = 1.4;
   const FADE_OUT_DUR = 2.2;
@@ -42,6 +61,24 @@ const Music = (() => {
   let noteIdx = 0;
   let loopOffset = 0;       // multiples of duration added to notes[i][0] once looped
   let schedulerTimer = null;
+  let currentTrack = null;  // MUSIC_DATA or MUSIC_DATA_2, picked once in start()
+
+  // Which track this session uses -- persisted so every level in the same
+  // tab agrees, picked fresh (and re-persisted) only when nothing's stored
+  // yet for this session.
+  function pickTrackIndex() {
+    if (TRACKS.length <= 1) return 0;
+    try {
+      const raw = sessionStorage.getItem(TRACK_KEY);
+      if (raw !== null) {
+        const idx = parseInt(raw, 10);
+        if (idx >= 0 && idx < TRACKS.length) return idx;
+      }
+    } catch (e) { /* sessionStorage unavailable -- fall through to a fresh pick */ }
+    const idx = Math.floor(Math.random() * TRACKS.length);
+    try { sessionStorage.setItem(TRACK_KEY, String(idx)); } catch (e) { /* ignore */ }
+    return idx;
+  }
 
   function noteFreq(midi) {
     return 440 * Math.pow(2, (midi - 69) / 12);
@@ -112,7 +149,7 @@ const Music = (() => {
   }
 
   function findStartIndex(offset) {
-    const notes = MUSIC_DATA.notes;
+    const notes = currentTrack.notes;
     let lo = 0, hi = notes.length;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
@@ -123,7 +160,7 @@ const Music = (() => {
 
   function schedulerTick() {
     if (stopped) return;
-    const notes = MUSIC_DATA.notes;
+    const notes = currentTrack.notes;
     const nowElapsed = playStartOffset + (ctx.currentTime - playStartCtxTime);
     let guard = 0;
     while (guard++ < 500) {
@@ -135,14 +172,14 @@ const Music = (() => {
       noteIdx++;
       if (noteIdx >= notes.length) {
         noteIdx = 0;
-        loopOffset += MUSIC_DATA.duration;
+        loopOffset += currentTrack.duration;
       }
     }
   }
 
   function currentSongPosition() {
     const elapsed = playStartOffset + (ctx.currentTime - playStartCtxTime);
-    return elapsed % MUSIC_DATA.duration;
+    return elapsed % currentTrack.duration;
   }
 
   function ensureContext() {
@@ -158,14 +195,17 @@ const Music = (() => {
   // (sessionStorage), or the top of the piece on a fresh session.
   function start() {
     if (started) return;
+    if (TRACKS.length === 0) return; // neither music-data.js nor music-data-2.js loaded -- nothing to play
     started = true;
     ensureContext();
     if (ctx.state === "suspended") ctx.resume();
 
+    currentTrack = TRACKS[pickTrackIndex()];
+
     let offset = 0;
     try {
       const raw = sessionStorage.getItem(STORAGE_KEY);
-      if (raw !== null) offset = Math.max(0, Math.min(MUSIC_DATA.duration, parseFloat(raw) || 0));
+      if (raw !== null) offset = Math.max(0, Math.min(currentTrack.duration, parseFloat(raw) || 0));
     } catch (e) { /* sessionStorage unavailable (e.g. private mode) -- just start from the top */ }
 
     playStartOffset = offset;
