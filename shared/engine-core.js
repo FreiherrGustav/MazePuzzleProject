@@ -1,4 +1,19 @@
 "use strict";
+
+// ============================================================================
+// Polish pass toggle — set to false to fully disable every visual/audio
+// addition the polish-pass block at the bottom of this file makes (the
+// per-level title card, the canvas frame/vignette, and the win-state
+// squash-bounce + screen flash + victory clip), restoring the pre-polish
+// appearance and behavior exactly, with no other code changes needed
+// anywhere. Everything the polish pass does checks this flag first --
+// when false, no DOM is injected, no listeners are attached, no polish
+// audio is loaded, and nothing in any level's own index.html/style.css/
+// game.js needs to change either way (the whole pass lives in this one
+// file, added on top, never rewritten in place).
+// ============================================================================
+const POLISH_ENABLED = true;
+
 // Shared engine, step 1: input, collision, the core loop, and fog-of-war
 // rendering — the pieces that were byte-identical (or near enough) across
 // every level's own game.js, hand-copied 8 times. Loaded as a plain
@@ -613,4 +628,202 @@ const Engine = (() => {
     drawOrb, drawFloors, drawScuffs, drawTorches, drawDecor,
     torchesForHorizCorridor, randomScuffsForRect,
   };
+})();
+
+// ============================================================================
+// Polish pass — per-level title card, canvas frame/vignette, and win-state
+// squash-bounce + screen flash + victory clip. Entirely self-contained and
+// additive: nothing in the Engine object above is modified, and no level's
+// own index.html/style.css/game.js is touched either. Every level already
+// loads this one shared script, so hooking in here reaches all of them
+// uniformly from a single source of truth -- far less risk of "the title
+// card looks slightly different on level 9" than adding a call site to 24
+// separate game.js files would carry, and it means the diff for this whole
+// pass lives in exactly one file.
+//
+// The win-state hook in particular relies on a pattern every level's own
+// win function already follows verbatim: `document.getElementById(
+// "winPanel").classList.remove("hidden")` (see wireWinButtons' contract
+// above, and confirmed by inspection: it's the one and only place any
+// level's game.js ever touches winPanel's class list). Watching for that
+// class change with a MutationObserver means the win beat fires off the
+// exact same moment every level's own win-panel reveal already happens,
+// without needing a single new call in any of them.
+//
+// Gated entirely by POLISH_ENABLED (top of this file). When false, this
+// whole block still runs (so the flag can't accidentally regress into a
+// non-additive rewrite) but returns immediately, before touching the DOM,
+// attaching a listener, or loading any audio.
+// ============================================================================
+(function initPolish() {
+  if (!POLISH_ENABLED) return;
+
+  // Polish is cosmetic-only -- a DOM/API quirk in some environment this
+  // file also happens to load into (the Node `vm`-based test harnesses
+  // used to verify puzzle logic, which stub out `document` but don't
+  // implement MutationObserver or a real classList) must never be able to
+  // break the level itself. Everything below is wrapped in one try/catch
+  // for exactly that reason, on top of the explicit feature checks.
+  try {
+    if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
+
+    const app = document.getElementById("app");
+    const canvas = document.getElementById("game");
+    if (!app || !canvas || !canvas.classList || !document.head) return;
+
+    // Same "root level vs. /levelN/ subfolder" path convention every other
+    // shared asset lookup in this file already uses (see initIdleVoice,
+    // nextLevelHref). The victory clip lives at the project ROOT (a
+    // sibling of Sounds/, not inside it -- confirmed by directory listing
+    // when this was added), so it gets its own prefix rather than reusing
+    // soundsPath.
+    const inSubfolder = /\/level\d+\//.test(location.pathname);
+    const soundsPath = inSubfolder ? "../Sounds/" : "Sounds/";
+    const victoryClipPath = (inSubfolder ? "../" : "") + encodeURIComponent("maze puzzle victory 1 .mp3");
+
+    // --------------------------------------------------------------------
+    // Shared styles — one injected <style>, only when enabled. Everything
+    // in it is scoped to classes this block adds itself (`.polish-*`, plus
+    // `canvas#game.polish-frame`/`.polish-winbeat`, both requiring a class
+    // this same code attaches), so it can never affect a page whose script
+    // didn't also run this init. The frame rule's box-shadow repeats the
+    // original glow value from every level's own style.css (`0 0 60px
+    // rgba(0,0,0,0.6)`) alongside the new vignette/border layers, rather
+    // than dropping it, since a more specific selector fully replaces
+    // (not merges with) the original box-shadow declaration.
+    // --------------------------------------------------------------------
+    const style = document.createElement("style");
+    style.textContent = `
+      canvas#game.polish-frame {
+        box-shadow: 0 0 60px rgba(0,0,0,0.6),
+                    inset 0 0 70px rgba(0,0,0,0.55),
+                    inset 0 0 16px rgba(0,0,0,0.35),
+                    0 0 0 3px rgba(150,125,90,0.5);
+      }
+      .polish-title-card {
+        position: absolute; inset: 0; z-index: 60;
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        gap: 6px;
+        background: rgba(5,5,8,0.92);
+        opacity: 1;
+        transition: opacity 0.6s ease;
+        pointer-events: none;
+      }
+      .polish-title-card.polish-fade { opacity: 0; }
+      .polish-title-card .polish-title-num {
+        font: 15px Papyrus, Georgia, serif;
+        letter-spacing: 4px;
+        text-transform: uppercase;
+        color: rgba(255,255,255,0.55);
+      }
+      .polish-title-card .polish-title-name {
+        font: 28px Papyrus, Georgia, serif;
+        color: rgba(255,255,255,0.92);
+        text-align: center;
+        padding: 0 24px;
+      }
+      .polish-flash {
+        position: absolute; inset: 0; z-index: 55;
+        background: rgba(255,255,255,0.85);
+        opacity: 0;
+        pointer-events: none;
+      }
+      .polish-flash.polish-flash-active { opacity: 0.85; transition: opacity 0.05s ease-out; }
+      .polish-flash.polish-flash-fade { opacity: 0; transition: opacity 0.45s ease-out; }
+      canvas#game.polish-winbeat { animation: polish-squash 0.55s ease-out 1; }
+      @keyframes polish-squash {
+        0%   { transform: scale(1, 1); }
+        25%  { transform: scale(1.06, 0.9); }
+        50%  { transform: scale(0.94, 1.08); }
+        75%  { transform: scale(1.02, 0.98); }
+        100% { transform: scale(1, 1); }
+      }
+    `;
+    document.head.appendChild(style);
+
+    // --------------------------------------------------------------------
+    // Canvas frame — purely a class flip; the rule itself lives above.
+    // --------------------------------------------------------------------
+    canvas.classList.add("polish-frame");
+
+    // --------------------------------------------------------------------
+    // Title card — derives its text from document.title (every level page
+    // already has a unique, human-written one: "Level N — Name"), so no
+    // level needs to pass anything in. Splits on the em dash into two
+    // lines; the root level's title ("Single Fork prototype") has no em
+    // dash and just renders as one line. Shows briefly at full opacity,
+    // fades over 0.6s, then is removed from the DOM entirely once the fade
+    // finishes (pointer-events: none the whole time either way, so it
+    // never blocks input even before removal).
+    // --------------------------------------------------------------------
+    const TITLE_CARD_HOLD_SEC = 1.3;
+    const TITLE_CARD_FADE_SEC = 0.6;
+
+    const rawTitle = document.title || "";
+    const dashIdx = rawTitle.indexOf("—"); // em dash
+    const card = document.createElement("div");
+    card.className = "polish-title-card";
+    if (dashIdx >= 0) {
+      const numLine = document.createElement("div");
+      numLine.className = "polish-title-num";
+      numLine.textContent = rawTitle.slice(0, dashIdx).trim();
+      const nameLine = document.createElement("div");
+      nameLine.className = "polish-title-name";
+      nameLine.textContent = rawTitle.slice(dashIdx + 1).trim();
+      card.appendChild(numLine);
+      card.appendChild(nameLine);
+    } else {
+      const nameLine = document.createElement("div");
+      nameLine.className = "polish-title-name";
+      nameLine.textContent = rawTitle.trim();
+      card.appendChild(nameLine);
+    }
+    app.appendChild(card);
+    setTimeout(() => {
+      card.classList.add("polish-fade");
+      setTimeout(() => card.remove(), TITLE_CARD_FADE_SEC * 1000 + 50);
+    }, TITLE_CARD_HOLD_SEC * 1000);
+
+    // --------------------------------------------------------------------
+    // Win-state feedback — fires once, the instant a level's own win
+    // function removes winPanel's "hidden" class (see the block comment
+    // above this IIFE). A brief screen flash, a canvas squash-bounce, and
+    // the victory clip -- none of it needed a single line changed in any
+    // level's own game.js.
+    // --------------------------------------------------------------------
+    const winPanel = document.getElementById("winPanel");
+    if (winPanel) {
+      let fired = false;
+      function fireWinBeat() {
+        if (fired) return;
+        fired = true;
+
+        const flash = document.createElement("div");
+        flash.className = "polish-flash";
+        app.appendChild(flash);
+        requestAnimationFrame(() => {
+          flash.classList.add("polish-flash-active");
+          setTimeout(() => {
+            flash.classList.remove("polish-flash-active");
+            flash.classList.add("polish-flash-fade");
+            setTimeout(() => flash.remove(), 500);
+          }, 90);
+        });
+
+        canvas.classList.add("polish-winbeat");
+        setTimeout(() => canvas.classList.remove("polish-winbeat"), 600);
+
+        const victory = new Audio(victoryClipPath);
+        victory.volume = 0.6;
+        victory.play().catch(() => {});
+      }
+      const observer = new MutationObserver(() => {
+        if (!winPanel.classList.contains("hidden")) fireWinBeat();
+      });
+      observer.observe(winPanel, { attributes: true, attributeFilter: ["class"] });
+    }
+  } catch (e) {
+    // Never let polish break a level -- see the comment at the top of
+    // this try block.
+  }
 })();
