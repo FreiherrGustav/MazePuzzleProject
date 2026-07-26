@@ -1,0 +1,111 @@
+// Small synth SFX library for level 6. Three persistent tone voices: two
+// for the fork corridors (up/down, high/medium/low — same as level 5),
+// plus one for the hidden exit branch (a distinct, higher pitch — see
+// MAZE.hiddenExitFreq). The button itself stays silent, same as level 5 —
+// no voice for it at all, just the one-shot click.
+"use strict";
+
+const SFX = (() => {
+  let ctx = null;
+  let masterGain = null;
+  let started = false;
+  let upVoice = null, downVoice = null, hiddenExitVoice = null;
+
+  function ensureContext() {
+    if (ctx) return;
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    masterGain = ctx.createGain();
+    masterGain.gain.value = 0.5;
+    masterGain.connect(ctx.destination);
+  }
+
+  function makeToneVoice(initialFreq) {
+    const bus = ctx.createGain();
+    bus.gain.value = 0;
+    bus.connect(masterGain);
+    const osc = ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.value = initialFreq;
+    const osc2 = ctx.createOscillator(); // quiet octave-up shimmer
+    osc2.type = "sine";
+    osc2.frequency.value = initialFreq * 2;
+    const osc2Gain = ctx.createGain();
+    osc2Gain.gain.value = 0.15;
+    osc.connect(bus);
+    osc2.connect(osc2Gain);
+    osc2Gain.connect(bus);
+    osc.start();
+    osc2.start();
+    return { bus, osc, osc2 };
+  }
+
+  function start() {
+    ensureContext();
+    if (ctx.state === "suspended") ctx.resume();
+    if (started) return;
+    started = true;
+    upVoice = makeToneVoice(MAZE.lowFreq);
+    downVoice = makeToneVoice(MAZE.highFreq);
+    hiddenExitVoice = makeToneVoice(MAZE.hiddenExitFreq);
+  }
+
+  function setUpFrequency(f) {
+    if (!ctx || !started) return;
+    upVoice.osc.frequency.setTargetAtTime(f, ctx.currentTime, 0.02);
+    upVoice.osc2.frequency.setTargetAtTime(f * 2, ctx.currentTime, 0.02);
+  }
+  function setDownFrequency(f) {
+    if (!ctx || !started) return;
+    downVoice.osc.frequency.setTargetAtTime(f, ctx.currentTime, 0.02);
+    downVoice.osc2.frequency.setTargetAtTime(f * 2, ctx.currentTime, 0.02);
+  }
+  function setUpVolume(v) {
+    if (!ctx || !started) return;
+    upVoice.bus.gain.setTargetAtTime(Math.max(0, Math.min(1, v)) * 0.28, ctx.currentTime, 0.12);
+  }
+  function setDownVolume(v) {
+    if (!ctx || !started) return;
+    downVoice.bus.gain.setTargetAtTime(Math.max(0, Math.min(1, v)) * 0.28, ctx.currentTime, 0.12);
+  }
+  function setHiddenExitVolume(v) {
+    if (!ctx || !started) return;
+    hiddenExitVoice.bus.gain.setTargetAtTime(Math.max(0, Math.min(1, v)) * 0.28, ctx.currentTime, 0.12);
+  }
+
+  function tone(freq, dur, type, peak, now, opts) {
+    opts = opts || {};
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type || "sine";
+    osc.frequency.setValueAtTime(freq, now);
+    if (opts.slideTo) osc.frequency.exponentialRampToValueAtTime(opts.slideTo, now + dur);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(peak, now + Math.min(0.02, dur * 0.2));
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    osc.connect(gain);
+    gain.connect(masterGain);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+  }
+
+  // Short, dry click-thunk — the button's "clue" feedback.
+  function buttonClick() {
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    tone(180, 0.09, "square", 0.22, now);
+    tone(90, 0.14, "sine", 0.18, now + 0.05);
+  }
+
+  function winChime() {
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [523.25, 659.25, 784.0, 1046.5].forEach((f, i) => tone(f, 0.5, "sine", 0.25, now + i * 0.09));
+  }
+
+  return {
+    start,
+    setUpFrequency, setDownFrequency,
+    setUpVolume, setDownVolume, setHiddenExitVolume,
+    buttonClick, winChime,
+  };
+})();

@@ -1,0 +1,616 @@
+"use strict";
+// Shared engine, step 1: input, collision, the core loop, and fog-of-war
+// rendering — the pieces that were byte-identical (or near enough) across
+// every level's own game.js, hand-copied 8 times. Loaded as a plain
+// <script> before a level's own maze-data.js/audio.js/game.js, same
+// global-script convention already used for MAZE and SFX — no build step,
+// no bundler, nothing changes about how these projects are served.
+//
+// Nothing in here knows about any specific level's puzzle logic. It only
+// owns:
+//   - movement/collision ("physics")
+//   - input (virtual stick + keyboard)
+//   - the requestAnimationFrame loop
+//   - the fog-of-war render wrapper
+//   - the default player visual (deliberately a swappable hook — see
+//     Engine.drawPlayer below — so future work like the planned stick-
+//     figure animation is a change to ONE file, not eight)
+//   - the streak-dampened coin flip used by several levels' fork/decoy
+//     randomization
+//
+// CONTRACT a level's game.js needs to satisfy to use these helpers:
+//   - a `floorList()` function returning the CURRENT array of floor rects
+//     to collide against (flat levels: Object.values(MAZE.floors);
+//     room-chain levels: Object.values(currentFloors()))
+//   - MAZE.playerR for the collision radius
+//   - #stickBase / #stickKnob elements in the page (every level's HTML
+//     already has these)
+//
+// Everything is exposed on one global `Engine` object, matching how MAZE
+// and SFX are already referenced.
+
+const Engine = (() => {
+  // ==========================================================================
+  // Collision — identical floor-rect-union approach every level already used.
+  // ==========================================================================
+
+  function nearestPointInRect(px, py, rect, margin) {
+    const x0 = rect.x + margin, y0 = rect.y + margin, x1 = rect.x + rect.w - margin, y1 = rect.y + rect.h - margin;
+    return { x: Math.max(x0, Math.min(px, x1)), y: Math.max(y0, Math.min(py, y1)) };
+  }
+  function isInsideAnyFloor(px, py, margin, floors) {
+    for (const r of floors) {
+      if (px >= r.x + margin && px <= r.x + r.w - margin && py >= r.y + margin && py <= r.y + r.h - margin) return true;
+    }
+    return false;
+  }
+  function isInsideRect(px, py, rect, margin) {
+    return px >= rect.x + margin && px <= rect.x + rect.w - margin && py >= rect.y + margin && py <= rect.y + rect.h - margin;
+  }
+  function resolveFloor(px, py, floors, playerR) {
+    if (isInsideAnyFloor(px, py, playerR, floors)) return { x: px, y: py };
+    let best = null, bestDist = Infinity;
+    for (const r of floors) {
+      const p = nearestPointInRect(px, py, r, playerR);
+      const d = Math.hypot(px - p.x, py - p.y);
+      if (d < bestDist) { bestDist = d; best = p; }
+    }
+    return best;
+  }
+
+  // ==========================================================================
+  // Input — virtual stick (pointer-based) + keyboard, keyboard taking
+  // priority when both are active. Same behavior every level already had.
+  // ==========================================================================
+
+  function initInput() {
+    const stickBase = document.getElementById("stickBase");
+    const stickKnob = document.getElementById("stickKnob");
+    const STICK_MAX = 45;
+    let stickPointerId = null, stickCenter = { x: 0, y: 0 }, stickVec = { x: 0, y: 0 };
+
+    function stickStart(e) {
+      const rect = stickBase.getBoundingClientRect();
+      stickCenter = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      stickPointerId = e.pointerId;
+      stickBase.classList.add("active");
+      stickBase.setPointerCapture(e.pointerId);
+      stickMove(e);
+    }
+    function stickMove(e) {
+      if (e.pointerId !== stickPointerId) return;
+      const dx = e.clientX - stickCenter.x, dy = e.clientY - stickCenter.y;
+      const mag = Math.hypot(dx, dy), clamped = Math.min(mag, STICK_MAX);
+      const nx = mag > 0 ? dx / mag : 0, ny = mag > 0 ? dy / mag : 0;
+      stickKnob.style.transform = `translate(${nx * clamped}px, ${ny * clamped}px)`;
+      stickVec = { x: (nx * clamped) / STICK_MAX, y: (ny * clamped) / STICK_MAX };
+    }
+    function stickEnd(e) {
+      if (e.pointerId !== stickPointerId) return;
+      stickPointerId = null;
+      stickVec = { x: 0, y: 0 };
+      stickKnob.style.transform = "translate(0,0)";
+      stickBase.classList.remove("active");
+    }
+    stickBase.addEventListener("pointerdown", stickStart);
+    stickBase.addEventListener("pointermove", stickMove);
+    stickBase.addEventListener("pointerup", stickEnd);
+    stickBase.addEventListener("pointercancel", stickEnd);
+
+    const KEY_MAP = { ArrowUp: [0, -1], KeyW: [0, -1], ArrowDown: [0, 1], KeyS: [0, 1], ArrowLeft: [-1, 0], KeyA: [-1, 0], ArrowRight: [1, 0], KeyD: [1, 0] };
+    const heldKeys = new Set();
+    window.addEventListener("keydown", (e) => { if (KEY_MAP[e.code]) heldKeys.add(e.code); });
+    window.addEventListener("keyup", (e) => { heldKeys.delete(e.code); });
+    function computeKeyVec() {
+      let x = 0, y = 0;
+      for (const code of heldKeys) { x += KEY_MAP[code][0]; y += KEY_MAP[code][1]; }
+      const mag = Math.hypot(x, y);
+      return mag > 0 ? { x: x / mag, y: y / mag } : { x: 0, y: 0 };
+    }
+
+    // Keyboard wins over the stick when both are active — same rule every
+    // level already followed, now centralized instead of re-derived per file.
+    function getMoveVec() {
+      const kv = computeKeyVec();
+      return (kv.x !== 0 || kv.y !== 0) ? kv : stickVec;
+    }
+
+    return { getMoveVec };
+  }
+
+  // ==========================================================================
+  // Core loop — owns requestAnimationFrame and dt clamping (the 0.05s cap
+  // every level already used, to keep a slow/backgrounded tab from taking
+  // one huge simulation step on return). Calls the level's own update(dt)
+  // and render() every frame.
+  // ==========================================================================
+
+  function startLoop(update, render) {
+    let lastTime = null;
+    function step(now) {
+      if (lastTime === null) lastTime = now;
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+      update(dt);
+      render();
+      requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+  }
+
+  // ==========================================================================
+  // Fog-of-war render wrapper — the clear+black-fill+circle-clip+ring-stroke
+  // boilerplate every level's render() repeated, with drawScene() as the
+  // level-specific contents (floors, decor, orbs, player, ...) drawn inside
+  // the clip.
+  // ==========================================================================
+
+  function renderWithFog(ctx, canvasW, canvasH, player, fogRadius, drawScene) {
+    ctx.clearRect(0, 0, canvasW, canvasH);
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, canvasW, canvasH);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(player.x, player.y, fogRadius, 0, Math.PI * 2);
+    ctx.clip();
+
+    drawScene();
+
+    ctx.restore();
+
+    ctx.strokeStyle = "rgba(255,255,255,0.12)";
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(player.x, player.y, fogRadius, 0, Math.PI * 2); ctx.stroke();
+  }
+
+  // ==========================================================================
+  // Player render — a stick figure with three poses: running (legs/arms
+  // swing) while actually moving, idle-standing right after stopping, and
+  // — once motionless for IDLE_THINK_DELAY seconds — a head-scratching
+  // "thinking" pose. Non-directional by design (no facing/rotation), same
+  // visual footprint as the plain-circle-plus-ring it replaces, so no
+  // level's geometry or collision margins needed to change.
+  //
+  // The pose is driven by the figure's own clock and by comparing the
+  // player's position frame-to-frame — not by anything a level passes in —
+  // so both entry points below (drawPlayer, the self-contained default; and
+  // drawPlayerFigure, for levels layering their own transform/color effects
+  // around the shape) keep exactly the signature they always had. Only one
+  // of the two is ever called per rendered frame per level, so the shared
+  // clock below advances exactly once per frame regardless of which path
+  // a given level uses.
+  // ==========================================================================
+
+  const IDLE_THINK_DELAY = 2.0;      // seconds motionless before scratching starts
+  const MOVING_SPEED_THRESHOLD = 12; // px/s below this counts as "stopped"
+  const RUN_CYCLE_RATE = 9;          // radians/sec while moving — a fixed cadence, not tied to actual speed, so it reads as a natural walk regardless of a level's MAX_SPEED tuning
+
+  let animLastTime = null;
+  let animLastPos = null;
+  let animIdleTimer = 0;
+  let animRunPhase = 0;
+
+  // ==========================================================================
+  // Idle voice — the player character audibly "waiting" for the person to
+  // move: a soft mmm/hmm murmur after a short pause, an "Ah, I get it" once
+  // the pause runs long, each paired with a speech-bubble-style icon over
+  // the head. Both cues fire at most once per idle stretch (reset the
+  // instant the player moves again), driven off the same idle clock
+  // IDLE_THINK_DELAY already tracks — this is a second, independent
+  // threshold pair layered on top of it, not a replacement.
+  // ==========================================================================
+
+  const IDLE_MURMUR_DELAY = 1.0; // seconds motionless before the first mmm/hmm
+  const IDLE_AH_DELAY = 4.0;     // seconds motionless before the "Ah" qualifies (still doesn't fire until the player actually moves)
+  const IDLE_AH_ICON_HOLD = 1.0; // seconds the "!" stays up after the Ah fires, so it's visible while already moving again
+  const IDLE_VOICE_VOLUME = 0.55;
+  const FALL_SCREAM_VOLUME = IDLE_VOICE_VOLUME * 0.75; // the base 0.55 everything else uses, further cut by an additional 75% -- these were too loud even at 0.55 alone
+
+  let idleSamples = null; // key -> HTMLAudioElement[], set by initIdleVoice()
+  let idleMurmurFired = false;
+  let idleAhArmed = false;  // idle stretch reached IDLE_AH_DELAY -- fires the instant movement resumes, not before
+  let idleIcon = null;      // "question" | "exclaim" | null
+  let idleIconTimer = 0;
+  let idleAhHoldTimer = 0;  // counts down while moving, keeping "!" visible briefly post-trigger
+
+  // A level calls this once at boot (same moment it unlocks its own SFX —
+  // no user-gesture requirement for construction, matching Tiger.preload's
+  // convention). basePath must resolve to the shared Sounds/ folder from
+  // that level's own location: "Sounds/" for the root level, "../Sounds/"
+  // for every level1-style subfolder.
+  function initIdleVoice(basePath) {
+    if (idleSamples) return;
+    const dir = basePath || "";
+    const FILES = {
+      murmur: ["hmm long.mp3", "hmm short.mp3", "mmm down.mp3", "mmm up.mp3"],
+      ah: ["Ah (I get it).mp3"],
+      fall: ["falling scream 1.mp3", "falling scream 2.mp3", "falling scream 3.mp3"],
+      uhoh: ["uh-oh 2.mp3", "Uh-oh 1.mp3"],
+      zap: ["electrified 1.mp3", "electrified 2.mp3"],
+      stone: ["stone 1.mp3", "stone 2.mp3"],
+    };
+    idleSamples = {};
+    for (const [key, names] of Object.entries(FILES)) {
+      idleSamples[key] = names.map((n) => {
+        const a = new Audio(dir + encodeURIComponent(n));
+        a.preload = "auto";
+        return a;
+      });
+    }
+  }
+
+  function playIdleSample(key, volume) {
+    if (!idleSamples) return;
+    const list = idleSamples[key];
+    if (!list || !list.length) return;
+    const src = list[Math.floor(Math.random() * list.length)];
+    const node = src.cloneNode(); // lets overlapping plays coexist
+    node.volume = volume;
+    node.play().catch(() => {});
+  }
+
+  // For a level's own death/fall outcome — "falls to their death" or
+  // "dies to the wrong escape orb" — to call directly, independent of the
+  // idle-murmur clock above.
+  function playFallScream() {
+    playIdleSample("fall", FALL_SCREAM_VOLUME);
+  }
+
+  // A collapse/alarm sequence starting (real or false) — a comic "uh oh"
+  // reaction layered alongside whatever alarm SFX the level itself plays.
+  function playUhOh() {
+    playIdleSample("uhoh", IDLE_VOICE_VOLUME);
+  }
+
+  // Every level's electrified-wall stun, replacing the old per-level synth
+  // buzz — one of two recorded zap clips, picked at random each contact.
+  function playElectrifyClip() {
+    playIdleSample("zap", IDLE_VOICE_VOLUME);
+  }
+
+  // A correct tile/stone step -- one of two recorded clips, picked at
+  // random each step, same "recorded clip replacing a per-level synth
+  // cue" shape as playElectrifyClip.
+  function playStoneStep() {
+    playIdleSample("stone", IDLE_VOICE_VOLUME);
+  }
+
+  function updatePose(player) {
+    const now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+    const dt = animLastTime === null ? 0 : Math.min((now - animLastTime) / 1000, 0.1);
+    animLastTime = now;
+
+    let speed = 0;
+    if (animLastPos && dt > 0) {
+      const dist = Math.hypot(player.x - animLastPos.x, player.y - animLastPos.y);
+      speed = dist / dt;
+    }
+    animLastPos = { x: player.x, y: player.y };
+
+    const moving = speed > MOVING_SPEED_THRESHOLD;
+    if (moving) {
+      animIdleTimer = 0;
+      animRunPhase += dt * RUN_CYCLE_RATE;
+      idleMurmurFired = false;
+      if (idleAhArmed) {
+        // The idle stretch that just ended ran past IDLE_AH_DELAY -- the Ah
+        // and "!" fire right now, on the resumed movement, not while they
+        // were still standing still.
+        idleAhArmed = false;
+        playIdleSample("ah", IDLE_VOICE_VOLUME);
+        idleIcon = "exclaim";
+        idleIconTimer = 0;
+        idleAhHoldTimer = IDLE_AH_ICON_HOLD;
+      } else if (idleAhHoldTimer > 0) {
+        idleAhHoldTimer = Math.max(0, idleAhHoldTimer - dt);
+        idleIconTimer += dt;
+        if (idleAhHoldTimer === 0) { idleIcon = null; idleIconTimer = 0; }
+      } else {
+        idleIcon = null;
+        idleIconTimer = 0;
+      }
+    } else {
+      animIdleTimer += dt;
+      animRunPhase = 0;
+      if (!idleMurmurFired && animIdleTimer >= IDLE_MURMUR_DELAY) {
+        idleMurmurFired = true;
+        playIdleSample("murmur", IDLE_VOICE_VOLUME);
+        idleIcon = "question";
+        idleIconTimer = 0;
+      }
+      if (animIdleTimer >= IDLE_AH_DELAY) idleAhArmed = true;
+      if (idleIcon) idleIconTimer += dt;
+    }
+
+    const thinking = !moving && animIdleTimer >= IDLE_THINK_DELAY;
+    return {
+      moving, thinking, runPhase: animRunPhase, thinkTime: thinking ? animIdleTimer - IDLE_THINK_DELAY : 0,
+      icon: idleIcon, iconTime: idleIconTimer,
+    };
+  }
+
+  // Draws the figure at the CURRENT canvas origin/transform — the caller is
+  // responsible for any translate/scale/rotate/alpha (this is what lets
+  // level 1/2/8 layer their own jitter/spin/squish effects around it,
+  // exactly as they did around the old plain circle).
+  function drawStickFigure(ctx, r, pose, opts) {
+    opts = opts || {};
+    const color = opts.color || "#eee";
+    const ringColor = opts.ringColor || color;
+    ctx.lineCap = "round";
+
+    const headR = r * 0.42;
+    const headY = -r * 1.15;
+    const shoulderY = -r * 0.55;
+    const hipY = 0;
+    const footY = r * 0.9;
+    let headX = 0;
+
+    // Legs.
+    ctx.strokeStyle = ringColor;
+    ctx.lineWidth = Math.max(1.5, r * 0.16);
+    ctx.beginPath();
+    if (pose.moving) {
+      const swing = Math.sin(pose.runPhase) * r * 0.55;
+      ctx.moveTo(0, hipY); ctx.lineTo(swing, footY);
+      ctx.moveTo(0, hipY); ctx.lineTo(-swing, footY);
+    } else {
+      ctx.moveTo(0, hipY); ctx.lineTo(-r * 0.28, footY);
+      ctx.moveTo(0, hipY); ctx.lineTo(r * 0.28, footY);
+    }
+    ctx.stroke();
+
+    // Torso.
+    ctx.beginPath();
+    ctx.moveTo(0, hipY); ctx.lineTo(0, shoulderY);
+    ctx.stroke();
+
+    // Arms.
+    ctx.beginPath();
+    if (pose.moving) {
+      const armSwing = Math.sin(pose.runPhase + Math.PI) * r * 0.5;
+      ctx.moveTo(0, shoulderY); ctx.lineTo(armSwing, shoulderY + r * 0.7);
+      ctx.moveTo(0, shoulderY); ctx.lineTo(-armSwing, shoulderY + r * 0.7);
+    } else if (pose.thinking) {
+      // Left arm hangs normally; right arm bends up to scratch the head,
+      // with a slow wobble so the scratch reads as motion, not a freeze.
+      ctx.moveTo(0, shoulderY); ctx.lineTo(-r * 0.35, shoulderY + r * 0.75);
+      const wobble = Math.sin(pose.thinkTime * 3) * r * 0.08;
+      const elbowX = r * 0.42, elbowY = shoulderY + r * 0.15;
+      ctx.moveTo(0, shoulderY);
+      ctx.lineTo(elbowX, elbowY);
+      ctx.lineTo(r * 0.3 + wobble, headY + r * 0.15);
+    } else {
+      ctx.moveTo(0, shoulderY); ctx.lineTo(-r * 0.35, shoulderY + r * 0.75);
+      ctx.moveTo(0, shoulderY); ctx.lineTo(r * 0.35, shoulderY + r * 0.75);
+    }
+    ctx.stroke();
+
+    // Head — tilts gently side to side while thinking.
+    if (pose.thinking) headX = Math.sin(pose.thinkTime * 1.5) * r * 0.08;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(headX, headY, headR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Idle-voice icon — a speech-bubble "?" while the mmm/hmm murmur is
+    // playing, swapping to "!" once the "Ah" fires. Self-contained
+    // save/restore so it's safe regardless of whether the caller wraps
+    // this whole call in its own save/restore block.
+    if (pose.icon) {
+      const bob = Math.sin((pose.iconTime || 0) * 4) * r * 0.06;
+      ctx.save();
+      ctx.fillStyle = pose.icon === "exclaim" ? "#ffd166" : "#cfe0ff";
+      ctx.font = `bold ${Math.max(10, Math.round(r * 1.1))}px system-ui, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(pose.icon === "exclaim" ? "!" : "?", headX, headY - headR - r * 0.55 + bob);
+      ctx.restore();
+    }
+  }
+
+  // The self-contained default: translates to the player's position and
+  // draws the figure there, no extra transform or color override. This is
+  // what every level that doesn't have its own custom player visual
+  // (levels 3-7) calls directly via Engine.drawPlayer(ctx, state.player,
+  // PLAYER_R) — they get the animation with zero changes on their end.
+  function defaultDrawPlayer(ctx, player, playerR) {
+    const pose = updatePose(player);
+    ctx.save();
+    ctx.translate(player.x, player.y);
+    drawStickFigure(ctx, playerR, pose, {});
+    ctx.restore();
+  }
+
+  // For levels with their own player visual effects (electrify jitter,
+  // death spin, warp shrink, stun/squish) — they keep their own
+  // save/translate/rotate/scale/alpha block and call this in place of what
+  // used to be their inline fillStyle-circle-plus-strokeStyle-ring, passing
+  // color overrides the same way they already computed them.
+  function drawPlayerFigure(ctx, player, playerR, opts) {
+    const pose = updatePose(player);
+    drawStickFigure(ctx, playerR, pose, opts);
+  }
+
+  // ==========================================================================
+  // Shared randomness — the streak-dampened coin flip used everywhere a
+  // fork/decoy assignment needs to avoid long same-result runs (the level
+  // 3/5/6/7 anti-streak fix). streakState is a small per-call-site object
+  // the caller owns ({} to start); dampenedFlip mutates it in place.
+  // ==========================================================================
+
+  const STREAK_SWITCH_BASE = 0.5;
+  const STREAK_SWITCH_STEP = 0.14;
+  const STREAK_SWITCH_CAP = 0.92;
+  function dampenedFlip(streakState) {
+    if (!streakState.initialized) {
+      streakState.initialized = true;
+      streakState.streak = 0;
+      streakState.value = Math.random() < 0.5;
+      return streakState.value;
+    }
+    const switchProb = Math.min(STREAK_SWITCH_CAP, STREAK_SWITCH_BASE + STREAK_SWITCH_STEP * streakState.streak);
+    const switched = Math.random() < switchProb;
+    streakState.streak = switched ? 0 : streakState.streak + 1;
+    if (switched) streakState.value = !streakState.value;
+    return streakState.value;
+  }
+
+  // ==========================================================================
+  // Shared draw primitives — step 2. The goal-orb (filled disc + ring +
+  // optional glow halo), the two-tone-or-flat floor renderer, and the
+  // scuffs/torches decoration layer were all hand-copied verbatim (or with
+  // trivial parameter differences) across every level. Extracted here as
+  // plain functions parameterized by whatever a level already varies
+  // (color, which keys count as "lit", whether the ring glows).
+  // ==========================================================================
+
+  const DEFAULT_TORCH_COLOR = { r: 255, g: 140, b: 60 };
+
+  // The single visual shape used for every discoverable "goal" circle in
+  // every level: exits, forked orbs, room objectives, the level-8 escape
+  // orb. `glow: true` adds the soft outer ring every level used to signal
+  // "this one's real" (or, in level 8/2-7, "this is always the one").
+  // `color` is required by the caller — every level had its own
+  // MAZE.orbHaloColor / MAZE.exitTellColor, on purpose.
+  function drawOrb(ctx, pos, r, opts) {
+    opts = opts || {};
+    const color = opts.color || "rgba(255,255,255,0.35)";
+    const glow = !!opts.glow;
+    ctx.fillStyle = "rgba(255,255,255,0.85)";
+    ctx.beginPath(); ctx.arc(pos.x, pos.y, r * 0.55, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = glow ? 4 : 3;
+    ctx.beginPath(); ctx.arc(pos.x, pos.y, r * 0.85, 0, Math.PI * 2); ctx.stroke();
+    if (glow) {
+      ctx.save();
+      ctx.globalAlpha = 0.25;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 8;
+      ctx.beginPath(); ctx.arc(pos.x, pos.y, r * 0.85, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // Floor rects, filled by key. Pass `litKeys` for the two-tone
+  // lit-corridor/neutral-junction scheme most levels use; omit it (level 8)
+  // to fill every non-hidden rect with `litColor`. `hiddenKeys` are skipped
+  // entirely — they stay pure black, no shape, no visual cue.
+  function drawFloors(ctx, floors, opts) {
+    opts = opts || {};
+    const hiddenKeys = opts.hiddenKeys || [];
+    const litKeys = opts.litKeys || null;
+    const litColor = opts.litColor || "#2c3049";
+    const neutralColor = opts.neutralColor || litColor;
+    for (const [key, r] of Object.entries(floors)) {
+      if (hiddenKeys.includes(key)) continue;
+      ctx.fillStyle = litKeys ? (litKeys.includes(key) ? litColor : neutralColor) : litColor;
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+    }
+  }
+
+  // Floor scuffs — small dark ellipses scattered by randomScuffsForRect
+  // below. Also reused as-is for level 8's rocks (visually identical).
+  function drawScuffs(ctx, scuffs) {
+    for (const s of scuffs) {
+      ctx.fillStyle = "rgba(0,0,0,0.18)";
+      ctx.beginPath(); ctx.ellipse(s.x, s.y, s.r, s.r * 0.55, 0.3, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  // Torches — soft radial glow + a bright core dot, at whatever positions
+  // torchesForHorizCorridor (or a level's own placement) generated.
+  function drawTorches(ctx, torches, opts) {
+    const c = (opts && opts.color) || DEFAULT_TORCH_COLOR;
+    for (const t of torches) {
+      const grad = ctx.createRadialGradient(t.x, t.y, 0, t.x, t.y, 22);
+      grad.addColorStop(0, `rgba(${c.r},${c.g},${c.b},0.55)`);
+      grad.addColorStop(1, `rgba(${c.r},${c.g},${c.b},0)`);
+      ctx.fillStyle = grad;
+      ctx.beginPath(); ctx.arc(t.x, t.y, 22, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = `rgb(${c.r},${c.g},${c.b})`;
+      ctx.beginPath(); ctx.arc(t.x, t.y, 4, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  // Convenience wrapper for the common case (scuffs + torches together);
+  // level 8 calls drawScuffs/drawTorches separately instead since its
+  // render() draws rocks and torches at different points in the layer order.
+  function drawDecor(ctx, scuffs, torches, opts) {
+    drawScuffs(ctx, scuffs);
+    drawTorches(ctx, torches, opts);
+  }
+
+  // Torch placement along a horizontal corridor: 2 evenly-spaced pairs for
+  // a wide corridor, 1 centered pair for a short one — top and bottom edge
+  // of the rect either way. Never used on vertical connector segments.
+  function torchesForHorizCorridor(rect) {
+    const fracs = rect.w >= 450 ? [0.35, 0.65] : [0.5];
+    const torches = [];
+    for (const f of fracs) {
+      const x = rect.x + rect.w * f;
+      torches.push({ x, y: rect.y + 6 });
+      torches.push({ x, y: rect.y + rect.h - 6 });
+    }
+    return torches;
+  }
+
+  // A handful of randomly-placed scuffs within a floor rect, regenerated
+  // fresh each time a level (re)rolls its decoration — every level used
+  // this exact count range and margin.
+  function randomScuffsForRect(rect) {
+    const marginX = 20, marginY = Math.min(18, rect.h / 2 - 5);
+    const count = 2 + Math.floor(Math.random() * 4);
+    const scuffs = [];
+    for (let i = 0; i < count; i++) {
+      scuffs.push({
+        x: rect.x + marginX + Math.random() * Math.max(0, rect.w - marginX * 2),
+        y: rect.y + marginY + Math.random() * Math.max(0, rect.h - marginY * 2),
+        r: 7 + Math.random() * 5,
+      });
+    }
+    return scuffs;
+  }
+
+  // ==========================================================================
+  // Win-panel buttons — "Play again" (reload) and "Next Level," wired
+  // identically everywhere so no individual game.js needs to hardcode a
+  // path to whichever level comes after it. The next-level href is derived
+  // purely from the CURRENT page's own URL: root (no /levelN/ segment) ->
+  // "level2/index.html"; /levelN/ -> "../level(N+1)/index.html"; the last
+  // level -> "../levels.html" (loops back to the hub instead of a dead
+  // link). LAST_LEVEL is the one number that has to be bumped by hand
+  // whenever a new level is appended at the end of the sequence.
+  // ==========================================================================
+
+  const LAST_LEVEL = 24;
+
+  function nextLevelHref() {
+    const m = location.pathname.match(/\/level(\d+)\//);
+    if (!m) return "level2/index.html"; // currently on the root level (level 1)
+    const n = parseInt(m[1], 10);
+    return n >= LAST_LEVEL ? "../levels.html" : `../level${n + 1}/index.html`;
+  }
+
+  function wireWinButtons() {
+    const restartBtn = document.getElementById("restartBtn");
+    if (restartBtn) restartBtn.addEventListener("click", () => location.reload());
+    const nextBtn = document.getElementById("nextLevelBtn");
+    if (nextBtn) nextBtn.addEventListener("click", () => { location.href = nextLevelHref(); });
+  }
+
+  return {
+    nearestPointInRect, isInsideAnyFloor, isInsideRect, resolveFloor,
+    initInput,
+    startLoop,
+    renderWithFog,
+    drawPlayer: defaultDrawPlayer,
+    drawPlayerFigure,
+    initIdleVoice, playFallScream, playUhOh, playElectrifyClip, playStoneStep,
+    wireWinButtons,
+    dampenedFlip,
+    drawOrb, drawFloors, drawScuffs, drawTorches, drawDecor,
+    torchesForHorizCorridor, randomScuffsForRect,
+  };
+})();
