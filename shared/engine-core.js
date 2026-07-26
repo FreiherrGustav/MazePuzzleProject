@@ -201,7 +201,11 @@ const Engine = (() => {
   // and the images it loads are otherwise inert.
   // ==========================================================================
 
-  const VIGNETTE_CYCLE_SEC = 12; // full loop through all 3 variants
+  // 20s full loop -- the three variants now differ from each other much
+  // more (see scripts/make_vignette.py's v2, blended-mist rewrite), so
+  // the cycle was lengthened alongside that to keep the drift reading as
+  // slow, ambient mist rather than an "active"-looking flicker.
+  const VIGNETTE_CYCLE_SEC = 20;
   const VIGNETTE_BASE_PATH = "vignette-"; // + N + ".png", resolved below per level depth
 
   let vignetteImages = null; // Image[3] once loading has started
