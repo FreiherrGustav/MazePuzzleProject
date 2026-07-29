@@ -15,7 +15,7 @@ single-fork-prototype/
   shared/tiger-trap.js   # opt-in predator hazard (see below) -- used by most levels from 12 onward
   Sounds/               # tiger-trap.js's mp3 sound-effect files (roars, meows, screams, chomp, burp)
   index.html, style.css, maze-data.js, audio.js, game.js   # Level 1 (root)
-  level2/ .. level24/   # same 4-file pattern per level
+  level2/ .. level25/   # same 4-file pattern per level
 ```
 
 Every level's `index.html` loads scripts in this fixed order:
@@ -365,10 +365,20 @@ gauntlet (reusing level 19/20's own light-count-to-direction table) where
 every dead end throughout the whole level is a portal, and whether a given
 portal helps or kills is never visible — only whether it was reached by
 going the one indicated direction or not. Level 24 is a sixth sub-family
-of one — a single-room logic
-puzzle (Knights and Knaves, physicalized) where the whole challenge is
-deducing that the answer given is always the wrong one. All levels share the fog-of-war, floor-union
-collision, and (as of the engine retrofit) the shared draw primitives.
+of one — not a new mechanic but a deliberate composite: one four-corner
+hub sends the player down four independent, previously-established
+room-chain paths (level 20's light-count code, level 18's direct
+pointing-torches code, level 19's inverted pointing-torches code, and an
+uncoded decorative-lights approach corridor), each terminating in a
+different borrowed set piece (a level-15-style color reveal, a
+level-12/15-style numeral reveal, a new patrolling-Minotaur hazard, and a
+repurposed Atmosphere Factory room), with the four paths' own discoveries
+gating a single electrified door via AND rather than any one path solving
+the level alone. Level 25 is a seventh sub-family of one — a single-room
+logic puzzle (Knights and Knaves, physicalized) where the whole challenge
+is deducing that the answer given is always the wrong one. All levels
+share the fog-of-war, floor-union collision, and (as of the engine
+retrofit) the shared draw primitives.
 
 1. **Fake/real exit + hidden button.** Two visible exits; one is fake
    (triggers a "YOU ESCAPED! ...oh." fakeout, full reset). A secret wall
@@ -1564,7 +1574,99 @@ pass-throughs in the same maze.
    roll, not a fixed W/N/E/S march — through their respective portals
    reliably reaches the real final room and wins.
 
-24. **Ask the Other Statue.** A sixth sub-family of one — the Knights and
+24. **The Minotaur's Maze.** A composite level rather than a new mechanic
+   of its own: `room0` is the only room in the whole level with all four
+   corner lights lit at once (every other room's light state means
+   something specific; this one just marks "the choice point"), and its
+   four sides lead to four independent, borrowed-mechanic paths, each a
+   3-room (or, for the fourth, 4-room) light-coded chain terminating in
+   its own set piece:
+   - **Path A** reuses level 20's light-COUNT code (1=W, 2=N, 3=E, 4=S)
+     verbatim, including its wrong-turn tiger/floor traps. Its dead end,
+     after a 2s dwell, reveals one color from the Atmosphere Factory's own
+     ten-color palette via the same drifting-mist technique level 15 uses
+     for its hidden-room reveals — just one fixed puff-set instead of
+     per-room, since there's only ever one color to show here.
+   - **Path B** reuses level 18's direct pointing-torches code (two
+     lights flank the correct exit). Its dead end, after a 2s dwell,
+     reveals a Roman numeral I-X — the same ring numbering levels 12/15
+     already use for their ten hidden branch rooms.
+   - **Path C** reuses level 19's inverted pointing-torches code (two
+     lights flank a side, the correct exit is the OPPOSITE side,
+     restricted to a left/right turn so "straight ahead" is never the
+     false read — level 19's own constraint, reused unchanged). It
+     terminates in a large, fog-free room holding a new hazard,
+     `shared/minotaur.js`: a patrolling NPC (drawn from the real
+     `minotaur.png` reference art, mirrored to face its direction of
+     travel with a walk-cycle bob rather than a pixel-extracted sprite
+     like `Tiger`) that never chases or catches the player — it just
+     paces a fixed waypoint loop, "notices" the player after a short
+     dwell (firing a one-shot `Minotaur hello..mp3`), and occasionally
+     speaks one of three flavor-line phrase clips while the player
+     lingers (each at most once ever, never closer than 8s apart — an
+     edge-triggered "already fired" flag per line, the same one-shot
+     pattern `Tiger`'s own wake cue already established, not a generic
+     cooldown utility). The room also has several hidden (invisible but
+     walkable) decoy wall-paths that lead nowhere, added via the
+     project's existing `hiddenKeys`-per-room convention.
+   - **Path D** has no code to read at all — its torches sit at random
+     (but never all four, room0's own reserved look) corner positions
+     purely for decoration, every exit is equally valid, and wrong turns
+     are plain trap-free dead ends (`makePlainDeadEnd`, deliberately
+     omitting the trap roll the other three paths' wrong turns keep).
+     It ends in a plain dead end with one hidden path (an invisible floor
+     rect, same `hiddenKeys` convention as Path C's decoys) into a
+     repurposed Atmosphere Factory room.
+
+   **The Atmosphere Factory room** reuses level 15's `ROOM` rect,
+   `hiddenRoomsList()` ring, and ten-tile floor grid outright — its
+   horizontal center (450) already matches this file's own hub
+   convention, so the generic `branchRect`/`connect()` machinery every
+   other room in this level uses wires straight into it with no bespoke
+   geometry needed. Its mechanic is different from level 15's full
+   ten-step sequence, though: the room's own north exit is an electrified
+   door (level 15's `wallBlock`/`wallContactZone` stun-until-passable
+   pattern, reused unchanged) gated on three independently-earned
+   conditions instead of one puzzle — stepping the one tile matching Path
+   A's revealed color (`state.stoneActivated`), pressing the one
+   hidden-ring button matching Path B's revealed numeral
+   (`state.hiddenRoomActivated`), and having triggered the Minotaur's
+   hello in Path C's room (`state.minotaurTriggered`); `state.doorUnlocked`
+   is just the AND of all three, recomputed every frame. The other nine
+   hidden-ring buttons keep level 12's usual button-role assortment
+   (falseCollapse/death/tiger, plus the same timed collapse race and
+   `COLLAPSE_DURATION` squish) — but the one CORRECT button (Path B's
+   target) deliberately never starts that timer at all, activating
+   cleanly with its own calm `safeConfirm()` chime instead of
+   `collapseAlarm()`, matching the request that the correct room "will
+   not trigger the timer death as normal."
+
+   Beyond the door: a second large, fog-free room (the Escape Room) with
+   the level's escape orb and a second Minotaur instance patrolling its
+   own waypoint loop — ambiance only at this point, since Path C already
+   satisfied the door's third condition — that plays a one-shot
+   `Minotaur escape cue.mp3` once the player has walked far enough in
+   (`room.deepTriggerY`, a plain distance-from-entry threshold).
+
+   As with every room-chain level in this family, the ENTIRE maze
+   (topology, wrong-turn trap rolls, and both hint indices/button-role
+   assignment) rerolls fresh via `buildMaze()` on every death — a
+   `falseCollapse`/`death`/tiger catch anywhere in any of the four paths
+   sends the player back to a brand new room0 with fresh hints, not a
+   forgiving "keep your progress" respawn.
+
+   Verified via direct state manipulation (300 rerolled `buildMaze()`
+   calls checked for dangling room references and correct button-role
+   distribution; live-page probes confirming the full three-condition
+   door sequence — dwell reveals, tile activation, correct-button
+   activation without triggering `collapsing`, the gated exit refusing to
+   fire locked and succeeding once unlocked, and reaching the escape orb
+   landing in `"won"` — plus separately confirming a `falseCollapse`
+   button still starts and expires into `"squishing"`, a `death` button
+   still triggers `"dying"`, room0 always shows exactly 4 torches, and
+   the door's contact zone still stuns while locked).
+
+25. **Ask the Other Statue.** A sixth sub-family of one — the Knights and
    Knaves riddle, built up from first principles across three rooms
    instead of dropped on the player pre-assembled. `state.roomId`
    ("room1"/"room2"/"room3") selects which room's floors/statues/tokens

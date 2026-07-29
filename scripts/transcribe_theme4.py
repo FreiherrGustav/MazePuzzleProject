@@ -1,18 +1,19 @@
 """
-Transcribes the string section (Violin 1/2, Viola, Cello, Contrabass) out
-of 'maze puzzle theme 4.mid' into the same [startSec, durSec, midiNote,
-velocity, partIndex] note-list format shared/music-data.js already uses
-for theme 2 -- see shared/music.js, which resynthesizes MUSIC_DATA.notes
-live with Web Audio oscillators (no actual .mid playback at runtime).
+Transcribes the string section PLUS Harp and Keyboards out of 'maze
+puzzle theme 4.mid' into the same [startSec, durSec, midiNote, velocity,
+partIndex] note-list format shared/music-data.js already uses for theme
+2 -- see shared/music.js, which resynthesizes MUSIC_DATA.notes live with
+Web Audio oscillators (no actual .mid playback at runtime).
 
-Only tracks 26-30 (Violin 1, Violin 2, Viola, Cello, Contrabass) are used,
-matching music.js's PART_TONE array (exactly 5 timbres, indices 0-4) --
-this orchestral template also has populated Harp/Keyboards tracks, but
-extending PART_TONE for those isn't needed to match the existing theme's
-instrumentation, so they're left out.
+Tracks used: 26-30 (Violin 1, Violin 2, Viola, Cello, Contrabass -- the
+sustained/bowed voices, PART_TONE indices 0-4), plus 19 (Harp) and 20
+(Keyboards/piano) as new PART_TONE indices 5-6, given a plucked/struck
+envelope in music.js rather than the strings' bowed one (see PLUCKED_PARTS
+there) since a harp/piano note decays on its own rather than being held.
 
-Drops each part's single note-0 "keyswitch" artifact at the very start,
-same cleanup the original theme-2 transcription applied.
+Drops each part's single note-0 "keyswitch" artifact at the very start
+where present, same cleanup the original theme-2 transcription applied
+(harp/keyboards don't have one, but the check is harmless either way).
 
 One-off asset build script -- not part of the runtime. Writes
 shared/music-data-2.js (kept alongside the original as MUSIC_DATA_2,
@@ -33,6 +34,8 @@ PARTS = [
     (28, "viola"),
     (29, "cello"),
     (30, "contrabass"),
+    (19, "harp"),
+    (20, "keyboards"),
 ]
 
 

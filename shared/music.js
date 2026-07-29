@@ -35,12 +35,22 @@ const Music = (() => {
 
   // Per-part timbre: a little brighter/forward as you go up the string
   // section, panned across the stereo field the way a real section sits.
+  // Index 5 (harp -- theme 4 only) is `pluck: true`: a plucked note
+  // decays on its own the instant it's played rather than being held and
+  // bowed, so scheduleNote gives it a fast-attack, decay-only envelope
+  // with no sustain plateau and no vibrato, instead of reusing the
+  // bowed-strings shape. Index 6 (keyboards/piano) is `piano: true` and
+  // gets its own dedicated synthesis in schedulePianoNote -- a struck
+  // note needs more than the harp's shape to actually read as a piano
+  // rather than a second harp (see that function for why).
   const PART_TONE = [
     { pan: -0.35, gain: 0.85, cutoff: 3400 }, // violin 1
     { pan: -0.15, gain: 0.8, cutoff: 3100 },  // violin 2
     { pan: 0.15, gain: 0.85, cutoff: 2500 },  // viola
     { pan: 0.35, gain: 0.95, cutoff: 1800 },  // cello
     { pan: 0.0, gain: 0.9, cutoff: 1100 },    // contrabass
+    { pan: -0.5, gain: 0.6, cutoff: 5000, pluck: true },  // harp
+    { pan: 0.5, gain: 0.7, cutoff: 4600, piano: true },   // keyboards / piano
   ];
 
   let ctx = null;
@@ -52,6 +62,7 @@ const Music = (() => {
   let loopOffset = 0;       // multiples of duration added to notes[i][0] once looped
   let schedulerTimer = null;
   let currentTrack = null;  // MUSIC_DATA or MUSIC_DATA_2, picked fresh every start()
+  let noiseBuffer = null;   // short white-noise burst, built once in ensureContext(), reused by every piano note's hammer transient
 
   function pickTrackIndex() {
     return Math.floor(Math.random() * TRACKS.length);
@@ -61,51 +72,164 @@ const Music = (() => {
     return 440 * Math.pow(2, (midi - 69) / 12);
   }
 
-  function scheduleNote(n, t) {
+  // Piano: a struck string needs more than the harp's single decaying
+  // pluck to actually read as a piano rather than a second harp. Three
+  // things a plain oscillator-pair can't give it on their own:
+  //   - a fundamental with a fast attack THEN a two-stage decay (a quick
+  //     initial dip before settling into a longer tail), rather than one
+  //     smooth exponential fade;
+  //   - an octave-up partial that decays much faster than the
+  //     fundamental, so the attack is brighter than the tail -- real
+  //     struck strings lose their upper harmonics first;
+  //   - a brief filtered noise burst right at the attack (the
+  //     "hammer-strike" transient), which is what actually makes an
+  //     onset read as percussive/struck instead of bowed or plucked.
+  // Kept as its own function rather than another branch in scheduleNote
+  // because of that extra sub-voice (the octave partial) and the noise
+  // burst, both routed independently rather than through the shared
+  // filter/voiceGain path scheduleNote's other two shapes use.
+  function schedulePianoNote(n, t) {
     const durSec = n[1], midi = n[2], vel = n[3], partIdx = n[4];
     const part = PART_TONE[partIdx] || PART_TONE[0];
     const freq = noteFreq(midi);
     const peak = Math.max(0.0006, Math.min(1, vel / 127) * part.gain);
-    const attack = Math.min(0.12, Math.max(0.01, durSec * 0.3));
-    const release = Math.min(0.3, Math.max(0.05, durSec * 0.4));
-    const sustainEnd = t + Math.max(durSec, attack + release + 0.05) - release;
-    const stopAt = sustainEnd + release + 0.05;
+    const decay = Math.max(0.6, Math.min(2.6, durSec * 2.2));
+    const stopAt = t + decay + 0.05;
 
-    const voiceGain = ctx.createGain();
-    voiceGain.gain.setValueAtTime(0.0001, t);
-    voiceGain.gain.exponentialRampToValueAtTime(peak, t + attack);
-    voiceGain.gain.setValueAtTime(peak, sustainEnd);
-    voiceGain.gain.exponentialRampToValueAtTime(0.0001, sustainEnd + release);
+    const panner = ctx.createStereoPanner ? ctx.createStereoPanner() : masterGain;
+    if (panner !== masterGain) {
+      panner.pan.value = part.pan;
+      panner.connect(masterGain);
+    }
 
+    // Fundamental.
     const filter = ctx.createBiquadFilter();
     filter.type = "lowpass";
-    filter.frequency.value = part.cutoff;
+    filter.Q.value = 0.4;
+    filter.frequency.setValueAtTime(part.cutoff, t);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(400, part.cutoff * 0.25), t + decay);
+
+    const voiceGain = ctx.createGain();
+    const earlyDecayEnd = t + Math.min(0.25, decay * 0.3);
+    voiceGain.gain.setValueAtTime(0.0001, t);
+    voiceGain.gain.exponentialRampToValueAtTime(peak, t + 0.004);
+    voiceGain.gain.exponentialRampToValueAtTime(peak * 0.35, earlyDecayEnd);
+    voiceGain.gain.exponentialRampToValueAtTime(0.0001, t + decay);
+
+    const osc1 = ctx.createOscillator();
+    osc1.type = "triangle";
+    osc1.frequency.value = freq;
+    osc1.detune.value = -3;
+    const osc2 = ctx.createOscillator();
+    osc2.type = "triangle";
+    osc2.frequency.value = freq;
+    osc2.detune.value = 3;
+    osc1.connect(filter);
+    osc2.connect(filter);
+    filter.connect(voiceGain);
+    voiceGain.connect(panner);
+
+    // Octave-up partial -- fades out well before the fundamental does.
+    const partialDecay = Math.min(0.5, decay * 0.4);
+    const partialGain = ctx.createGain();
+    partialGain.gain.setValueAtTime(0.0001, t);
+    partialGain.gain.exponentialRampToValueAtTime(peak * 0.45, t + 0.004);
+    partialGain.gain.exponentialRampToValueAtTime(0.0001, t + partialDecay);
+    const osc3 = ctx.createOscillator();
+    osc3.type = "sine";
+    osc3.frequency.value = freq * 2;
+    osc3.connect(partialGain);
+    partialGain.connect(panner);
+
+    // Hammer-strike transient.
+    const hammer = ctx.createBufferSource();
+    hammer.buffer = noiseBuffer;
+    const hammerFilter = ctx.createBiquadFilter();
+    hammerFilter.type = "bandpass";
+    hammerFilter.frequency.value = Math.min(6000, freq * 4);
+    hammerFilter.Q.value = 0.7;
+    const hammerGain = ctx.createGain();
+    hammerGain.gain.setValueAtTime(peak * 0.35, t);
+    hammerGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.035);
+    hammer.connect(hammerFilter);
+    hammerFilter.connect(hammerGain);
+    hammerGain.connect(panner);
+    hammer.start(t);
+    hammer.stop(t + 0.04);
+
+    osc1.start(t); osc2.start(t); osc3.start(t);
+    osc1.stop(stopAt); osc2.stop(stopAt); osc3.stop(t + partialDecay + 0.05);
+  }
+
+  function scheduleNote(n, t) {
+    const durSec = n[1], midi = n[2], vel = n[3], partIdx = n[4];
+    const part = PART_TONE[partIdx] || PART_TONE[0];
+    if (part.piano) { schedulePianoNote(n, t); return; }
+    const freq = noteFreq(midi);
+    const peak = Math.max(0.0006, Math.min(1, vel / 127) * part.gain);
+
+    const voiceGain = ctx.createGain();
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
     filter.Q.value = 0.3;
 
     const osc1 = ctx.createOscillator();
-    osc1.type = "sawtooth";
     osc1.frequency.value = freq;
-    osc1.detune.value = -6;
     const osc2 = ctx.createOscillator();
-    osc2.type = "sawtooth";
     osc2.frequency.value = freq;
-    osc2.detune.value = 6;
     osc1.connect(filter);
     osc2.connect(filter);
 
-    // A light vibrato on notes held long enough for it to read as bowed
-    // rather than a flat synth tone.
-    let lfo = null;
-    if (durSec > 0.45) {
-      lfo = ctx.createOscillator();
-      lfo.frequency.value = 5.4;
-      const lfoGain = ctx.createGain();
-      lfoGain.gain.value = freq * 0.006;
-      lfo.connect(lfoGain);
-      lfoGain.connect(osc1.frequency);
-      lfoGain.connect(osc2.frequency);
-      lfo.start(t);
-      lfo.stop(stopAt);
+    let stopAt;
+    if (part.pluck) {
+      // Struck/plucked (harp, keyboards): fast attack, exponential decay
+      // straight to silence -- no sustain plateau, no vibrato, since a
+      // plucked note starts dying the instant it's played rather than
+      // being held and bowed. The filter cutoff decays alongside the
+      // gain too, so the bright attack softens into a rounder tail, the
+      // way a real harp/piano note's upper harmonics fade faster than
+      // its fundamental.
+      osc1.type = "triangle";
+      osc2.type = "triangle";
+      osc1.detune.value = -4;
+      osc2.detune.value = 4;
+      const decay = Math.max(0.35, Math.min(2.2, durSec * 1.8));
+      stopAt = t + decay + 0.05;
+      voiceGain.gain.setValueAtTime(0.0001, t);
+      voiceGain.gain.exponentialRampToValueAtTime(peak, t + 0.006);
+      voiceGain.gain.exponentialRampToValueAtTime(0.0001, t + decay);
+      filter.frequency.setValueAtTime(part.cutoff, t);
+      filter.frequency.exponentialRampToValueAtTime(Math.max(300, part.cutoff * 0.15), t + decay);
+    } else {
+      // Bowed strings: attack into a held sustain, then release -- same
+      // shape this module always used.
+      osc1.type = "sawtooth";
+      osc2.type = "sawtooth";
+      osc1.detune.value = -6;
+      osc2.detune.value = 6;
+      const attack = Math.min(0.12, Math.max(0.01, durSec * 0.3));
+      const release = Math.min(0.3, Math.max(0.05, durSec * 0.4));
+      const sustainEnd = t + Math.max(durSec, attack + release + 0.05) - release;
+      stopAt = sustainEnd + release + 0.05;
+      voiceGain.gain.setValueAtTime(0.0001, t);
+      voiceGain.gain.exponentialRampToValueAtTime(peak, t + attack);
+      voiceGain.gain.setValueAtTime(peak, sustainEnd);
+      voiceGain.gain.exponentialRampToValueAtTime(0.0001, sustainEnd + release);
+      filter.frequency.value = part.cutoff;
+
+      // A light vibrato on notes held long enough for it to read as bowed
+      // rather than a flat synth tone.
+      if (durSec > 0.45) {
+        const lfo = ctx.createOscillator();
+        lfo.frequency.value = 5.4;
+        const lfoGain = ctx.createGain();
+        lfoGain.gain.value = freq * 0.006;
+        lfo.connect(lfoGain);
+        lfoGain.connect(osc1.frequency);
+        lfoGain.connect(osc2.frequency);
+        lfo.start(t);
+        lfo.stop(stopAt);
+      }
     }
 
     let out = filter;
@@ -149,7 +273,27 @@ const Music = (() => {
     ctx = new (window.AudioContext || window.webkitAudioContext)();
     masterGain = ctx.createGain();
     masterGain.gain.value = 0.0001;
-    masterGain.connect(ctx.destination);
+    // A gentle limiter on the summed output -- with harp/keyboards added
+    // (theme 4 can have up to ~7 simultaneous voices vs. the original 5),
+    // additive synthesis can push transient peaks into clipping, which
+    // reads as distortion. This catches that without needing to retune
+    // every individual part's gain by hand.
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -8;
+    limiter.knee.value = 12;
+    limiter.ratio.value = 12;
+    limiter.attack.value = 0.003;
+    limiter.release.value = 0.25;
+    masterGain.connect(limiter);
+    limiter.connect(ctx.destination);
+
+    // A short white-noise burst, reused for every piano note's
+    // hammer-strike transient (see schedulePianoNote) -- built once here
+    // rather than regenerated per note (keyboards alone is ~190 notes).
+    const noiseLen = Math.ceil(ctx.sampleRate * 0.03);
+    noiseBuffer = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
+    const noiseData = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < noiseLen; i++) noiseData[i] = Math.random() * 2 - 1;
   }
 
   // A level calls this once, from the same user-gesture unlock that calls

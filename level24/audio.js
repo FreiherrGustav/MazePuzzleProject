@@ -1,9 +1,11 @@
-// Small synth SFX library for level 21 — a mechanical lever/altar/statue
-// set plus the shared fallWhistle/winChime shapes every trap-door level
-// uses. Extended for the three-room rebuild: pickupChime (WHO/DOOR token
-// collection), bounceThud (room 1/2's harmless recoverable failures),
-// commitClunk + sealClang (room 3's commit lever and the portcullis it
-// drops), and a pitch-shifted armSwing for rooms 1/2's affirm/deny axis.
+// Small synth SFX library for level 24 -- a superset of level 12's
+// button/collapse/death cues (the Atmosphere Factory's hidden-room ring)
+// and level 20's fall whistle (Paths A/B/C's floor traps), plus two new
+// cues of its own: a calm "safe confirm" for the one hidden-room button
+// that deliberately never starts the collapse timer, and the door's own
+// unlock tone once all three conditions are met. The Minotaur's own
+// vocal cues (hello/phrase/goodbye/escape) are real recorded clips played
+// by shared/minotaur.js, not synthesized here.
 "use strict";
 
 const SFX = (() => {
@@ -39,38 +41,60 @@ const SFX = (() => {
     osc.stop(now + dur + 0.02);
   }
 
-  // A single mechanical clunk -- the lever committing to its one pull.
-  function leverPull() {
+  function buttonClick() {
     if (!ctx) return;
     const now = ctx.currentTime;
-    tone(150, 0.1, "square", 0.28, now);
-    tone(80, 0.16, "sine", 0.2, now + 0.04);
+    tone(180, 0.09, "square", 0.22, now);
+    tone(90, 0.14, "sine", 0.18, now + 0.05);
   }
 
-  // Touching an already-used lever -- a duller, shorter thud, reading as
-  // "this doesn't do anything anymore" rather than a real event.
-  function leverJammed() {
+  function deathZap() {
     if (!ctx) return;
     const now = ctx.currentTime;
-    tone(90, 0.08, "square", 0.12, now);
-  }
-
-  // A low stone-grinding creak as the queried statue's arm swings into
-  // position -- distinct from the lever's own sharper click. `positive`
-  // (rooms 1/2's affirm/deny axis only; omitted for room 3's left/right
-  // swing) nudges the pitch up for an affirm, down for a deny, so the two
-  // read as different events even with the fog hiding the arm itself.
-  function armSwing(positive) {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const base = positive === true ? 85 : positive === false ? 58 : 70;
     const osc = ctx.createOscillator();
     osc.type = "sawtooth";
-    osc.frequency.setValueAtTime(base, now);
-    osc.frequency.linearRampToValueAtTime(base - 20, now + 0.4);
+    osc.frequency.setValueAtTime(500, now);
+    osc.frequency.exponentialRampToValueAtTime(1400, now + 0.1);
+    osc.frequency.exponentialRampToValueAtTime(60, now + 0.5);
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.16, now + 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.32, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.52);
+    osc.connect(gain);
+    gain.connect(masterGain);
+    osc.start(now);
+    osc.stop(now + 0.54);
+  }
+
+  function collapseAlarm() {
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    for (let i = 0; i < 3; i++) {
+      const t = now + i * 0.3;
+      const osc = ctx.createOscillator();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(220, t);
+      osc.frequency.exponentialRampToValueAtTime(660, t + 0.2);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(0.25, t + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+      osc.connect(gain);
+      gain.connect(masterGain);
+      osc.start(t);
+      osc.stop(t + 0.26);
+    }
+  }
+
+  function squishThud() {
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(180, now);
+    osc.frequency.exponentialRampToValueAtTime(40, now + 0.4);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.35, now);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
     osc.connect(gain);
     gain.connect(masterGain);
@@ -78,64 +102,6 @@ const SFX = (() => {
     osc.stop(now + 0.47);
   }
 
-  // A bright, light click -- picking up a WHO or DOOR token. Distinct
-  // from every other cue in the set (all lower and either sharper or
-  // more mechanical), so "you're now carrying something" reads instantly.
-  function pickupChime() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    tone(880, 0.07, "sine", 0.18, now);
-  }
-
-  // Room 1/2's harmless recoverable failure -- a soft, springy "boing,"
-  // not a zap or a thud, since nothing bad actually happened.
-  function bounceThud() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(220, now);
-    osc.frequency.exponentialRampToValueAtTime(340, now + 0.09);
-    osc.frequency.exponentialRampToValueAtTime(180, now + 0.22);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.22, now + 0.03);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
-    osc.connect(gain);
-    gain.connect(masterGain);
-    osc.start(now);
-    osc.stop(now + 0.28);
-  }
-
-  // Room 3's commit lever -- a heavier, more deliberate clunk than the
-  // altar's own lighter mechanism, reading as "this is final."
-  function commitClunk() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    tone(120, 0.14, "square", 0.3, now);
-    tone(60, 0.22, "sine", 0.24, now + 0.05);
-  }
-
-  // The portcullis dropping the instant a commit locks in -- a short,
-  // heavy scrape-and-slam.
-  function sealClang() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    osc.type = "sawtooth";
-    osc.frequency.setValueAtTime(300, now);
-    osc.frequency.exponentialRampToValueAtTime(40, now + 0.3);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.3, now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
-    osc.connect(gain);
-    gain.connect(masterGain);
-    osc.start(now);
-    osc.stop(now + 0.34);
-  }
-
-  // Classic cartoon "falling" slide-whistle -- same shape as every other
-  // level's floor-collapse trap.
   function fallWhistle() {
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -152,6 +118,33 @@ const SFX = (() => {
     osc.stop(now + 0.78);
   }
 
+  // Paths A/B's dwell-tell reveal (the color mist / the Roman numeral) --
+  // same soft two-note twinkle level 15 uses for its own dwell-tells.
+  function reveal() {
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    tone(880, 0.12, "sine", 0.16, now);
+    tone(1318.5, 0.18, "sine", 0.14, now + 0.09);
+  }
+
+  // The one hidden-room button that's actually correct, in the Atmosphere
+  // Factory -- deliberately calm and reassuring, the opposite of
+  // collapseAlarm, since this press is the one that's never in danger.
+  function safeConfirm() {
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    tone(523.25, 0.16, "sine", 0.2, now);
+    tone(659.25, 0.22, "sine", 0.18, now + 0.1);
+  }
+
+  // The electrified door disarming once all three conditions are met.
+  function doorUnlock() {
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    tone(523.25, 0.22, "sine", 0.24, now);
+    tone(783.99, 0.32, "sine", 0.22, now + 0.14);
+  }
+
   function winChime() {
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -159,7 +152,7 @@ const SFX = (() => {
   }
 
   return {
-    start, leverPull, leverJammed, armSwing, fallWhistle, winChime,
-    pickupChime, bounceThud, commitClunk, sealClang,
+    start, buttonClick, deathZap, collapseAlarm, squishThud, fallWhistle,
+    reveal, safeConfirm, doorUnlock, winChime,
   };
 })();

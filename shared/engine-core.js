@@ -675,7 +675,7 @@ const Engine = (() => {
   // whenever a new level is appended at the end of the sequence.
   // ==========================================================================
 
-  const LAST_LEVEL = 24;
+  const LAST_LEVEL = 25;
 
   function nextLevelHref() {
     const m = location.pathname.match(/\/level(\d+)\//);
