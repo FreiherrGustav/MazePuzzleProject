@@ -22,11 +22,27 @@
 //   5. Every frame, calling Minotaur.resolveSolid(m, x, y, playerR) with
 //      the player's own desired position (after Engine.resolveFloor) and
 //      using its returned {x,y} instead -- pushes the player out if
-//      they've walked into its body, same technique level 25's own
+//      they've walked into its body, same technique level 30's own
 //      resolveStatueObstacles() uses for its statues. The first bump is
 //      silent; the second and every one after plays a random "annoyed"
 //      line (edge-triggered off actually-touching, not held down).
 //   6. Calling Minotaur.draw(ctx, m) in the render pass.
+// Opt-in charge mechanic (level 25): pass opts.chargeEnabled/opts.hub/
+// opts.entrySide/opts.onCrash to update()/resolveSolid() and a 3rd bump
+// (instead of just another annoyed line) sends it through pause -> charging
+// -> falling -> gettingUp -> back to patrol, crashing in a straight line
+// from wherever the player was standing at that 3rd bump, through the
+// room's own boundary. `opts.onCrash(side)` fires once, on impact, with
+// whichever compass side of opts.hub it hit (never opts.entrySide, which is
+// excluded from being a valid target) -- the level decides what that side
+// means (e.g. "was it the one hiding a path"). Omit these opts (level 24's
+// own usage) and `mode` never leaves "patrol" -- behavior is unchanged.
+// opts.allowEntryCharge/opts.onEntryCharge (level 26): opts.entrySide
+// becomes chargeable too instead of excluded, and a charge landing there
+// runs clean through (no crash/fall) into a new "leading"/"idle" mode this
+// module treats as a no-op in update() -- the level takes over driving the
+// Minotaur's position directly from that point on (steering it through its
+// own multi-room escape route), only still using this module's draw().
 // The real reference art (minotaur.png, project root) is drawn directly via
 // drawImage rather than pixel-extracted like Tiger's sprite — it's already a
 // finished illustration, not a blocky pixel-art source, so there's no
@@ -86,6 +102,61 @@ const Minotaur = (() => {
   function playEscapeCue() { playClip(escapeAudio); }
   function randomInterval() { return PHRASE_MIN_INTERVAL + Math.random() * (PHRASE_MAX_INTERVAL - PHRASE_MIN_INTERVAL); }
 
+  // Placeholder synth cues for the charge mechanic -- a rising growl at the
+  // pause-to-charge launch and a noise-burst/thud on wall impact. A real
+  // recorded clip is expected to replace these later the same way
+  // HELLO_FILE/ANNOYED_FILES already are; kept in a small lazily-created
+  // AudioContext of this module's own (rather than reusing a level's own
+  // SFX context, which this shared file has no handle on) so the charge is
+  // audible the moment it's wired in, with no per-level plumbing required.
+  let placeholderCtx = null;
+  function ensurePlaceholderCtx() {
+    if (!placeholderCtx) placeholderCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (placeholderCtx.state === "suspended") placeholderCtx.resume();
+    return placeholderCtx;
+  }
+  function playChargeRoar() {
+    const ctx = ensurePlaceholderCtx();
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(90, now);
+    osc.frequency.exponentialRampToValueAtTime(170, now + 0.5);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.3, now + 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.55);
+    osc.connect(gain); gain.connect(ctx.destination);
+    osc.start(now); osc.stop(now + 0.58);
+  }
+  function playWallCrash() {
+    const ctx = ensurePlaceholderCtx();
+    const now = ctx.currentTime;
+    const bufferSize = Math.floor(ctx.sampleRate * 0.4);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize);
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = 700;
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.5, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.4);
+    noise.connect(filter); filter.connect(noiseGain); noiseGain.connect(ctx.destination);
+    noise.start(now);
+    const thud = ctx.createOscillator();
+    thud.type = "sine";
+    thud.frequency.setValueAtTime(120, now);
+    thud.frequency.exponentialRampToValueAtTime(40, now + 0.3);
+    const thudGain = ctx.createGain();
+    thudGain.gain.setValueAtTime(0.4, now);
+    thudGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.35);
+    thud.connect(thudGain); thudGain.connect(ctx.destination);
+    thud.start(now); thud.stop(now + 0.4);
+  }
+
   // ==========================================================================
   // Patrol state + movement
   // ==========================================================================
@@ -94,6 +165,20 @@ const Minotaur = (() => {
   const DEFAULT_SPEED = 55; // deliberately slower than the player -- this is ambiance, not a threat
   const WAYPOINT_ARRIVE_DIST = 6;
   const WALK_CYCLE_RATE = 5;
+
+  // ==========================================================================
+  // Opt-in charge mechanic (level 25's own "bump it 3 times and it charges a
+  // wall" puzzle). Everything below only ever fires when a caller passes
+  // opts.chargeEnabled -- absent that (level 24's own usage), `mode` just sits
+  // at "patrol" forever and every function here behaves exactly as before.
+  // ==========================================================================
+
+  const BUMP_THRESHOLD_FOR_CHARGE = 3;
+  const PAUSE_DURATION = 0.6;   // telegraph beat before the charge launches
+  const CHARGE_SPEED = 340;     // well above DEFAULT_SPEED -- this IS a threat
+  const FALL_DURATION = 0.7;
+  const GETUP_DURATION = 0.8;
+  const CHARGE_WALK_CYCLE_RATE = WALK_CYCLE_RATE * 2.3;
 
   function spawn(waypoints, opts) {
     opts = opts || {};
@@ -112,12 +197,24 @@ const Minotaur = (() => {
       phraseTimer: randomInterval(), // periodic while noticed -- see update()
       bumpCount: 0,
       touchingPlayer: false,
+      // Charge state machine -- see the block above. `mode` never leaves
+      // "patrol" unless a caller opts into chargeEnabled.
+      mode: "patrol", // "patrol" | "pause" | "charging" | "falling" | "gettingUp"
+      modeTimer: 0,
+      chargeDir: null,
+      chargeTarget: null,
+      chargeImpactSide: null,
+      chargeCount: 0,
     };
   }
 
   // Resets a minotaur back to its patrol start and clears everything it's
   // said/bumped -- called on a level restart alongside every other hazard's
-  // own reset, so a fresh life gets a fresh "first encounter."
+  // own reset, so a fresh life gets a fresh "first encounter." Charge
+  // progress (bump count, in-progress charge, chargeCount) is transient
+  // per-life state too, same as Tiger's own chase state -- whatever the
+  // charge already PERMANENTLY unlocked (a broken wall) lives in the level's
+  // own state, not here, so it's untouched by this reset.
   function reset(m) {
     m.x = m.waypoints[0].x; m.y = m.waypoints[0].y;
     m.wpIndex = 0;
@@ -128,15 +225,151 @@ const Minotaur = (() => {
     m.phraseTimer = randomInterval();
     m.bumpCount = 0;
     m.touchingPlayer = false;
+    m.mode = "patrol";
+    m.modeTimer = 0;
+    m.chargeDir = null;
+    m.chargeTarget = null;
+    m.chargeImpactSide = null;
+    m.chargeCount = 0;
+  }
+
+  // Ray-vs-rectangle intersection, restricted to whichever of the room's
+  // walls opts.entrySide does NOT name (a bump-line that happens to point
+  // back out through the already-open entry corridor has nothing solid to
+  // hit, so it's excluded -- see the caller in "pause" below). Returns the
+  // nearest valid hit as { x, y, side } or null if the direction only ever
+  // crosses the excluded side (a harmless "whiff").
+  function intersectHubWalls(mx, my, dir, hub, excludeSide) {
+    const hits = [];
+    if (excludeSide !== "N" && dir.y < -1e-6) {
+      const t = (hub.y - my) / dir.y;
+      const x = mx + dir.x * t;
+      if (t > 0 && x >= hub.x && x <= hub.x + hub.w) hits.push({ t, x, y: hub.y, side: "N" });
+    }
+    if (excludeSide !== "S" && dir.y > 1e-6) {
+      const t = (hub.y + hub.h - my) / dir.y;
+      const x = mx + dir.x * t;
+      if (t > 0 && x >= hub.x && x <= hub.x + hub.w) hits.push({ t, x, y: hub.y + hub.h, side: "S" });
+    }
+    if (excludeSide !== "W" && dir.x < -1e-6) {
+      const t = (hub.x - mx) / dir.x;
+      const y = my + dir.y * t;
+      if (t > 0 && y >= hub.y && y <= hub.y + hub.h) hits.push({ t, y, x: hub.x, side: "W" });
+    }
+    if (excludeSide !== "E" && dir.x > 1e-6) {
+      const t = (hub.x + hub.w - mx) / dir.x;
+      const y = my + dir.y * t;
+      if (t > 0 && y >= hub.y && y <= hub.y + hub.h) hits.push({ t, y, x: hub.x + hub.w, side: "E" });
+    }
+    if (!hits.length) return null;
+    hits.sort((a, b) => a.t - b.t);
+    return hits[0];
   }
 
   // opts.playerPresent: is the player currently in this minotaur's own room.
   // opts.noticeDelay: seconds of presence before the one-shot hello fires.
+  // opts.chargeEnabled/opts.hub/opts.entrySide/opts.onCrash: see the charge
+  // block up top -- all four only matter once resolveSolid's own 3rd-bump
+  // check has already flipped `m.mode` away from "patrol".
+  // opts.allowEntryCharge/opts.onEntryCharge (level 26): opts.entrySide
+  // becomes a normal 4th chargeable wall instead of an excluded one, and
+  // landing a charge there hands off to "leading" mode (see below) instead
+  // of falling/getting up -- the level owns everything from that point on.
   function update(m, dt, floors, opts) {
     opts = opts || {};
 
-    // Patrol motion runs regardless of whether the player is present --
-    // it's pacing the room on its own schedule either way.
+    // "leading"/"idle" (level 26): the level itself drives m.x/y/facing/
+    // walkPhase/moving directly (steering it room-by-room through its own
+    // independent route), so this module has nothing left to do for either
+    // mode -- draw() already renders any non-falling mode with the normal
+    // walk-cycle pose driven purely off whatever moving/walkPhase the
+    // caller set, so no draw changes are needed either.
+    if (m.mode === "leading" || m.mode === "idle") return;
+
+    if (m.mode === "pause") {
+      m.modeTimer += dt;
+      m.moving = false;
+      if (m.modeTimer >= PAUSE_DURATION) {
+        const excludeSide = opts.allowEntryCharge ? null : opts.entrySide;
+        const hit = opts.hub ? intersectHubWalls(m.x, m.y, m.chargeDir, opts.hub, excludeSide) : null;
+        if (hit) {
+          const isEntryHit = opts.allowEntryCharge && hit.side === opts.entrySide;
+          // A wall stops just short of the impact so the sprite doesn't
+          // visually poke through it; the entry is already an open
+          // doorway, so instead push 40px PAST it, into the corridor, to
+          // visibly carry the charge through and out rather than stopping
+          // dead in the doorway.
+          const offset = isEntryHit ? 40 : -m.r;
+          m.chargeTarget = { x: hit.x + m.chargeDir.x * offset, y: hit.y + m.chargeDir.y * offset };
+          m.chargeImpactSide = hit.side;
+          m.mode = "charging";
+          m.modeTimer = 0;
+          m.moving = true;
+          playChargeRoar();
+        } else {
+          // The bump-line only ever pointed back out through the entry --
+          // nothing to crash into. A harmless whiff, straight back to patrol.
+          m.mode = "patrol";
+          m.modeTimer = 0;
+        }
+      }
+      return;
+    }
+
+    if (m.mode === "charging") {
+      const dx = m.chargeTarget.x - m.x, dy = m.chargeTarget.y - m.y;
+      const dist = Math.hypot(dx, dy);
+      m.facing = Math.atan2(dy, dx);
+      m.walkPhase += dt * CHARGE_WALK_CYCLE_RATE;
+      // Arrival check must account for the per-frame step distance, not
+      // just a fixed epsilon -- otherwise a large dt/speed combination can
+      // step clean past a close target and start overshooting back and
+      // forth forever, never landing inside a fixed 6px radius.
+      const step = CHARGE_SPEED * dt;
+      if (dist <= Math.max(6, step)) {
+        m.x = m.chargeTarget.x; m.y = m.chargeTarget.y;
+        m.chargeCount += 1;
+        const isEntryHit = opts.allowEntryCharge && m.chargeImpactSide === opts.entrySide;
+        if (isEntryHit && opts.onEntryCharge) {
+          // Ran clean through the doorway -- no crash, no fall, it's off
+          // and running. Everything from here (steering it room-to-room
+          // toward the level's own escape route) is the level's job.
+          m.mode = "leading";
+          m.modeTimer = 0;
+          opts.onEntryCharge(m.chargeImpactSide);
+        } else {
+          m.mode = "falling";
+          m.modeTimer = 0;
+          m.moving = false;
+          playWallCrash();
+          // A handful of expanding, fading dust puffs right at the impact
+          // point -- only for a genuine wall crash, never the entry-side
+          // pass-through above (nothing physically breaks there).
+          if (window.Engine && Engine.spawnDust) Engine.spawnDust(m.x, m.y);
+          if (opts.onCrash) opts.onCrash(m.chargeImpactSide);
+        }
+      } else {
+        m.x += (dx / dist) * step;
+        m.y += (dy / dist) * step;
+      }
+      return;
+    }
+
+    if (m.mode === "falling") {
+      m.modeTimer += dt;
+      if (m.modeTimer >= FALL_DURATION) { m.mode = "gettingUp"; m.modeTimer = 0; }
+      return;
+    }
+
+    if (m.mode === "gettingUp") {
+      m.modeTimer += dt;
+      if (m.modeTimer >= GETUP_DURATION) { m.mode = "patrol"; m.modeTimer = 0; }
+      return;
+    }
+
+    // "patrol" -- unchanged from before the charge mechanic existed. Motion
+    // runs regardless of whether the player is present -- it's pacing the
+    // room on its own schedule either way.
     const wp = m.waypoints[m.wpIndex];
     const dx = wp.x - m.x, dy = wp.y - m.y;
     const dist = Math.hypot(dx, dy);
@@ -181,12 +414,19 @@ const Minotaur = (() => {
 
   // ==========================================================================
   // Solid body — pushes the player out on overlap (same technique as level
-  // 25's own resolveStatueObstacles), and fires a random "annoyed" line on
+  // 28's own resolveStatueObstacles), and fires a random "annoyed" line on
   // every contact after the first (edge-triggered off actually touching,
   // not held down, so leaning against it doesn't spam the line every frame).
   // ==========================================================================
 
-  function resolveSolid(m, x, y, playerR) {
+  // opts.chargeEnabled: opt into the "3rd bump triggers a charge" mechanic
+  // (level 25). Physically pushing the player off the body always happens,
+  // in every mode, including mid-charge (the charge is deliberately
+  // non-lethal -- getting run into just shoves you aside) -- only the
+  // bump-counting/annoyed-line/charge-trigger side effects are restricted
+  // to "patrol" mode, so a shove mid-charge doesn't also start a second one.
+  function resolveSolid(m, x, y, playerR, opts) {
+    opts = opts || {};
     const dx = x - m.x, dy = y - m.y;
     const dist = Math.hypot(dx, dy);
     const minDist = m.r + playerR;
@@ -196,9 +436,18 @@ const Minotaur = (() => {
       if (dist < 0.01) { outX = m.x; outY = m.y - minDist; }
       else { const push = minDist / dist; outX = m.x + dx * push; outY = m.y + dy * push; }
     }
-    if (touching && !m.touchingPlayer) {
+    if (touching && !m.touchingPlayer && m.mode === "patrol") {
       m.bumpCount += 1;
-      if (m.bumpCount > 1) playClip(annoyedAudios[Math.floor(Math.random() * annoyedAudios.length)]);
+      if (opts.chargeEnabled && m.bumpCount >= BUMP_THRESHOLD_FOR_CHARGE) {
+        m.bumpCount = 0;
+        const bx = x - m.x, by = y - m.y;
+        const bdist = Math.hypot(bx, by) || 1;
+        m.chargeDir = { x: bx / bdist, y: by / bdist };
+        m.mode = "pause";
+        m.modeTimer = 0;
+      } else if (m.bumpCount > 1) {
+        playClip(annoyedAudios[Math.floor(Math.random() * annoyedAudios.length)]);
+      }
     }
     m.touchingPlayer = touching;
     return { x: outX, y: outY };
@@ -230,10 +479,43 @@ const Minotaur = (() => {
   const LEG_LIFT_FACTOR = 0.05;       // fraction of drawn size, vertical "step" height
   const LEG_SIDE_SHIFT_FACTOR = 0.02; // fraction of drawn size, small forward/back sway
 
+  // The falling/getting-up pose -- a straight rotate-and-drop of the whole
+  // sprite (no leg-split needed, it's on the ground) shared by both ends of
+  // the crash: "falling" eases 0 -> down, "gettingUp" eases the same curve
+  // back down -> 0, same shape reversed rather than two separate poses.
+  function drawFallen(ctx, m) {
+    const size = m.r * 3.6;
+    const duration = m.mode === "falling" ? FALL_DURATION : GETUP_DURATION;
+    const raw = Math.max(0, Math.min(1, m.modeTimer / duration));
+    const p = m.mode === "falling" ? raw : 1 - raw;
+    const facingLeft = Math.cos(m.facing || 0) < -0.001;
+    const angle = p * Math.PI * 0.42 * (facingLeft ? -1 : 1);
+    const drop = p * m.r * 0.5;
+
+    ctx.save();
+    ctx.translate(m.x, m.y + drop);
+    if (facingLeft) ctx.scale(-1, 1);
+    ctx.rotate(Math.abs(angle));
+    if (image && image.complete && image.naturalWidth > 0) {
+      const iw = image.naturalWidth, ih = image.naturalHeight;
+      const size2 = size;
+      ctx.drawImage(image, 0, 0, iw, ih, -size2 / 2, -size2 * 0.62, size2, size2 * (ih / iw));
+    } else {
+      ctx.fillStyle = "#3a2a1a";
+      ctx.beginPath();
+      ctx.arc(0, -size * 0.15, m.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   function draw(ctx, m) {
+    if (m.mode === "falling" || m.mode === "gettingUp") { drawFallen(ctx, m); return; }
+
     const size = m.r * 3.6; // the source art has generous internal padding
+    const chargeLean = m.mode === "charging" ? 0.16 : 0.05; // charging leans in harder
     const bob = m.moving ? Math.sin(m.walkPhase) * m.r * 0.12 : 0;
-    const lean = m.moving ? Math.sin(m.walkPhase) * 0.05 : 0;
+    const lean = m.moving ? Math.sin(m.walkPhase) * chargeLean : 0;
 
     ctx.save();
     ctx.translate(m.x, m.y + bob);

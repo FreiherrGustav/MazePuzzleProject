@@ -369,7 +369,7 @@ function update(dt) {
   updateMinotaur(dt);
 
   // The Minotaur's body is solid -- push the player back out on overlap
-  // (same technique level 25's own resolveStatueObstacles uses), in
+  // (same technique level 30's own resolveStatueObstacles uses), in
   // whichever of its two rooms is currently active.
   const minotaurHere = room.isMinotaurRoom ? state.minotaurC : (room.isEscapeRoom ? state.minotaurEsc : null);
   if (minotaurHere) {

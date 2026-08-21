@@ -134,6 +134,92 @@ const Engine = (() => {
   }
 
   // ==========================================================================
+  // Interact input — a second, decoupled action alongside movement, for
+  // rooms with a physical prop the player deliberately ticks forward/
+  // backward (starting with shared/dial-pedestal.js's own dial pedestals).
+  // Raw input capture only: this function has no idea what a "pedestal" is
+  // or where one is standing -- it just exposes two one-shot flags,
+  // consumed by whatever opt-in prop module owns proximity-gating them.
+  //
+  //   - Keyboard: Q = one "backward" tick, E = one "forward" tick.
+  //     `event.repeat` (the standard KeyboardEvent flag set true on every
+  //     OS-level auto-repeated keydown while a key stays held) is filtered
+  //     out here -- this alone is what makes "hold the key, get exactly
+  //     one tick" true, with no extra debounce timer needed.
+  //   - Touch: two small circular buttons, injected once (same "scoped
+  //     <style> + DOM, no per-level HTML" approach the polish pass below
+  //     already uses for its own title card), hidden until a level's prop
+  //     logic calls setInteractUIVisible(true). A plain `pointerdown` per
+  //     button already fires exactly once per physical tap -- native touch
+  //     has no OS auto-repeat the way a held key does, so no extra
+  //     filtering is needed on that side.
+  //   - takeBackward()/takeForward(): call-and-clear. Whatever calls these
+  //     each frame is the only thing that can ever consume a given tick.
+  // ==========================================================================
+
+  function initInteract() {
+    let pendingBackward = false, pendingForward = false;
+
+    window.addEventListener("keydown", (e) => {
+      if (e.repeat) return;
+      if (e.code === "KeyQ") pendingBackward = true;
+      else if (e.code === "KeyE") pendingForward = true;
+    });
+
+    const style = document.createElement("style");
+    style.textContent = `
+      .interact-zone {
+        position: absolute; right: 30px; bottom: 50px; z-index: 4;
+        display: none; gap: 14px;
+      }
+      .interact-zone.interact-visible { display: flex; }
+      .interact-btn {
+        width: 56px; height: 56px; border-radius: 50%;
+        background: rgba(255,255,255,0.08);
+        border: 1px solid rgba(255,255,255,0.25);
+        color: rgba(255,255,255,0.8);
+        font-size: 22px; line-height: 1;
+        display: flex; align-items: center; justify-content: center;
+        touch-action: none; user-select: none;
+      }
+      .interact-btn:active { background: rgba(255,255,255,0.25); }
+    `;
+    document.head.appendChild(style);
+
+    const zone = document.createElement("div");
+    zone.className = "interact-zone";
+    const backBtn = document.createElement("div");
+    backBtn.className = "interact-btn";
+    backBtn.textContent = "◀"; // ◀
+    const fwdBtn = document.createElement("div");
+    fwdBtn.className = "interact-btn";
+    fwdBtn.textContent = "▶"; // ▶
+    zone.appendChild(backBtn);
+    zone.appendChild(fwdBtn);
+    const appEl = document.getElementById("app");
+    if (appEl) appEl.appendChild(zone);
+
+    backBtn.addEventListener("pointerdown", (e) => { e.preventDefault(); pendingBackward = true; });
+    fwdBtn.addEventListener("pointerdown", (e) => { e.preventDefault(); pendingForward = true; });
+
+    function takeBackward() {
+      if (!pendingBackward) return false;
+      pendingBackward = false;
+      return true;
+    }
+    function takeForward() {
+      if (!pendingForward) return false;
+      pendingForward = false;
+      return true;
+    }
+    function setInteractUIVisible(visible) {
+      zone.classList.toggle("interact-visible", !!visible);
+    }
+
+    return { takeBackward, takeForward, setInteractUIVisible };
+  }
+
+  // ==========================================================================
   // Core loop — owns requestAnimationFrame and dt clamping (the 0.05s cap
   // every level already used, to keep a slow/backgrounded tab from taking
   // one huge simulation step on return). Calls the level's own update(dt)
@@ -160,7 +246,20 @@ const Engine = (() => {
   // the clip.
   // ==========================================================================
 
-  function renderWithFog(ctx, canvasW, canvasH, player, fogRadius, drawScene) {
+  // How far beyond fogRadius a torch's own glow can still faintly bleed
+  // through -- see the distant-torch-glow block below.
+  const TORCH_BLEED_RANGE = 90;
+
+  // `opts.torches` (optional): the current room's own torch list (same
+  // array a level already passes to Engine.drawTorches) -- when given,
+  // any torch beyond the fog's hard edge but still within
+  // TORCH_BLEED_RANGE gets a faint, distance-falloff glow bled through
+  // the darkness, a soft "something's out there" anchor toward corridors
+  // and rooms not yet close enough to fully reveal. Omit it (every
+  // existing call site, unchanged) and this is a no-op -- the fog renders
+  // exactly as it always has.
+  function renderWithFog(ctx, canvasW, canvasH, player, fogRadius, drawScene, opts) {
+    opts = opts || {};
     ctx.clearRect(0, 0, canvasW, canvasH);
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, canvasW, canvasH);
@@ -174,6 +273,25 @@ const Engine = (() => {
 
     ctx.restore();
 
+    if (opts.torches && opts.torches.length) {
+      const c = opts.torchColor || DEFAULT_TORCH_COLOR;
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      for (const t of opts.torches) {
+        const d = Math.hypot(t.x - player.x, t.y - player.y);
+        if (d <= fogRadius || d > fogRadius + TORCH_BLEED_RANGE) continue;
+        const falloff = 1 - (d - fogRadius) / TORCH_BLEED_RANGE;
+        const alpha = 0.35 * falloff * falloff; // faint, and fades fast near the outer edge
+        const r = 30;
+        const grad = ctx.createRadialGradient(t.x, t.y, 0, t.x, t.y, r);
+        grad.addColorStop(0, `rgba(${c.r},${c.g},${c.b},${alpha})`);
+        grad.addColorStop(1, `rgba(${c.r},${c.g},${c.b},0)`);
+        ctx.fillStyle = grad;
+        ctx.beginPath(); ctx.arc(t.x, t.y, r, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
+
     ctx.strokeStyle = "rgba(255,255,255,0.12)";
     ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(player.x, player.y, fogRadius, 0, Math.PI * 2); ctx.stroke();
@@ -185,6 +303,73 @@ const Engine = (() => {
     // The one guarded call in this whole function that isn't original --
     // everything else above is untouched.
     if (POLISH_ENABLED) drawPolishVignette(ctx, canvasW, canvasH);
+  }
+
+  // ==========================================================================
+  // Screen shake — a tiny, brief random canvas jitter for hard impacts
+  // (the Minotaur's charge landing on a wall, a floor trap giving way). A
+  // level calls Engine.triggerScreenShake(...) at the moment of impact and
+  // Engine.applyScreenShake(ctx) at the very top of its own render()
+  // (wrapped in its own save/restore, before any drawing) every frame --
+  // a no-op once the shake's short duration has elapsed.
+  // ==========================================================================
+
+  let shakeMagnitude = 0;
+  let shakeUntil = 0;
+
+  function triggerScreenShake(magnitude, durationSec) {
+    shakeMagnitude = magnitude;
+    shakeUntil = performance.now() + durationSec * 1000;
+  }
+  function applyScreenShake(ctx) {
+    if (performance.now() >= shakeUntil) return;
+    const dx = (Math.random() - 0.5) * 2 * shakeMagnitude;
+    const dy = (Math.random() - 0.5) * 2 * shakeMagnitude;
+    ctx.translate(dx, dy);
+  }
+
+  // ==========================================================================
+  // Dust puffs — a handful of small expanding, fading grey circles for a
+  // physical impact (the Minotaur crashing into a wall). One shared
+  // particle list (this file is a singleton per page, same as everything
+  // else here) -- a level calls Engine.spawnDust(x, y) once per impact,
+  // Engine.updateDust(dt) once per frame, and Engine.drawDust(ctx) in its
+  // own render pass wherever it wants the puffs layered.
+  // ==========================================================================
+
+  let dustParticles = [];
+
+  function spawnDust(x, y, opts) {
+    opts = opts || {};
+    const count = opts.count || (6 + Math.floor(Math.random() * 3)); // 6-8
+    for (let i = 0; i < count; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 40 + Math.random() * 70;
+      dustParticles.push({
+        x, y,
+        vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+        r: 4 + Math.random() * 4,
+        age: 0, life: 0.5,
+      });
+    }
+  }
+  function updateDust(dt) {
+    for (let i = dustParticles.length - 1; i >= 0; i--) {
+      const p = dustParticles[i];
+      p.age += dt;
+      if (p.age >= p.life) { dustParticles.splice(i, 1); continue; }
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      p.vx *= 0.9; p.vy *= 0.9; // drag -- the puff slows as it expands
+    }
+  }
+  function drawDust(ctx) {
+    for (const p of dustParticles) {
+      const t = p.age / p.life;
+      const alpha = 0.5 * (1 - t);
+      const r = p.r * (1 + t * 1.8); // expanding
+      ctx.fillStyle = `rgba(160,160,160,${alpha})`;
+      ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
+    }
   }
 
   // ==========================================================================
@@ -281,6 +466,19 @@ const Engine = (() => {
   let animLastPos = null;
   let animIdleTimer = 0;
   let animRunPhase = 0;
+
+  // Fourth pose — "interacting," a brief arm-extend for each discrete tick
+  // at a dial pedestal (or any future interact-driven prop). Purely an
+  // external trigger (shared/dial-pedestal.js calls triggerInteractPose()
+  // the instant a tick is actually applied) rather than anything derived
+  // from position/movement the way the other three poses are -- updatePose
+  // just checks whether that trigger's own short window is still open.
+  const INTERACT_POSE_DURATION = 0.35; // seconds
+  let interactPoseUntil = 0;
+  function triggerInteractPose() {
+    const now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+    interactPoseUntil = now + INTERACT_POSE_DURATION * 1000;
+  }
 
   // ==========================================================================
   // Idle voice — the player character audibly "waiting" for the person to
@@ -415,8 +613,9 @@ const Engine = (() => {
     }
 
     const thinking = !moving && animIdleTimer >= IDLE_THINK_DELAY;
+    const interacting = now < interactPoseUntil;
     return {
-      moving, thinking, runPhase: animRunPhase, thinkTime: thinking ? animIdleTimer - IDLE_THINK_DELAY : 0,
+      moving, thinking, interacting, runPhase: animRunPhase, thinkTime: thinking ? animIdleTimer - IDLE_THINK_DELAY : 0,
       icon: idleIcon, iconTime: idleIconTimer,
     };
   }
@@ -459,7 +658,17 @@ const Engine = (() => {
 
     // Arms.
     ctx.beginPath();
-    if (pose.moving) {
+    if (pose.interacting) {
+      // A brief, deliberate reach for each discrete tick at a pedestal --
+      // one arm hangs normally, the other extends straight out at roughly
+      // shoulder height, distinct from both the idle "hands at sides" and
+      // the thinking pose's bent-up-to-scratch arm. Checked ahead of
+      // moving/thinking (though the two are unlikely to overlap in
+      // practice -- interacting only fires while standing still at a
+      // pedestal) so a tick always visibly reads as a real gesture.
+      ctx.moveTo(0, shoulderY); ctx.lineTo(-r * 0.35, shoulderY + r * 0.75);
+      ctx.moveTo(0, shoulderY); ctx.lineTo(r * 0.85, shoulderY + r * 0.1);
+    } else if (pose.moving) {
       const armSwing = Math.sin(pose.runPhase + Math.PI) * r * 0.5;
       ctx.moveTo(0, shoulderY); ctx.lineTo(armSwing, shoulderY + r * 0.7);
       ctx.moveTo(0, shoulderY); ctx.lineTo(-armSwing, shoulderY + r * 0.7);
@@ -675,7 +884,7 @@ const Engine = (() => {
   // whenever a new level is appended at the end of the sequence.
   // ==========================================================================
 
-  const LAST_LEVEL = 25;
+  const LAST_LEVEL = 30;
 
   function nextLevelHref() {
     const m = location.pathname.match(/\/level(\d+)\//);
@@ -694,10 +903,14 @@ const Engine = (() => {
   return {
     nearestPointInRect, isInsideAnyFloor, isInsideRect, resolveFloor,
     initInput,
+    initInteract,
     startLoop,
     renderWithFog,
+    triggerScreenShake, applyScreenShake,
+    spawnDust, updateDust, drawDust,
     drawPlayer: defaultDrawPlayer,
     drawPlayerFigure,
+    triggerInteractPose,
     initIdleVoice, playFallScream, playUhOh, playElectrifyClip, playStoneStep,
     wireWinButtons,
     dampenedFlip,

@@ -1,14 +1,25 @@
-// Small synth SFX library for level 21 — a mechanical lever/altar/statue
-// set plus the shared fallWhistle/winChime shapes every trap-door level
-// uses. Extended for the three-room rebuild: pickupChime (WHO/DOOR token
-// collection), bounceThud (room 1/2's harmless recoverable failures),
-// commitClunk + sealClang (room 3's commit lever and the portcullis it
-// drops), and a pitch-shifted armSwing for rooms 1/2's affirm/deny axis.
+// Small synth SFX library for level 25. The one new voice here is a
+// persistent "hum" -- a single high-pitched tone (880Hz, "A5," matching
+// level 6's own highFreq/"two octaves apart" convention) whose volume
+// crossfades in on proximity to whichever corridor currently carries it,
+// same gain-bus + StereoPannerNode shape as level 20's own bridgeVoice/
+// setBridgeCue -- just one voice instead of a dual up/down pair, since only
+// the correct path (or, in the Minotaur room, the hidden wall once hinted)
+// ever hums here; everything else stays silent. Tiger/win cues are the
+// same plain synth shapes every other level already uses; portalFallCue is
+// the real "Ah portal fall.mp3" sample level 23 already ships, reused here
+// as a purely audible flavor difference from a floor-collapse trap -- both
+// still end the same way (the ordinary falling-hole death sequence).
 "use strict";
 
 const SFX = (() => {
   let ctx = null;
   let masterGain = null;
+  let humVoice = null;
+
+  const SOUND_DIR = "../Sounds/";
+  const PORTAL_FALL_FILE = "Ah portal fall.mp3";
+  let portalFallAudio = null;
 
   function ensureContext() {
     if (ctx) return;
@@ -21,15 +32,46 @@ const SFX = (() => {
   function start() {
     ensureContext();
     if (ctx.state === "suspended") ctx.resume();
+    if (!portalFallAudio) {
+      portalFallAudio = new Audio(SOUND_DIR + encodeURIComponent(PORTAL_FALL_FILE));
+      portalFallAudio.preload = "auto";
+    }
+    if (humVoice) return;
+    const bus = ctx.createGain();
+    bus.gain.value = 0;
+    const panner = ctx.createStereoPanner();
+    const osc = ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.value = 880.0; // A5 -- "the high pitch"
+    const osc2 = ctx.createOscillator(); // quiet detuned shimmer for presence
+    osc2.type = "sine";
+    osc2.frequency.value = 880.0 * 1.006;
+    const osc2Gain = ctx.createGain();
+    osc2Gain.gain.value = 0.35;
+    osc.connect(bus);
+    osc2.connect(osc2Gain);
+    osc2Gain.connect(bus);
+    bus.connect(panner);
+    panner.connect(masterGain);
+    osc.start();
+    osc2.start();
+    humVoice = { bus, panner };
   }
 
-  function tone(freq, dur, type, peak, now, opts) {
-    opts = opts || {};
+  // `closeness` 0 (out of range / no cue active) -> 1 (dead on the
+  // corridor's centerline). `pan` -1 (left) -> 1 (right).
+  function setHumCue(closeness, pan) {
+    if (!ctx || !humVoice) return;
+    const v = Math.max(0, Math.min(1, closeness));
+    humVoice.bus.gain.setTargetAtTime(v * 0.18, ctx.currentTime, 0.1);
+    humVoice.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), ctx.currentTime, 0.1);
+  }
+
+  function tone(freq, dur, type, peak, now) {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = type || "sine";
     osc.frequency.setValueAtTime(freq, now);
-    if (opts.slideTo) osc.frequency.exponentialRampToValueAtTime(opts.slideTo, now + dur);
     gain.gain.setValueAtTime(0.0001, now);
     gain.gain.exponentialRampToValueAtTime(peak, now + Math.min(0.02, dur * 0.2));
     gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
@@ -39,103 +81,7 @@ const SFX = (() => {
     osc.stop(now + dur + 0.02);
   }
 
-  // A single mechanical clunk -- the lever committing to its one pull.
-  function leverPull() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    tone(150, 0.1, "square", 0.28, now);
-    tone(80, 0.16, "sine", 0.2, now + 0.04);
-  }
-
-  // Touching an already-used lever -- a duller, shorter thud, reading as
-  // "this doesn't do anything anymore" rather than a real event.
-  function leverJammed() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    tone(90, 0.08, "square", 0.12, now);
-  }
-
-  // A low stone-grinding creak as the queried statue's arm swings into
-  // position -- distinct from the lever's own sharper click. `positive`
-  // (rooms 1/2's affirm/deny axis only; omitted for room 3's left/right
-  // swing) nudges the pitch up for an affirm, down for a deny, so the two
-  // read as different events even with the fog hiding the arm itself.
-  function armSwing(positive) {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const base = positive === true ? 85 : positive === false ? 58 : 70;
-    const osc = ctx.createOscillator();
-    osc.type = "sawtooth";
-    osc.frequency.setValueAtTime(base, now);
-    osc.frequency.linearRampToValueAtTime(base - 20, now + 0.4);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.16, now + 0.08);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
-    osc.connect(gain);
-    gain.connect(masterGain);
-    osc.start(now);
-    osc.stop(now + 0.47);
-  }
-
-  // A bright, light click -- picking up a WHO or DOOR token. Distinct
-  // from every other cue in the set (all lower and either sharper or
-  // more mechanical), so "you're now carrying something" reads instantly.
-  function pickupChime() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    tone(880, 0.07, "sine", 0.18, now);
-  }
-
-  // Room 1/2's harmless recoverable failure -- a soft, springy "boing,"
-  // not a zap or a thud, since nothing bad actually happened.
-  function bounceThud() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(220, now);
-    osc.frequency.exponentialRampToValueAtTime(340, now + 0.09);
-    osc.frequency.exponentialRampToValueAtTime(180, now + 0.22);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.22, now + 0.03);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
-    osc.connect(gain);
-    gain.connect(masterGain);
-    osc.start(now);
-    osc.stop(now + 0.28);
-  }
-
-  // Room 3's commit lever -- a heavier, more deliberate clunk than the
-  // altar's own lighter mechanism, reading as "this is final."
-  function commitClunk() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    tone(120, 0.14, "square", 0.3, now);
-    tone(60, 0.22, "sine", 0.24, now + 0.05);
-  }
-
-  // The portcullis dropping the instant a commit locks in -- a short,
-  // heavy scrape-and-slam.
-  function sealClang() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    osc.type = "sawtooth";
-    osc.frequency.setValueAtTime(300, now);
-    osc.frequency.exponentialRampToValueAtTime(40, now + 0.3);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.3, now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
-    osc.connect(gain);
-    gain.connect(masterGain);
-    osc.start(now);
-    osc.stop(now + 0.34);
-  }
-
-  // Classic cartoon "falling" slide-whistle -- same shape as every other
-  // level's floor-collapse trap.
+  // Classic cartoon "falling" slide-whistle -- floor-collapse wrong turns.
   function fallWhistle() {
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -152,14 +98,20 @@ const SFX = (() => {
     osc.stop(now + 0.78);
   }
 
+  // Portal wrong turns -- same falling-hole death sequence as a floor trap,
+  // just an audibly different cue so it reads as "a portal," not a collapse.
+  function portalFallCue() {
+    if (!portalFallAudio) return;
+    const node = portalFallAudio.cloneNode();
+    node.volume = 1.0;
+    node.play().catch(() => {});
+  }
+
   function winChime() {
     if (!ctx) return;
     const now = ctx.currentTime;
     [523.25, 659.25, 784.0, 1046.5].forEach((f, i) => tone(f, 0.5, "sine", 0.25, now + i * 0.09));
   }
 
-  return {
-    start, leverPull, leverJammed, armSwing, fallWhistle, winChime,
-    pickupChime, bounceThud, commitClunk, sealClang,
-  };
+  return { start, setHumCue, fallWhistle, portalFallCue, winChime };
 })();

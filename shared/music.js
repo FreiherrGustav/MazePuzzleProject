@@ -53,6 +53,21 @@ const Music = (() => {
     { pan: 0.5, gain: 0.7, cutoff: 4600, piano: true },   // keyboards / piano
   ];
 
+  // Adaptive lowpass filter -- levels with their own proximity audio cues
+  // (a guiding hum, the Minotaur noticing you, etc.) can call
+  // setFilterOpenness(0..1) every frame with that same closeness value to
+  // duck the score into the background (muffled, low cutoff) everywhere
+  // else and let it open up (bright, high cutoff) right at the moment
+  // that matters -- the same "make room for the cue" idea a mix engineer
+  // ducking music under dialogue would use. Always inserted into the
+  // signal path (see ensureContext) but defaults to FILTER_OPEN_CUTOFF, a
+  // cutoff high enough to be inaudibly different from no filter at all --
+  // a level that never calls setFilterOpenness sounds exactly as it did
+  // before this existed.
+  const FILTER_MUFFLED_CUTOFF = 800;
+  const FILTER_OPEN_CUTOFF = 16000;
+  let filterNode = null;
+
   let ctx = null;
   let masterGain = null;
   let started = false;
@@ -284,7 +299,14 @@ const Music = (() => {
     limiter.ratio.value = 12;
     limiter.attack.value = 0.003;
     limiter.release.value = 0.25;
-    masterGain.connect(limiter);
+
+    filterNode = ctx.createBiquadFilter();
+    filterNode.type = "lowpass";
+    filterNode.Q.value = 0.5;
+    filterNode.frequency.value = FILTER_OPEN_CUTOFF;
+
+    masterGain.connect(filterNode);
+    filterNode.connect(limiter);
     limiter.connect(ctx.destination);
 
     // A short white-noise burst, reused for every piano note's
@@ -333,5 +355,15 @@ const Music = (() => {
     masterGain.gain.exponentialRampToValueAtTime(0.0001, now + FADE_OUT_DUR);
   }
 
-  return { start, fadeOutAndStop };
+  // `closeness` 0 (far from anything relevant -- muffled) -> 1 (right on
+  // top of it -- fully open/bright). Glided rather than snapped (0.3s
+  // time constant) so it reads as the music opening up, not a jump cut.
+  function setFilterOpenness(closeness) {
+    if (!filterNode) return;
+    const v = Math.max(0, Math.min(1, closeness));
+    const freq = FILTER_MUFFLED_CUTOFF + (FILTER_OPEN_CUTOFF - FILTER_MUFFLED_CUTOFF) * v;
+    filterNode.frequency.setTargetAtTime(freq, ctx.currentTime, 0.3);
+  }
+
+  return { start, fadeOutAndStop, setFilterOpenness };
 })();

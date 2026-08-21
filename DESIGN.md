@@ -3,7 +3,7 @@
 A series of browser-based maze/puzzle levels. Plain HTML5 Canvas 2D + Web
 Audio API, **no build step, no bundler, no external dependencies**. Every
 level is `python -m http.server`-able as-is. This doc exists so a fresh
-Claude session (or a human) can get oriented without re-reading 24 levels
+Claude session (or a human) can get oriented without re-reading 28 levels
 of source.
 
 ## Directory layout
@@ -15,7 +15,7 @@ single-fork-prototype/
   shared/tiger-trap.js   # opt-in predator hazard (see below) -- used by most levels from 12 onward
   Sounds/               # tiger-trap.js's mp3 sound-effect files (roars, meows, screams, chomp, burp)
   index.html, style.css, maze-data.js, audio.js, game.js   # Level 1 (root)
-  level2/ .. level25/   # same 4-file pattern per level
+  level2/ .. level30/   # same 4-file pattern per level
 ```
 
 Every level's `index.html` loads scripts in this fixed order:
@@ -48,21 +48,66 @@ touch/mouse virtual joystick and WASD/arrow keys (keyboard wins when both
 are active). Every level's `#app` has `#stickZone > #stickBase > #stickKnob`
 in its HTML for this.
 
+**Interact input** — `Engine.initInteract()` returns `{ takeBackward(),
+takeForward(), setInteractUIVisible(bool) }`, a second action fully
+decoupled from movement (level 27 is the first to use it): Q = one
+"backward" tick, E = one "forward" tick, filtering `event.repeat` (the
+standard `KeyboardEvent` auto-repeat flag) so holding a key produces
+exactly one tick, not a stream — no extra debounce logic needed. Touch
+gets two small circular buttons, injected once via `document.createElement`
+(the same scoped-`<style>`-plus-DOM approach the polish pass already uses
+for its own title card, so no level's static HTML needs to change),
+hidden until `setInteractUIVisible(true)`. `takeBackward()`/`takeForward()`
+are call-and-clear — whatever calls them each frame is the only thing
+that can ever consume a given tick. This function only captures raw
+input; it has no idea what a "pedestal" is or where one is standing —
+see `shared/dial-pedestal.js` below for the prop that actually consumes
+it.
+
 **Core loop** — `Engine.startLoop(update, render)` owns `requestAnimationFrame`
 and clamps `dt` to 0.05s (protects against a backgrounded tab taking one
 huge simulation step on return).
 
-**Fog of war** — `Engine.renderWithFog(ctx, canvasW, canvasH, player, fogRadius, drawScene)`
+**Fog of war** — `Engine.renderWithFog(ctx, canvasW, canvasH, player, fogRadius, drawScene, opts)`
 does the clear → black fill → circle-clip around the player → call
 `drawScene()` → restore → draw a faint ring at the fog edge. `FOG_RADIUS`
 is always a fixed 130px — no shrinking, no memory of previously-seen areas.
+`opts` is optional and backward-compatible (every pre-existing call site
+omits it): `opts.torches` (the current room's own torch list, the same
+array already passed to `Engine.drawTorches`) makes any torch beyond the
+fog's hard edge but still within `TORCH_BLEED_RANGE` (90px) bleed a faint,
+distance-falloff glow through the darkness — a "something's out there"
+anchor toward a corridor or room not yet close enough to fully reveal,
+drawn additively (`globalCompositeOperation: "lighter"`) after the normal
+clipped scene, never inside the fog circle itself. Level 25/26 pass this;
+every other level's call is untouched and renders exactly as before.
+
+**Screen shake** — `Engine.triggerScreenShake(magnitude, durationSec)` at
+the moment of a hard impact (level 25/26: the Minotaur's charge landing on
+a wall, a floor-collapse trap giving way), `Engine.applyScreenShake(ctx)`
+at the very top of a level's own `render()` (inside its own
+`ctx.save()`/`ctx.restore()`, before any drawing) every frame — a tiny
+random `ctx.translate()` jitter for the shake's short duration, a no-op
+once it's elapsed.
+
+**Dust puffs** — `Engine.spawnDust(x, y, opts)` / `Engine.updateDust(dt)` /
+`Engine.drawDust(ctx)`, one shared particle list (this file is a singleton
+per page): 6-8 small grey circles expanding and fading out over 0.5s.
+`shared/minotaur.js` calls `spawnDust` itself, right at the exact impact
+point, the instant a charge actually crashes into a wall (never on the
+entry-side pass-through, where nothing physically breaks) — a level just
+needs `updateDust`/`drawDust` in its own update/render loop to see them.
 
 **Draw primitives** (all take an explicit `ctx`, nothing is implicit):
 - `Engine.drawPlayer(ctx, player, playerR)` — the default player visual: a
-  non-directional stick figure with three poses (running while moving,
-  idle-standing, and — after 2s motionless — a head-scratching "thinking"
-  pose). Tracks its own clock/position-delta internally; the caller never
-  passes velocity or timing.
+  non-directional stick figure with four poses (running while moving,
+  idle-standing, after 2s motionless a head-scratching "thinking" pose, and
+  — `Engine.triggerInteractPose()`, called by `shared/dial-pedestal.js` on
+  every real tick — a brief arm-extend "interacting" pose, checked ahead of
+  the other three so a tick always visibly reads as a deliberate gesture).
+  Tracks its own clock/position-delta internally; the caller never passes
+  velocity or timing, and `triggerInteractPose()` is the one external
+  trigger any of the four poses ever needs.
 - `Engine.drawPlayerFigure(ctx, player, playerR, {color, ringColor})` — the
   same figure, drawn at the *current* canvas transform instead of doing its
   own translate. Used by levels whose player has custom effects layered on
@@ -136,16 +181,171 @@ user-gesture `unlockAudio()` every level already has, right next to
 180s runs out.
 
 Continuity across levels — each level is a full page load, not an SPA, so
-there's no in-memory way to carry playback across a navigation. Instead
+there's no in-memory way to carry playback across a navigation, and this
+project deliberately doesn't try to fake one: `Music.start()` re-rolls a
+fresh 50/50 track pick and starts it from the top on every level load. An
+earlier version persisted one track (and its playback position) across
+the whole browsing tab via `sessionStorage` for a single continuous score,
+but that meant whichever track got picked the very first time a tab
+loaded any level was the only one that tab would ever hear — normal play
+(reloading, clicking Next Level) reuses the same tab, so "the second track
+never plays" even though the random pick itself worked fine.
 `Music.fadeOutAndStop()` (called the instant `triggerWin()` fires, right
-after `SFX.winChime()`, in every level's `game.js`) writes the current
-song position to `sessionStorage` before the player even sees the win
-panel, then fades to silence over 2.2s. The next level's `Music.start()`
-reads that position back and resumes from there — whether the player
-clicks Next Level or just hits Play Again (a page reload) on the level
-they just won. `sessionStorage` clears when the tab closes, so a fresh
-browsing session naturally restarts the score from the top instead of
-carrying a stale position forever.
+after `SFX.winChime()`, in every level's `game.js`) just fades the current
+track to silence over 2.2s; the next level's own `Music.start()` neither
+reads nor writes anything cross-level.
+
+An adaptive lowpass filter (`filterNode`, a `BiquadFilterNode` spliced
+into the signal path between `masterGain` and the limiter) sits on top of
+this, opt-in per level: `Music.setFilterOpenness(closeness)` (0 = muffled,
+`FILTER_MUFFLED_CUTOFF` 800Hz; 1 = bright, `FILTER_OPEN_CUTOFF` 16000Hz,
+glided via `setTargetAtTime` rather than snapped) lets a level dim the
+score into the background everywhere else and let it open up right at the
+moment an existing proximity cue of its own peaks — level 25/26 call it
+every frame from `updateHumCue()` with the same closeness value already
+driving their guiding tone(s), pinned fully open whenever the Minotaur is
+sharing the player's own current room. The filter is always in the chain
+(so nothing needs to opt in structurally) but defaults to
+`FILTER_OPEN_CUTOFF`, inaudibly different from no filter at all — a level
+that never calls `setFilterOpenness` sounds exactly as it did before this
+existed.
+
+## The dial pedestal (`shared/dial-pedestal.js`)
+
+An opt-in prop, same IIFE-and-global convention as `Tiger`/`Minotaur` —
+the first consumer of `Engine.initInteract()`, and the player's first way
+to affect the world other than walking into something. First user: level
+27's two ring dials; level 28's own Polar Grid reuses the identical
+widget for a very different puzzle shape (see each level's own numbered
+entry below for how their targets/win conditions differ).
+
+- `DialPedestal.spawn(pos, opts)` — `{x, y, n, step, pos: 0, r, active:
+  false}`. `opts.n` is the ring size (8 for level 27's dials, matching the
+  real dial-face art's own 8 wedges — originally 9 with a plain
+  tick-mark face before the real art was swapped in), `opts.step` how
+  many ring positions one tick advances (always 1 for both of level 27's
+  pedestals — the widget's own `.pos` is always the honest, literal
+  notch it's pointing at, ticking exactly one visible notch per press; a
+  level giving a pedestal a bigger step is still a supported, if
+  currently unused, shape of this same widget), `opts.r` the interact
+  radius (default 80px).
+- `DialPedestal.updateAll(pedestals, player, interact)` — called once per
+  frame with a room's *whole* pedestal list, not once per pedestal:
+  finds whichever is both nearest and within its own `r`, marks only
+  that one `.active`, shows/hides the interact touch buttons via
+  `interact.setInteractUIVisible`, and applies at most one
+  `takeBackward()`/`takeForward()` tick (wrapping both directions) to
+  that single pedestal, calling `Engine.triggerInteractPose()` on any
+  real tick. Placement is the *level's* own responsibility, not enforced
+  here: pedestals sharing a room must sit far enough apart that their
+  radii never overlap, so the player can never be in range of two at
+  once — level 27 places its two 224px apart against an 80px radius
+  each.
+- `DialPedestal.draw(ctx, pedestal)` — a small pedestal base plus a
+  dial-face, and a pointer at the position — derived straight from
+  `pedestal.pos` on every single call, so the drawn reading can never lag
+  or drift from the real internal state — plus a glow when `.active`.
+  The widget's own position is never the hidden part of any puzzle built
+  on top of it; only what a given position *does* elsewhere is ever
+  withheld.
+- **The dial-face art**: `DialPedestal.preload()` (called once at boot,
+  alongside a level's own SFX unlock) loads `stone dial.jpg.jpg` (project
+  root, copied byte-for-byte, double extension and all) — a real
+  stone-wheel illustration with 8 wedges, each carrying one symbol (sun,
+  moon, water, mountain, skull, leaf, spiral, droplet, clockwise from the
+  top — `SYMBOL_FILES` in `dial-pedestal.js` names them in this order;
+  the 8th one reads as a plain water droplet on close inspection, not a
+  flame, despite an earlier guess) around a raised central hub with its
+  own baked-in gold needle. The circular dial is cropped straight out of
+  the source file at DRAW TIME via `ctx.clip()` against an arc (no
+  pre-processing step, no image editor — this project has neither Python
+  nor Node available to run one), using bounds measured by pixel-sampling
+  the actual file (`SRC_CX/SRC_CY/SRC_R` in `dial-pedestal.js`). Since
+  the source image's own needle is fixed in place (always "pointing" at
+  the sun wedge), it's masked out with a flat hub-colored disc
+  (`NEEDLE_MASK_R`, `HUB_COLOR`, also measured off the file) and replaced
+  every frame with a real, independently rotated needle at
+  `pedestal.pos`'s own angle — the ring of symbols itself never rotates,
+  only the needle does. Until the image finishes loading, `draw()`
+  automatically falls back to the original plain tick-mark face
+  (`drawTickFace`), so there's never a blank pedestal.
+- **The isolated symbol sprites** (`dial-symbols/*.png`, project root):
+  unlike the full dial-face crop above, these ARE a one-time
+  pre-processing step, done outside the browser entirely — Windows
+  PowerShell 5.1 ships .NET's `System.Drawing`, which can open the source
+  JPEG directly (`Add-Type -AssemblyName System.Drawing`), something
+  neither Python nor Node could offer here. For each of the 8 symbols: 1)
+  crop a 170×170 source-space box centered on that symbol's own angle at
+  radius 255 from the dial's center (both measured the same
+  pixel-sampling way as `SRC_CX/CY/R`); 2) per pixel, compute luminance
+  and matte it against a fixed threshold band (`loLum`=30 fully opaque,
+  `hiLum`=85 fully transparent) — the source art turned out to be simple
+  dark line-work on a flat, tightly-clustered stone background (measured
+  luminance: background 90-147, line-work 0-20), so a plain threshold
+  cleanly isolates each icon with no per-symbol tuning needed; 3)
+  recolor every kept pixel to a fixed ghost tint (`rgb(190,216,255)`,
+  matching the existing ghost-dial glow's own hue) at that pixel's own
+  alpha; 4) apply a radial vignette (fully opaque within 37% of the box
+  half-width, fully transparent past 53%) so each wedge's neighboring
+  divider linework — which the square crop otherwise nicks at the
+  corners — fades out cleanly instead of surviving as stray fragments.
+  The extraction script itself isn't checked into the repo (a scratch
+  one-off, not something any level re-runs), but the technique — and the
+  measured `radius=255`/`box=170`/threshold/vignette constants — are
+  recorded here in case the source art or crop ever needs redoing.
+- **The isolated needle sprite** (`dial-symbols/needle.png`): extracted
+  the same offline way, but color- rather than luminance-keyed — the
+  needle isn't flat line-art, it's a shaded solid (bright gold highlight
+  fading to a darker gold-brown shadow), and that shadow tone turned out
+  colorimetrically close to the plain stone background, so a luminance
+  threshold alone (fine for the 8 flat symbol icons) would have eaten
+  the needle's own dark side. Keyed on **saturation** instead (needle:
+  ~0.3-0.6+, background: ~0.2-0.3, measured directly off the file), with
+  a luminance floor (45) to reject the hub ring's own dark engraved
+  groove (which reads as falsely "saturated" at very low brightness). Two
+  more passes clean up the result: a despeckle (a pixel survives only if
+  at least 3 of its 8 neighbors also cleared the threshold, killing
+  isolated high-saturation stone-texture flecks without touching the
+  needle's own solid, clustered region) and an elliptical vignette, same
+  purpose as the symbol sprites' own. The crop is deliberately tight —
+  just the tapered blade itself, cut off right at its own base, well
+  before the fussy decorative hub ring — so the sprite's own bottom edge
+  IS its rotation pivot: no separate pivot offset to track.
+- `DialPedestal.drawGhostSymbol(ctx, x, y, posIndex, opts)` — just ONE
+  isolated symbol sprite from `dial-symbols/`, alone, ghost-tinted, with
+  a soft `shadowBlur` halo — no ring, no needle, no dial-face around it
+  at all. `posIndex` must be a plain integer — this never animates or
+  interpolates internally, it names one specific symbol; a caller
+  animating a float/bob just passes a slightly different `x`/`y` each
+  frame; this stays a stateless, one-shot draw either way. Draws nothing
+  while that one sprite is still loading, rather than a placeholder.
+  `opts.glowColor`/`opts.blur` override the halo's own color/spread
+  (default a fixed blue-white, matching every other ghost element in this
+  module) — passing `blur: 0` disables the halo entirely, which is what
+  drawing JUST a colored symbol with no background of any kind actually
+  requires: a soft shadowBlur glow leaves faint pixels well past the
+  icon's own sharp edges, and `opts.tint` (below) would then recolor
+  those too, reading as a filled-in background box rather than a colored
+  symbol. `opts.tint`, if set, goes further and recolors the sprite's OWN
+  visible pixels, via `source-atop` (touches only whatever alpha is
+  already on canvas at that point — safe with the halo off, since then
+  that's exactly the icon's own silhouette and nothing more). Level 27 is
+  the one caller that uses either: `blur: 0` (no halo, ever) plus `tint`
+  ramping from near-black to white as a live dial position nears its
+  hidden target (see its own numbered entry below); level 28 never
+  overrides any of them and gets the plain default halo with its own
+  baked-in tint untouched.
+- `DialPedestal.drawGhostNeedle(ctx, x, y, angleFromUp, opts)` — just the
+  isolated needle blade, no hub ring, no dial-face, no background at all,
+  rotated `angleFromUp` radians clockwise from straight up and drawn with
+  its own base at `(x,y)`. Unlike the live pedestal's own needle (which
+  always points at a real, meaningful ring position — `draw()`'s
+  `pedestal.pos`), this angle is whatever the caller hands it; nothing
+  here ties it to any actual ring value. Level 28 is the only caller.
+- Level 28's hidden-room clues pair `drawGhostSymbol` (big, primary,
+  "this is the target") with `drawGhostNeedle` (small, showing a turn) as
+  their entire hint: no accompanying number or text label anywhere, the
+  two ghost images together ARE the clue.
 
 ## The tiger trap (`shared/tiger-trap.js`)
 
@@ -374,11 +574,98 @@ different borrowed set piece (a level-15-style color reveal, a
 level-12/15-style numeral reveal, a new patrolling-Minotaur hazard, and a
 repurposed Atmosphere Factory room), with the four paths' own discoveries
 gating a single electrified door via AND rather than any one path solving
-the level alone. Level 25 is a seventh sub-family of one — a single-room
-logic puzzle (Knights and Knaves, physicalized) where the whole challenge
-is deducing that the answer given is always the wrong one. All levels
-share the fog-of-war, floor-union collision, and (as of the engine
-retrofit) the shared draw primitives.
+the level alone. Level 25 is a direct sequel to level 24 rather than an
+eighth sub-family of its own: one straight sequence of four rooms (instead
+of level 24's four-way branch), each an uncoded plain-diagonal room whose
+correct exit is signaled by sound instead of light — a single high-pitched
+guiding hum (reviving levels 3-6's pitch-guides-the-path idea, via the same
+proximity-crossfade technique level 20's void-bridge hum already uses),
+with wrong exits rolling the usual tiger/floor/portal/nowhere wrong-turn
+grab bag. It ends in level 24's own Minotaur room, reused as a base, with
+one new mechanic layered on: bump the Minotaur three times and it charges
+in a straight line from wherever the player was standing, through the
+room's own wall — one of the room's three non-entry walls secretly hides a
+path to the escape orb, with no corridor there at all (not merely
+invisible) until the Minotaur's charge lands on that exact wall and breaks
+it open; two failed charges start that wall's corridor humming too, as a
+hint. Level 26 continues the pair once more, reworked into a tone-lock
+puzzle: room0 opens onto three tones (high/mid/low) plus one silent
+option, whichever tone the player first picks locks in, and following
+that same tone three times in a row is what actually opens the Minotaur's
+room's silent door (room geometry only allows exactly one real entrance
+into it, the other three sides being its own guaranteed-trap walls — see
+the numbered entry below for the full shape). All three non-entry walls
+there crumble open on a charge and every one of them hides a guaranteed
+trap, not a way out — the real escape is provoking a charge back through
+the ENTRY side itself (a normal wall everywhere else in this project, made
+chargeable here via `shared/minotaur.js`'s new
+`opts.allowEntryCharge`/`opts.onEntryCharge`), which doesn't crash the
+Minotaur into anything — it runs it clean through into an entirely
+separate second `MAZE` object (level 22/23's own
+swap-the-whole-maze-for-a-new-stage technique, reused rather than trying
+to hang a spatially-connected new area off an already 4-sided room): a
+blind, unlit 3-room chain with no light or sound code of any kind, which
+the Minotaur — now in a "leading" mode `shared/minotaur.js` hands off to
+the level to drive entirely, rather than manage internally — walks on its
+own schedule, pausing a beat per room. The player has to stay close enough
+to see which of each room's exits it takes, three times over, to reach the
+real escape orb; any wrong turn or trap in either stage restarts the whole
+level from a freshly-rerolled beginning, so both the tone-lock path AND
+the 3-room route are different every attempt — the literal mechanism
+behind "only the Minotaur can find the correct path." Level 27 is a
+seventh sub-family of one, and the first to need a genuinely new engine
+capability: a decoupled "interact" action (`Engine.initInteract()`, Q/E
+or two touch buttons, one tick per press, no auto-repeat) driving
+`shared/dial-pedestal.js`'s own steppable ring widget, its dial-face a
+real cropped-and-masked stone-wheel illustration (see the shared-module
+section above). Two such pedestals — plain 8-position rings, one visible
+notch per press, no gating or reroll logic of any kind — sit in an
+otherwise completely plain room chain: a bare entrance, the dials
+themselves, then an ordinary undecorated 4-path hub whose three real
+exits (left/right/forward) simply ARE the destinations, no doors, no
+trap rooms. Left and right each hold a live "hot/cold" readout for one
+dial: `DialPedestal.drawGhostSymbol()` shows that dial's own CURRENT
+symbol, small and always fully sharp, its color and glow both shifting
+continuously from near-black (far from the hidden target) to plain white
+(exact match) as the live position's own ring-distance to that target
+shrinks, plus a soft pulsing halo the instant it lands exactly — see this
+level's own numbered entry for the exact formula. Forward leads to an
+escape room whose orb is entirely absent from both
+rendering and collision until both dials read correct, at which point it
+simply exists — no separate "solved" flag, just a live comparison
+checked every frame, since the dials can't change except while standing
+at them anyway. The skull wedge is excluded from ever being a real
+target for either dial, and dialing (skull, skull) and leaving it there
+for 1.5s springs a punishment instead: level 12's own red pulsing
+collapse overlay, reused verbatim over a much shorter window, alongside
+`Engine.playUhOh()`. Level 28 is a direct sibling rather than an eighth
+sub-family of its own: the exact same widget, wired into a considerably
+more elaborate puzzle instead — a `gateStep`-multiplied indirection gates
+two sequential doors across three paths in a later room, and critically,
+the whole assignment (which ring position opens which door, and which
+path is the real exit) rerolls fresh on every death, not just once — a
+deliberate, documented exception to this project's usual "rolled-once
+state survives a reset" rule (one level 27 deliberately does NOT
+share — its own combination is a genuine lock, not a rescrambled one),
+so the room can never be solved from memory, only re-derived each time
+from two hidden-room hints computed live off the current roll. Level 29
+is a ninth sub-family of one — a cardinal-direction-only light relay
+spread across a real room graph rather than one fully-visible room (an
+earlier version put the whole beam path in a single room, which made
+the correct combination too easy to read at a glance): bump-triggered
+prisms, each cycling through 4 fixed lookup-table orientations (never a
+rotated sprite, never an angle computed — see its own numbered entry
+for the exact reflection rule) live in three separate rooms branching
+off a central 4-path hub, redirecting a beam relayed live, room-to-room,
+from a fixed emitter all the way to a final receiver that needs three
+simultaneous inputs — two of them permanently latched "crystals" (once
+the live beam reaches one, it stays activated even after the player
+walks away to configure a different branch), the third a genuinely live
+beam arriving from the main chain. Level 30 is a tenth sub-family of
+one — a single-room logic puzzle (Knights and Knaves, physicalized)
+where the whole challenge is deducing that the answer given is always
+the wrong one. All levels share the fog-of-war, floor-union collision,
+and (as of the engine retrofit) the shared draw primitives.
 
 1. **Fake/real exit + hidden button.** Two visible exits; one is fake
    (triggers a "YOU ESCAPED! ...oh." fakeout, full reset). A secret wall
@@ -1666,7 +1953,639 @@ pass-throughs in the same maze.
    still triggers `"dying"`, room0 always shows exactly 4 torches, and
    the door's contact zone still stuns while locked).
 
-25. **Ask the Other Statue.** A sixth sub-family of one — the Knights and
+25. **The Minotaur's Charge.** A direct sequel to level 24 (`shared/
+   minotaur.js` is the one shared file this level and the last both load),
+   not a new set piece: `room0` -> `p1` -> `p2` -> `p3` is one straight
+   4-room chain (`buildChain`'s shape generalized to a single path instead
+   of level 24's four-way branch), every room lit only with the plain
+   uncoded diagonal pair (`diagonalTorches`) rather than any of level 24's
+   light codes, since the "which exit is correct" tell here is audio —
+   `state.correctSide` per room, revealed by a single high-pitched guiding
+   hum (`SFX.setHumCue`, level 25/audio.js) that fades in on proximity to
+   that one corridor's centerline and is silent everywhere else, reviving
+   levels 3-6's pitch-guides-the-path idea via the exact proximity-
+   crossfade/pan technique level 20's own void-bridge hum (`setBridgeCue`)
+   already established — just one voice instead of a dual up/down pair.
+   Every other exit in each room spawns level 20/24's own `makeWrongRoom`
+   wrong-turn mini-maze verbatim, with one addition to its trap-type roll:
+   `"portal"` (level 23's flavor, played back through the level's own
+   `SFX.portalFallCue` — the real `Ah portal fall.mp3` sample — instead of
+   the plain `fallWhistle`) alongside the existing tiger/floor/nowhere
+   outcomes.
+
+   `p3`'s correct exit leads into `minotaurRoom`, level 24's Path-C room
+   reused as this level's own base (same patrol waypoints, same "notices
+   you"/phrase chatter), with one new mechanic layered on top —
+   `shared/minotaur.js`'s opt-in charge state machine
+   (`opts.chargeEnabled`/`opts.hub`/`opts.entrySide`/`opts.onCrash`, added
+   without changing level 24's own unparameterized calls at all). Bumping
+   the Minotaur a 3rd time (instead of just another "annoyed" line) reads
+   the direction from the Minotaur to wherever the player is currently
+   standing and sends it through `"pause"` (a brief telegraph) ->
+   `"charging"` (well above patrol speed, in a dead-straight line,
+   ignoring waypoints) -> `"falling"` -> `"gettingUp"` -> back to
+   `"patrol"`, landing wherever a ray cast from that bump-line first
+   crosses one of the room's own three non-entry walls (`intersectHubWalls`
+   — the entry side itself is excluded, so a bump-line that happens to
+   point back out through the already-open corridor is just a harmless
+   whiff). One of those three sides, `hiddenPathSide`, is chosen at build
+   time and is a genuinely solid wall — no corridor there at all, not
+   merely an invisible-but-walkable one like this project's usual
+   `hiddenKeys` convention — until the Minotaur's charge lands on that
+   exact side, at which point `game.js`'s `onCrash` callback splices the
+   pre-built (then deliberately un-wired) corridor + `orbRoom` connection
+   back into the live room graph. Charging any other wall does nothing
+   lasting; once 2 charges have landed without success, that one
+   corridor's centerline starts carrying the same guiding hum as the
+   earlier rooms, as a hint. The charge itself is deliberately non-lethal
+   — `resolveSolid` still shoves the player out of the Minotaur's body
+   mid-charge exactly like an ordinary bump, it just doesn't restart the
+   bump count while the Minotaur is mid-sequence. `state.wallBroken`
+   persists across death like level 24's own door conditions do; the
+   Minotaur's own bump/charge counters reset each life, the same way
+   Tiger's chase state already resets. Beyond the opened wall: a plain
+   fog-free room with the level's escape orb, no further mechanic.
+
+26. **The Minotaur's Escape.** Stage 0 (`buildStage0()` in
+   `level26/maze-data.js`) replaces level 25's single hum with a
+   tone-lock puzzle: `room0` opens onto three tones (high/mid/low,
+   `TONE_FREQ`, each its own persistent proximity-cued voice —
+   `SFX.setToneCue` in `level26/audio.js`, three independent copies of
+   level 20/25's own single guiding hum) plus one silent option. Whichever
+   tone the player first picks locks in (`exit.tone`, read the instant
+   that exit is actually crossed) — every following room offers that SAME
+   tone again (continuing correctly), a random OTHER tone (always a
+   trap), and silence (a trap at first). Only room0's own 3-way fork is
+   genuinely lazy (`MAZE.ensureRoom`, level 19/21/23's own technique) —
+   there's real ambiguity there, so only the ONE tone the player actually
+   picks ever gets built. From that instant on, the entire rest of that
+   branch is fully determined (`decideRoomBody`, recursive), so it's just
+   built eagerly, however many rooms deep. Exactly one room in the whole
+   level ever gets a real silent door into the Minotaur's room — the
+   first one where the locked tone's own streak hits 3 — because a room
+   only has 4 sides and 3 of the Minotaur's are already spoken for by its
+   own guaranteed-trap walls (see below); a player who keeps matching
+   tone instead is never punished for it (every later room still offers
+   the same safe continuation, and the graph stays fully bidirectional,
+   so walking back to that one room and taking its silent door still
+   works no matter how far past it they wandered first), but only that
+   one room's silence actually opens the door — a `MAX_EXTRA_ROOMS` cap
+   eventually forces a dead end (any trap just rerolls stage 0 fresh
+   anyway, so this is never unwinnable).
+
+   The Minotaur's room itself: its three non-entry walls are ALL
+   crumble-able, and each one is a guaranteed hazard
+   (`rollGuaranteedTrap()`: tiger/floor/portal, never "nowhere") built
+   eagerly via the usual `connect()` and then stripped back out of
+   `minotaurRoom` alone into `room.wallConnections[side]` — level 25's
+   single `hiddenConnection` trick, just applied three times
+   (`finalizeMinotaurEntry`, called exactly once, the moment the one real
+   branch reaches it, since which compass side that'll be isn't known
+   until then). The fourth side, the entry, is left as a normal
+   already-open exit, but `updateMinotaur()` charges it with
+   `chargeEnabled: true, allowEntryCharge: true, onEntryCharge: () =>
+   advanceStage()` — `shared/minotaur.js`'s two new opts (see below) that
+   make the entry a legal 4th charge target and swap what landing there
+   does.
+
+   Landing a charge on any of the three trap sides still falls/gets up and
+   calls `onCrash(side)` exactly like level 25 (splicing that side's
+   stashed floor+exit back into `minotaurRoom`, opening a corridor onto a
+   trap and nothing else). Landing on the entry side is different: no
+   crash, no fall — `shared/minotaur.js` runs the charge clean through the
+   doorway (pushing 40px past it rather than stopping short, so it visibly
+   carries through) and hands off to a new `"leading"` mode, which the
+   module itself treats as a total no-op in `update()` — from that instant
+   on, `level26/game.js` owns the Minotaur's position, facing, and walk
+   cycle directly, calling only `Minotaur.draw()`.
+
+   `advanceStage()` is where that hand-off actually happens: it swaps
+   `MAZE` for an entirely fresh `buildStage1()` — a blind, unlit 3-room
+   chain (`x1..x3`, same one-random-`correctSide`-per-room shape as stage
+   0's own locked-branch rooms, just with no tone code wired to it at
+   all) — and repositions both the player AND the same Minotaur instance
+   into its own start room, `mode: "leading"`. `updateLeadingMinotaur()`
+   then walks it, room by room, toward each room's own `correctSide` exit
+   at a measured pace (`LEAD_SPEED`, between patrol and charge speed),
+   pausing `LEAD_PAUSE_DURATION` on arrival in each new room before
+   setting off — using `crossedTrigger`/`exit.toSpawn` exactly like the
+   player's own `checkExits()`, just against the Minotaur's own
+   independent `m.leadRoomId` instead of `state.roomId`. Because every
+   room in this engine is independently centered on the same local
+   (450,325) hub point, this keeps working correctly even while the
+   player is standing in a completely different room than the Minotaur
+   currently is — `game.js` only actually draws/collides it
+   (`minotaurInCurrentRoom()`) when `m.leadRoomId` matches
+   `state.roomId`. Reaching `x3`'s own correct exit lands it in a plain
+   fog-free `orbRoom` and it stops (`mode: "idle"`); the player has to
+   have independently picked the same 3 correct exits themselves (or
+   stayed close enough to just watch and copy) to arrive there too and
+   win — there is no other way to know the stage 1 route, by design.
+
+   Any trap or wrong turn, in either stage, calls `resetToStageZero()` —
+   level 23's own "any mistake restarts everything" contract, rerolling a
+   brand new stage 0 from scratch (discarding the old Minotaur instance
+   outright rather than resetting it in place, since its `leadRoomId`
+   would otherwise point at rooms that no longer exist). Since stage 1
+   only ever comes from the most recently rolled `advanceStage()`, and
+   stage 0's own tone-to-side/branch layout rerolls fresh too, this is
+   also the entire mechanism behind "the Minotaur's path will be random":
+   every fresh attempt gets an unrelated new route on both ends.
+
+27. **Hot and Cold.** A direct sibling of level 28's own Polar Grid,
+   built from the exact same `shared/dial-pedestal.js` widget but stripped
+   down to a genuine hot/cold guessing game instead — no gating, no
+   reroll-per-death, no hidden-room hints, and a completely different
+   feedback channel: two rooms give the player LIVE, continuous, visual
+   proximity readouts instead of a one-time revealed clue. `level27/maze-
+   data.js`'s targets are rolled once per fresh page load and never
+   touched again by `resetAfterDeath()` — a real combination lock, not a
+   rescrambled one, since erasing what the player has already learned
+   from hot/cold feedback on every retry would defeat the entire
+   mechanic (the opposite design choice from level 28's own deliberate
+   exception, made for the opposite reason).
+
+   **Room 1 (Entrance)** is completely plain — no hidden side-rooms, no
+   `hiddenKeys`, no clues of any kind. This level doesn't teach itself
+   through a "go read something first" step; the feedback rooms reachable
+   from room 3 are the entire tutorial.
+
+   **Room 2 (The Dials)** holds the identical two `shared/dial-pedestal.js`
+   pedestals as level 28's own room 2 — same 8-position rings, same
+   224px spacing, same `step: 1`. The one thing deliberately NOT carried
+   over is `gateStep`: that concept existed purely to support level 28's
+   own door-gating indirection, and this level's win condition is a
+   direct `pedestal.pos === target` comparison with nothing to invert
+   through, so importing an unused multiplier would only add confusion,
+   not capability. The dials themselves are visually and mechanically
+   identical either way — `pedestalDefs` here just omits the field.
+
+   **Room 3** is an ordinary 4-sided hub, same "full path to a real room"
+   shape every other room-chain in this project uses, and this time
+   genuinely plain: no doors, no gating, no trap rooms, just three real,
+   permanently-open corridors (`connect()`, verbatim) decorated with the
+   same default diagonal-corner torches every room in this project
+   already gets via `makeRoom()`. Left (W) leads to leftRoom (tied to the
+   inner dial), right (E) to rightRoom (outer dial), forward (N) to the
+   escape room.
+
+   **leftRoom/rightRoom** are the puzzle itself: large, plain, fully-lit
+   rooms (`noFog`), each permanently associated with one dial. Every
+   frame, `drawFeedback()` draws that dial's own CURRENT symbol — never
+   the target — dead center via `DialPedestal.drawGhostSymbol()`, small
+   (`FEEDBACK_SIZE`=68px) and always fully crisp; the image itself never
+   blurs or resizes, only its brightness/color do, so identity is always
+   legible even at its faintest. No glow/halo of any kind is drawn behind
+   the icon — `opts.blur: 0` is passed explicitly and `opts.glowColor` is
+   never set, so `drawGhostSymbol()`'s own shadow pass is fully disabled;
+   an earlier version left the default shadowBlur active, which leaves
+   faint pixels well past the icon's own sharp edges, and recoloring
+   those too via `opts.tint`'s `source-atop` pass read as a filled-in
+   background box behind the symbol rather than a colored symbol — fixed
+   by removing the glow outright rather than trying to shape it to match
+   the icon's own silhouette. `ringDistance(pedestal.pos, target,
+   RING_N)` (0 at an exact match, `RING_N/2`=4 at the furthest a position
+   can ever be) drives two things: a grayscale `shade` (~18 near-black..
+   255 white, continuous with `proximity`) fed into `opts.tint`
+   (recoloring the sprite's own pixels directly, via `source-atop`), and
+   `alpha`, looked up from a fixed `ALPHA_BY_DIST` table — `[1.0, 0.5,
+   0.23, 0.11, 0.05]` for ringDistance 0..4 — rather than a smooth lerp:
+   a geometric decay hand-anchored on two explicit values (1 off reads at
+   50%, the farthest possible 4 off fades to barely-there at 5%), chosen
+   for a steep, obvious drop-off rather than the gentler curve an earlier
+   version used. An earlier version also shifted color from cool blue to
+   warm gold instead of black to white, rendered considerably larger
+   (160px), and added a separate pulsing white halo behind an exact
+   match — all removed in favor of the plainer "just the icon, tinted and
+   faded, nothing behind it" result this level settled on.
+
+   **The escape room** is built once, same shape as every other escape
+   room in this project, but `room.escapeOrb` is withheld from both
+   rendering and collision until `pedestals.inner.pos === innerTarget &&
+   pedestals.outer.pos === outerTarget` — a live check re-evaluated every
+   frame, not a one-way "solved" flag. There's no meaningful difference
+   in practice (the dials can't change except while standing at them in
+   room 2, so the orb can never disappear once the player has actually
+   reached it), but a live check is simpler and has nothing to ever
+   desync.
+
+   **The skull trap.** The skull wedge (index 4) is excluded from the
+   target pool for both dials entirely (`pool = [0,1,2,3,5,6,7]` in
+   `maze-data.js`) — it can never be a real answer. Dialing BOTH
+   pedestals to skull and leaving them there — `updateSkullTrap()` checks
+   this regardless of which room the player currently occupies, since
+   "leaves the selector there" describes the selector's own state
+   persisting, not the player still standing next to it — for
+   `SKULL_TRAP_DWELL_SEC` (1.5s) fires `Engine.playUhOh()` and switches
+   `state.phase` to `"skullTrap"`, during which `drawSkullTrapOverlay()`
+   reuses level 12's own `drawCollapseOverlay()` pulse-speeds-up-and-
+   deepens formula verbatim (same red radial gradient, same
+   frequency/opacity ramp), just compressed into a much shorter
+   `SKULL_TRAP_DURATION` (1.4s) window, since there's no "try to escape
+   in time" beat here — only "you already sprang it." The window elapsing
+   calls `resetAfterDeath()` directly (no separate squish sub-animation;
+   not requested, and it belongs to level 12's own wall-collapse fiction,
+   not a stone dial's).
+
+   Verified via direct state manipulation: 200 fresh `buildMaze()` rolls
+   confirmed neither target ever lands on skull; the room graph's exits
+   checked side-by-side against expectations; `ringDistance`/`proximity`
+   checked by hand across all 8 positions against a known target,
+   confirming the expected symmetric falloff; the rendered feedback
+   symbol's own average pixel brightness sampled at several dial
+   positions, confirming a monotonic increase toward the hidden target;
+   the escape orb confirmed absent (background-only pixel) when unsolved
+   and present (bright pixel) once both dials matched, with orb contact
+   then correctly flipping `state.phase` to `"won"`; the skull-trap dwell
+   timed exactly to the 1.5s threshold before firing, the red overlay
+   confirmed via corner-pixel sampling (strongly red-dominant channels,
+   away from any other scene content), and the eventual reset confirmed
+   to restore the player/room/dials while leaving `MAZE.innerTarget`/
+   `outerTarget` completely untouched.
+
+28. **The Polar Grid.** A straight 4-room sequence
+   (`room1` -> `room2` -> `room3` -> `room4`, `level28/maze-data.js`)
+   whose puzzle answer is deliberately NOT session-persistent — see the
+   file's own header comment for why this is an intentional exception to
+   this project's usual "rolled-once state survives a reset" rule.
+   Unlike the wrong-turn-maze levels, room geometry itself never changes
+   — `rerollPuzzle()` only mutates the puzzle *assignment* on top of a
+   fixed 4-room shape, so there's no "swap the whole MAZE" needed the way
+   levels 22/23/26 use for their own multi-stage designs.
+
+   **Room 1 (Entrance)** has two hidden side-rooms (the project's
+   standard `hiddenKeys` "invisible but walkable" convention, same
+   technique level 24/25's own hidden corridors use), each holding a
+   dwell-tell clue — the ROOT level's own secret-wall-crack detection,
+   reused verbatim (`TELL_RANGE` 55px, `TELL_STATIONARY_SPEED` 20px/s,
+   `TELL_DWELL_SEC` 0.6s, against each clue room's own `tellAnchor`
+   point). The clue is purely visual, no text at all, and comes in two
+   parts (`drawClue()`), positioned just off-center from the anchor and
+   overlapping slightly:
+   - Left: `DialPedestal.drawGhostSymbol()` shows the ONE target symbol,
+     alone, ghost-tinted and glowing — "this is what you're aiming for."
+     It never sits perfectly still: a slow vertical float
+     (`Math.sin(now/1300)`) and a gentle size ripple (`Math.sin(now/900)`,
+     on two different periods so the motion never reads as mechanically
+     looped) keep it reading as an apparition, not a UI icon.
+   - Right: `DialPedestal.drawGhostNeedle()` shows just the isolated
+     needle blade, alone. Unlike the earlier full-dial-face preview this
+     replaced, it never sweeps toward any REAL angle — it's a purely
+     generic directional gesture: starting from straight up, it traces
+     ONE way (forward or backward, matching the shorter real turn's own
+     sign via `shortestRingDelta()`) through a fixed ~55° arc, holds
+     briefly, then snaps back to straight up and repeats — "trace
+     forward, stop, reset, trace forward again," deliberately not a
+     back-and-forth breathing motion, and deliberately not tracing to any
+     particular degree.
+   - Both fade in together over `CLUE_FADE_MS` (900ms) from the moment
+     the dwell-tell reveal actually fires (`state.leftRevealedAt`/
+     `rightRevealedAt`, timestamped on the false→true transition only,
+     so re-dwelling on a later visit re-triggers the fade rather than
+     snapping straight to full opacity) — one more layer of "this is
+     materializing," not simply toggling on.
+   - Drawn OUTSIDE `Engine.renderWithFog`'s own hard circular clip
+     (`render()` calls `drawClue()` after, not from inside, `drawScene`)
+     — both ghosts sit ~150-190px from the player, well past
+     `FOG_RADIUS` (130), and getting clipped by the torch-light radius
+     read as a bug (a curved cutoff slicing through the symbol), not a
+     feature; thematically it also tracks, since a supernatural hint has
+     no reason to respect the physical scene's own lighting.
+   - The symbol shown is NOT `DIAL_SYMBOLS[target]` off the raw
+     `p.inner`/`p.outer` gate value — that's the ring value the
+     door-gating math compares against (see Room 2 below), not a
+     dial-face position. Getting from one to the other means inverting
+     through the pedestal's own `gateStep`: `pressesToReach(gateStep, n,
+     target)` (already used for Room 2's own solvability check) doubles
+     as exactly that inverse, since it already finds the smallest `pos`
+     with `(pos * gateStep) % n === target`. For the outer ring
+     (`gateStep=1`) this is a no-op, `pos === target`; for the inner ring
+     (`gateStep=3`) it genuinely differs (3 is its own inverse mod 8, so
+     the *correct* dial position is `(target * 3) % 8`, not `target`) —
+     an earlier version got this wrong, silently masked until the clue
+     stopped spelling out a press-count and had to rely on the shown
+     symbol actually being right.
+   - Both the target and the live position the needle's direction is
+     computed from are recomputed **live, every draw call** — straight
+     off `room3.paths[room3.safeIndex]` and the real pedestal's own
+     `.pos` — never cached, so a post-death reroll shows the correct new
+     clue the very next visit, and the needle's direction updates
+     instantly if the player nudges the real dial while reading it.
+
+   **Room 2 (The Dials)** holds two `shared/dial-pedestal.js` pedestals,
+   224px apart against an 80px interact radius each (comfortably clear
+   of ever being simultaneously live) — plain, identical 8-position rings
+   (`RING_N` in `maze-data.js`, matching the real dial-face art's own 8
+   wedges; originally 9 with a plain tick-mark face before the real
+   `stone dial.jpg.jpg` art replaced it). Both pedestals' own `step` stays
+   1 (the dial-face always advances exactly one visible notch per press —
+   an earlier version gave the "inner" one `step: 2` to match its target's
+   modular-arithmetic solve directly, but that made its dial-face visibly
+   *jump* two notches per press, reading as broken rather than
+   deliberate). Instead, each pedestal's `pedestalDefs` entry carries its
+   own separate `gateStep` (inner 3, outer 1) — a puzzle-only concept the
+   widget itself knows nothing about: `game.js`'s own `effectiveValue()`
+   reads `(pedestal.pos * gateStep) % n` wherever the puzzle needs a
+   target comparison (door-gating, clue math), while the widget's `.pos`
+   itself stays the single honest, always-one-tick-per-press ring value
+   `DialPedestal.draw()` renders. `gateStep` must stay coprime with `n`
+   for every target to remain reachable (3 and 1 both are, with 8; 2
+   would NOT have been — confirmed by brute-force check, not assumed).
+   Nothing in the room explains what they do; the only feedback is
+   `SFX.gearsSettleCue()` (`level28/audio.js`) — the real ~13s "ancient
+   mechanical gears" sample, decoded once into an `AudioBuffer` purely so
+   it can be started `buffer.duration - 2` seconds in (the same
+   `decodeAudioData` technique level 23's own `portalFallCue` already
+   uses for real-sample playback), so only its own last ~2 seconds ever
+   play, once `SETTLE_DELAY` (1.0s) has passed with no further tick.
+
+   **Room 3 (The Three Paths)** is an ordinary 4-sided hub, same "full
+   path to a real room" shape every other room-chain in this project
+   uses. Side S, back to room2, is a normal `connect()`-built corridor,
+   permanently in `room3.exits`/`room3.floors` and never touched again —
+   an earlier version accidentally wiped this exit on every reroll
+   (`room3.exits = []`, meant to clear only the *safe path's* own old
+   wiring), which is what made the way back read as randomly blocked;
+   fixed by never storing the safe path's exit anywhere but on the path
+   object itself. The other three sides (`room3.paths`, fixed compass
+   roles — only the *assignment* on top of them rerolls) each lead to a
+   real, permanent room, by default a guaranteed-hazard trap room
+   (`rollGuaranteedTrap()`: tiger/floor/portal, built once at boot,
+   never rerolled) — except whichever ONE is currently `room3.safeIndex`,
+   whose same path instead has its own single mutable exit object
+   re-pointed at room4 (`.toRoom`/`.toSpawn` swapped in `rerollPuzzle()`,
+   restoring whichever side was safe last time back to its own trap room
+   first) — no exits are ever added or removed, only ever mutated in
+   place, which is also what keeps the permanent S exit safe from being
+   caught up in the same bookkeeping.
+
+   Each path's corridor is physically split lengthwise into two
+   sequential segments (`splitBranchRect`, `DOOR_SEG_PAD`-padded so a
+   13px-radius player never pinches at the seam once both are open) —
+   two genuinely distinct, independently gated doors, not one combined
+   gate with two decorative leaves: the near (room3-adjacent) half is
+   only part of the floor union while the INNER ring's current
+   `effectiveValue()` (its `.pos` times its own `gateStep`, mod `n` —
+   see Room 2 above) matches that path's own assigned inner target, the
+   far (destination-adjacent) half likewise for the OUTER ring
+   (`updateRoom3Doors()`, live every frame). Reaching the destination at all requires passing
+   both in sequence — "no danger, it simply blocks like a wall," since
+   an absent segment is just solid to `Engine.resolveFloor`, no separate
+   contact-zone/stun logic needed. Walking into an open trap room hits
+   the exact same `trapType` handling (tiger wake, floor/portal collapse
+   near the hub center) every other wrong-turn room in this project
+   uses — no bespoke kill-trigger code needed here at all.
+
+   **Room 4 (Escape Room)** is level 24/25/26's own escape-room shape
+   verbatim — its hub, orb, and `noFog` are built once, at boot, but its
+   entrance corridor is NOT: since the safe path can be any of room3's
+   three sides, `rerollPuzzle()` re-cuts that single opening every reroll
+   too, always on the wall OPPOSITE the one just departed
+   (`room4.entrySide = OPPOSITE[safe.side]`) — the same "keep walking the
+   same visual direction across the transition" convention `connect()`
+   already enforces everywhere else in this project, just applied by
+   hand here since room4's own far wall varies instead of being fixed at
+   build time the way `connect()` assumes. Only one entrance ever exists
+   at once: the previous reroll's own `room4.floors["b_" + entrySide]` is
+   deleted before the new one is cut, so a stale opening never lingers
+   into the next attempt. An earlier version hardcoded `entrySide = "S"`
+   permanently and never built any corridor into room4 at all — the
+   escape room's own floor union was just its bare hub, with no walkway
+   connecting the arrival spawn point to it, which is what read as "the
+   entrance is missing."
+
+29. **The Atmosphere Plant Lock** (Light-Frequency Relay). Redesigned from
+   an earlier single-room version whose whole beam path was visible at
+   once — too easy, the correct combination readable by eye. Now every
+   beam-bending object lives in its OWN room, reachable only by walking
+   a real room graph, and the player has to hold the layout in memory
+   rather than read it off the screen. Still a lookup-table simulation,
+   not literal optics: nothing here ever computes an angle or rotates a
+   rendered shape.
+
+   **The room graph.** `room1` (Entrance, a single corridor north — the
+   one room in this maze that is NOT a 4-path junction) holds the fixed
+   light generator, always firing north, nothing else. Keeping it
+   single-exit is deliberate: the player is committed to the maze from
+   the very first step, with no way to wander off into a wrong turn (and
+   loop back around to the entrance) before they've even reached the
+   first real puzzle room. `room2`
+   (the first room up, a real 4-path hub: S back to room1, N/E/W all
+   real) holds PRISM A — its current state decides which ONE of the
+   other three paths the beam actually reaches this moment (state 0
+   sends it N toward the main chain, 1 sends it E toward prism R's
+   chain, 3 sends it W toward prism L's chain, 2 just reverses it back
+   into a dead end). `room3` is a real 4-path hub with no beam object at
+   all — the beam and the player both just pass straight through it on
+   the N/S axis, deliberately making room4 the "3rd room up" as
+   specified. `room4` is the final room: a RECEIVER needing three
+   simultaneous inputs (see below), with only an S exit until solved —
+   the one room this level's own 4-path rule deliberately excepts, since
+   its whole purpose is leading to the escape, not offering more wrong
+   turns. `room2E`/`room2W` (reached via room2's E/W sides) are each
+   real 4-path hubs holding one more prism (R/L) whose own correct state
+   turns the beam south toward a crystal room; any other state dead-ends
+   at that room's own remaining wall. `crystalRight`/`crystalLeft` are
+   themselves real 4-path hubs, each holding one CRYSTAL on the side
+   facing back toward its own feeder prism.
+
+   **Every real junction past the entrance is a genuine 4-path room,
+   wrong turns included.** `room3`, `room2E`, `room2W`, `crystalRight`,
+   and `crystalLeft` each have exactly one side wired to real puzzle
+   content (or back toward room2); `maze-data.js`'s own
+   `fillRemainingWithDeadEnds(roomId)` walks that room's remaining sides
+   and calls `addDeadEnd()` for each — a fresh, plain, undecorated hub
+   with a single return exit and nothing else, the same "no visual tell
+   until you've walked it" convention this project's other mazes already
+   use for wrong turns. 12 such dead-ends exist in total across those
+   five junction rooms. Two rooms are deliberately excluded from the
+   fill: `room1`, which stays a genuine single-corridor entrance rather
+   than a junction at all (see above), and `room2`, whose own 4 sides
+   already lead somewhere meaningful (room1, the main chain, and both
+   prism chains) with nothing spare left to turn into a dead end.
+
+   **The reflection rule** (`rotateCW(travelDir, orientation)`) is the
+   one fixed rule applied identically to every prism everywhere in the
+   graph — only a prism's own CURRENT state, never its identity or which
+   room it's in, ever changes what it does: state 0 passes the beam
+   straight through unaffected, 1 turns it 90° clockwise, 2 reverses it
+   straight back the way it came, 3 turns it 90° counter-clockwise.
+
+   **The simulation** (`simulateBeam()`) is a global relay, not a
+   single-room raycast: recomputed completely from scratch every single
+   frame regardless of which room the player is standing in, it starts
+   at room1's own fixed emitter and hops from room to room via each
+   room's own `exits` array — the EXACT same graph the player walks —
+   redirecting at whatever `room.beamObject` it finds (every such object
+   sits at its own room's hub center, 450,325, the same shared-coordinate
+   convention every room in this project already uses). A wall (no exit
+   on the redirected side) terminates the trace; a crystal absorbs it
+   (see below); the receiver ends it successfully. `MAX_HOPS` (20) caps
+   the loop as a safety net against a reversed prism creating an
+   infinite room-to-room ping-pong — confirmed to terminate safely in
+   practice: disturbing prism A to its reverse state produces the 3-hop
+   trace `room1 → room2 → room1`, a clean dead end (room1 has no south
+   exit), not a loop.
+
+   **The locally-visible beam segment travels the whole corridor, not
+   just the hub.** `drawLocalBeam()` draws only the piece of the trace
+   inside the player's own current room (looked up from the same live
+   `state.beam.hops`, so it can't fall out of sync with the tone cues or
+   the crystal lighting), but each segment's outer endpoint comes from
+   `MAZE.corridorFarPoint(side, hub)` — the corridor's actual far end —
+   rather than `MAZE.hubEdgePoint(side, hub)`, which only reaches the
+   hub's own near wall. An earlier version used `hubEdgePoint` for both
+   segment endpoints, which made the beam visually vanish the instant it
+   left the hub square, even though the corridor itself continued for
+   another 30-90px; confirmed the fix directly by comparing the two
+   points for `crystalRight`'s own N corridor (`hubEdgePoint` at
+   `(450,260)`, `corridorFarPoint` at `(450,30)`, the corridor's true
+   length), and by screenshot showing the beam now running the full
+   visible length of the corridor up to the fog's own edge.
+
+   **Crystals are the one deliberately STICKY exception to "live every
+   frame."** The moment the live relay actually reaches a crystal
+   (meaning prism A AND that side's own prism are BOTH correctly set at
+   the same instant), `state.crystals.right`/`.left` latches `true`
+   permanently — `simulateBeam()` only ever sets it, never clears it.
+   This is what actually makes the puzzle solvable by one player walking
+   around alone: configure the right chain, confirm the crystal lights,
+   then freely re-aim prism A elsewhere to go work on the left chain
+   (the already-lit crystal keeps counting) or the main chain, with
+   nothing already achieved ever silently lost. The receiver's own third
+   input — the live beam currently reaching room4 via the south — stays
+   genuinely live, not sticky, since by design it's the very last thing
+   the player sets before walking up to see the result, with nothing
+   left to disturb it afterward.
+
+   **The vault** (`openVault()`) reuses `connectRooms` — the exact same
+   `connect()` `maze-data.js` already uses for every other corridor in
+   this level, just called later — to wire room4's own N side to a
+   proper Escape Room the instant `isSolved()` (`reachedReceiverLive &&
+   crystals.right && crystals.left`) goes true. An early-return guard on
+   `state.vaultOpen` makes this latch permanently and never double-wire
+   the connection even though `isSolved()` keeps getting re-evaluated
+   every frame afterward — confirmed directly: calling `update()` twice
+   in a row post-solve leaves `room4.exits` at exactly 2 entries, not 3.
+   Once open, activating the escape orb is not itself the win; the
+   player still has to walk over and physically touch it, the same
+   Escape Room convention every other level in this project uses.
+
+   **Prisms never rotate on screen.** Every prism (A, R, L) and the
+   receiver are the same static diamond, built from four explicit
+   `lineTo` points — deliberately NOT a rotated square, no `ctx.rotate()`
+   appears anywhere in this level's own code. A prism's only visual
+   state is whether its own room currently appears in the live
+   `state.beam.hops` trace.
+
+   **The generator and both crystals share one visual style, deliberately
+   distinct from the prisms.** A shared `drawGlowDot(cx, cy, r, lit, rgb)`
+   helper draws a small glowing circle — lit (the given color, `shadowBlur`
+   halo) or dark (flat grey) — used for `room1`'s own fixed generator
+   (always lit, its own fixed warm yellow, nothing ever turns it off) and
+   for each crystal (lit from its own sticky flag, not the live trace, so
+   it stays visibly lit even when the player has since walked away and
+   re-aimed prism A elsewhere, and colored per `BEAM_COLOR` — see below).
+   The intent is that a crystal reads as its own permanent light source
+   once activated — the same kind of object as the generator that started
+   the whole chain — never confusable with a prism, which only redirects
+   light rather than producing it.
+
+   **Every beam segment on screen is colored by which chain it belongs
+   to** (`BEAM_COLOR = { main: blue, right: red, left: green }`), not just
+   the crystal dots — specifically so a room where multiple lights overlap
+   (room2, the final room) still reads as three distinguishable things
+   instead of one indistinguishable blue tangle. `drawBeamSegment(from,
+   to, rgb)` takes the color as a plain `"r,g,b"` string and is the one
+   line-drawing primitive every beam visual in this level shares.
+
+   **A crystal's own light stays visible in every room its original
+   lighting path passed through, not just its own dead-end room.** The
+   moment `simulateBeam()` first latches a crystal, it also freezes a
+   snapshot of the full hop trace that reached it into
+   `state.crystalPaths.right`/`.left` — sticky, exactly like the crystal
+   flag itself, never touched again after that first write.
+   `drawCrystalPaths()` renders whichever piece of each frozen path
+   passes through the player's CURRENT room, in that crystal's own color,
+   completely independent of where the LIVE beam (`state.beam.hops`,
+   still blue, still genuinely live) happens to be routed right now. An
+   earlier version drew a crystal's outgoing light only inside the
+   crystal's own single room (using a hardcoded feed side), which meant
+   the light visibly vanished from every room *between* the crystal and
+   room2 the instant the player re-aimed prism A to go work on the other
+   chain — confirmed the fix directly by pixel-sampling a point in
+   `room2E` after re-aiming prism A away from it entirely: the beam pixel
+   there still read `(246,105,89)`, the right chain's own red, even
+   though `state.beam.hops` (the live trace) no longer passed through
+   that room at all.
+
+   **The final room shows all three inputs converging, each in its own
+   color.** `drawReceiver()` draws a full corridor-length beam segment in
+   from each of its own E/W walls, in that side's own crystal color,
+   whenever that crystal is sticky-lit — alongside the S segment
+   `drawLocalBeam()` already draws, in blue, for the live main-chain
+   input when it's actually present. With all three inputs satisfied,
+   standing in the final room shows three distinctly colored beams — blue
+   from the S, red from the E, green from the W — visibly converging on
+   one prism at once, matching "three light emitters trained to focus on
+   the prism in the room just before the exit"; confirmed by pixel-
+   sampling all three points simultaneously: `(244,103,89)` east,
+   `(94,222,132)` west, `(145,213,247)` south. Nothing about `isSolved()`
+   itself ever needed to change for any of this — it was already exactly
+   `reachedReceiverLive && crystals.right && crystals.left` — this was
+   entirely a rendering fix, not a logic one.
+
+   **Bump-trigger discipline** (`resolvePrismBump()`) reuses
+   `shared/minotaur.js`'s own `resolveSolid()` shape exactly: a solid
+   circular body (`PRISM_RADIUS` 16 + `PLAYER_R` 13) always pushes the
+   player back out on overlap, and `touching && !wasTouching` fires
+   exactly one `orientation = (orientation + 1) % 4` per discrete
+   contact — confirmed directly: 25 consecutive frames of unbroken
+   overlap produced the state change on frame 1 and held it flat for the
+   other 24; leaving and re-entering fired exactly one more step. Rooms
+   are `MAIN_HUB_SIZE` 130 specifically so a prism's own 29px collision
+   radius leaves genuine room (36px at the hub's own half-width) to walk
+   around it without forced contact — an earlier pass at 100px hubs left
+   only ~15px of clearance, tight enough that a player walking the
+   direct route could end up bumping a prism they never meant to touch;
+   confirmed the fix via an explicit waypoint path that clears the hub
+   at (490,325) (40px from center, outside the 29px collision radius)
+   without ever registering `touching`. This level deliberately does NOT
+   use `Engine.initInteract()` (Q/E) at all, unlike the dial rooms —
+   bump-triggering is a different interaction style on purpose, for
+   variety.
+
+   **The audio layer** reuses level 25/26's own `SFX.setToneCue` shape
+   verbatim (`makeToneVoice` is unchanged from level 26's own) — three
+   persistent tone voices, now named for what they actually represent
+   here: `S` (the live main-chain input, exactly as live as the visual
+   trace — confirmed directly: with the right crystal already sticky-lit
+   and prism A pointed away from north, `setToneCue` fired `S:0, R:1,
+   L:0`, exactly one tone, honestly reflecting that only one of the
+   three inputs currently holds), `R` and `L` (the two crystals,
+   following their own sticky flags rather than the live trace, matching
+   "once activated they stay working").
+
+   Verified end-to-end via direct state manipulation: the full solve
+   sequence (aim A east, correct R, right crystal latches; disturb A
+   away, right crystal stays latched; aim A west, correct L, left
+   crystal latches; finally aim A north, live S-input goes true, all
+   three combine, vault opens exactly once, walking onto the newly
+   revealed orb wins) traced clean from a fresh boot; the room graph's
+   exits checked against the design (`room1`: 1, the single-corridor
+   entrance; `room2`, `room3`, `room2E`, `room2W`, `crystalRight`,
+   `crystalLeft`: 4 each, real content plus dead-ends filled in; `room4`:
+   1 until solved, 2 after; `escapeRoom`: 0 until solved, 1 after) — 12
+   dead-end rooms total, each with exactly 1 exit; a screenshot from the
+   final room's own hub center with all three inputs satisfied showing
+   the S/E/W beams visibly converging on the prism, and another from
+   `crystalLeft` showing its own lit crystal shining a beam back out its
+   feed corridor; and a real per-frame movement simulation (not direct
+   position pokes) confirmed both that the corridors physically connect
+   correctly and that a wide-and-early detour around prism A's own hub
+   reaches room3 with zero bumps registered.
+
+30. **Ask the Other Statue.** A tenth sub-family of one — the Knights and
    Knaves riddle, built up from first principles across three rooms
    instead of dropped on the player pre-assembled. `state.roomId`
    ("room1"/"room2"/"room3") selects which room's floors/statues/tokens
