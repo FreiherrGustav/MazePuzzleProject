@@ -319,19 +319,16 @@ function drawRoomFloors() {
 // Each sconce is a small dot on its wall, lit (warm glow) or dark
 // (plain, unlit) per that room's own rolled pattern -- the entire puzzle
 // hint, nothing else in the room tells the player anything.
+// Lit sconces are drawn as genuine torches -- Engine.drawTorches, same
+// TORCH_COLOR every other torch in this level (and most of this project)
+// already uses, so they're visually identical to the hub's own torches,
+// not a distinct custom look. A missing sconce draws nothing at all: the
+// wall is simply bare where a torch would otherwise be, not a dark/
+// "unlit" marker -- the absence itself is the tell.
 function drawSconces() {
   const room = currentRoom();
-  for (const sconce of room.sconces) {
-    if (sconce.lit) {
-      const grad = ctx.createRadialGradient(sconce.pos.x, sconce.pos.y, 0, sconce.pos.x, sconce.pos.y, 16);
-      grad.addColorStop(0, "rgba(255,205,120,0.75)");
-      grad.addColorStop(1, "rgba(255,205,120,0)");
-      ctx.fillStyle = grad;
-      ctx.beginPath(); ctx.arc(sconce.pos.x, sconce.pos.y, 16, 0, Math.PI * 2); ctx.fill();
-    }
-    ctx.fillStyle = sconce.lit ? "#ffd27a" : "#3a3c46";
-    ctx.beginPath(); ctx.arc(sconce.pos.x, sconce.pos.y, 4.5, 0, Math.PI * 2); ctx.fill();
-  }
+  const litPositions = room.sconces.filter((s) => s.lit).map((s) => s.pos);
+  Engine.drawTorches(ctx, litPositions, { color: TORCH_COLOR });
 }
 
 function drawMinotaurVignette() {
@@ -370,7 +367,10 @@ function drawFallingSequence() {
 
 function drawPlayer() {
   if (state.phase === "eaten" || state.phase === "falling") return;
+  ctx.save();
+  ctx.translate(state.player.x, state.player.y);
   Engine.drawPlayerFigure(ctx, state.player, PLAYER_R, {});
+  ctx.restore();
 }
 
 function drawHubScene() {

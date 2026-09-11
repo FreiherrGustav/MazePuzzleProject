@@ -1,4 +1,4 @@
-// Level 18 — "The Sconce Chain". Same one-large-room + 10-hidden-door
+// Level 18 — "The Empty Rooms". Same one-large-room + 10-hidden-door
 // geometry as level 13/15/17, but each door now leads to a real,
 // independently-rendered small room (same shape as a level27-32 "4-way
 // maze" dead-end room) instead of a button/trap in the shared frame. Each
