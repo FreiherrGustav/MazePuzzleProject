@@ -29,7 +29,7 @@ let destinationRooms = MAZE.destinationRooms;
 let tigers = {};
 
 function rerollPuzzle() {
-  destinationRooms = HIDDEN_ROOMS.map((door, i) => buildDestinationRoom(door, i, MINOTAUR_ROOM_INDEX));
+  destinationRooms = HIDDEN_ROOMS.map((door, i) => buildDestinationRoom(door, i));
   tigers = {};
   destinationRooms.forEach((room, i) => {
     if (room.trapType === "tiger") tigers[i] = Tiger.spawn({ x: 450, y: 325 });
@@ -43,6 +43,7 @@ rerollPuzzle();
 
 const state = {
   // "hub": shared big-room frame. "room": inside destinationRooms[currentRoomIdx].
+  // "escape": inside MAZE.escapeRoom, its own separately-rendered frame.
   location: "hub",
   currentRoomIdx: null,
   currentEntrySafe: true, // computed the instant a room is entered -- suppresses that room's own trap for this visit when true
@@ -50,6 +51,8 @@ const state = {
   hintSide: null, // null until the first room is entered -- no wrong answer possible yet
   correctCount: 0,
   unlocked: false,
+  roomEntryCount: 0, // every enterRoom() call this attempt, correct or not
+  minotaurRoomIdx: null, // whichever room is entered 3RD each attempt (see enterRoom()) -- guarantees the encounter every playthrough, never the very first room
 
   phase: "playing", // playing -> falling -> playing (reroll) | playing -> eaten -> playing (reroll) | playing -> won
   player: { x: MAZE.start.x, y: MAZE.start.y },
@@ -70,6 +73,8 @@ function resetToStart() {
   state.hintSide = null;
   state.correctCount = 0;
   state.unlocked = false;
+  state.roomEntryCount = 0;
+  state.minotaurRoomIdx = null;
   state.phase = "playing";
   state.player.x = MAZE.start.x;
   state.player.y = MAZE.start.y;
@@ -152,7 +157,18 @@ function enterRoom(i) {
   state.player.y = room.spawn.y;
   state.tigerWakeTimer = 0;
 
-  if (room.isMinotaurRoom) SFX.minotaurBreathing();
+  // Whichever room is entered 3RD this attempt (correct or not -- this
+  // counts every entry, not just correct ones) hosts the Minotaur --
+  // guaranteed every single playthrough, regardless of which specific
+  // room that turns out to be, rather than one fixed slot the puzzle's
+  // own random hint chain might never actually lead to. Never the very
+  // first room, so it doesn't front-load the whole level's one surprise.
+  state.roomEntryCount += 1;
+  if (state.roomEntryCount === 3) {
+    state.minotaurRoomIdx = i;
+    minotaurGlimpse = Minotaur.spawn(room.minotaurPatrol.waypoints);
+    SFX.minotaurBreathing();
+  }
 
   if (isCorrect) {
     state.hintSide = resolveHint(room);
@@ -175,10 +191,22 @@ function checkButtons() {
   }
 }
 
-function checkEscapeOrb() {
+// The hub's own hidden north door -- once unlocked, touching it (same
+// button-proximity convention as every other hidden door) leads into the
+// real, separately-rendered escape room instead of just an area within
+// this shared hub frame.
+let touchingNorthDoor = false;
+function checkNorthPath() {
   if (state.phase !== "playing" || state.location !== "hub" || !state.unlocked) return;
-  const d = Math.hypot(state.player.x - MAZE.escapeOrb.x, state.player.y - MAZE.escapeOrb.y);
-  if (d < MAZE.escapeOrb.r) triggerWin();
+  const b = MAZE.northDoor.button;
+  const d = Math.hypot(state.player.x - b.x, state.player.y - b.y);
+  const touching = d < b.r;
+  if (touching && !touchingNorthDoor) {
+    state.location = "escape";
+    state.player.x = MAZE.escapeRoom.spawn.x;
+    state.player.y = MAZE.escapeRoom.spawn.y;
+  }
+  touchingNorthDoor = touching;
 }
 
 // ============================================================================
@@ -233,6 +261,34 @@ function checkRoomHazards(dt, floors, playerMoved) {
 }
 
 // ============================================================================
+// Escape mode -- MAZE.escapeRoom, its own separately-rendered frame, same
+// "isEscapeRoom" shape level24-32's own finale rooms already use.
+// ============================================================================
+
+function currentEscapeFloorList() {
+  return [MAZE.escapeRoom.floors.hub, MAZE.escapeRoom.floors.entrance];
+}
+
+function checkEscapeExit() {
+  const room = MAZE.escapeRoom;
+  const hit = room.entranceSide === "N" ? state.player.y <= room.trigger
+    : room.entranceSide === "S" ? state.player.y >= room.trigger
+    : room.entranceSide === "E" ? state.player.x >= room.trigger
+    : state.player.x <= room.trigger; // W
+  if (!hit) return;
+  state.location = "hub";
+  state.player.x = MAZE.northDoor.roomMouth.x;
+  state.player.y = MAZE.northDoor.roomMouth.y;
+  touchingNorthDoor = false;
+}
+
+function checkEscapeOrb() {
+  const orb = MAZE.escapeRoom.escapeOrb;
+  const d = Math.hypot(state.player.x - orb.x, state.player.y - orb.y);
+  if (d < orb.r) triggerWin();
+}
+
+// ============================================================================
 // Update
 // ============================================================================
 
@@ -250,7 +306,9 @@ function update(dt) {
     return;
   }
 
-  const floors = state.location === "hub" ? currentHubFloorList() : currentRoomFloorList();
+  const floors = state.location === "hub" ? currentHubFloorList()
+    : state.location === "escape" ? currentEscapeFloorList()
+    : currentRoomFloorList();
   const useVec = input.getMoveVec();
   const desiredX = state.player.x + useVec.x * MAX_SPEED * dt;
   const desiredY = state.player.y + useVec.y * MAX_SPEED * dt;
@@ -260,11 +318,17 @@ function update(dt) {
 
   if (state.location === "hub") {
     checkButtons();
+    checkNorthPath();
+  } else if (state.location === "escape") {
+    checkEscapeExit();
     checkEscapeOrb();
   } else {
     checkRoomHazards(dt, floors, playerMoved);
     if (state.phase !== "playing") return;
     checkRoomExit();
+    if (minotaurGlimpse && state.currentRoomIdx === state.minotaurRoomIdx) {
+      Minotaur.update(minotaurGlimpse, dt, [currentRoom().minotaurPatrol.floor]);
+    }
   }
 }
 
@@ -306,11 +370,6 @@ function drawGoalOrb(pos, r) {
   Engine.drawOrb(ctx, pos, r, { color: MAZE.orbHaloColor, glow: true });
 }
 
-function drawEscapeOrb() {
-  if (!state.unlocked) return;
-  drawGoalOrb(MAZE.escapeOrb, MAZE.escapeOrb.r);
-}
-
 function drawRoomFloors() {
   const room = currentRoom();
   Engine.drawFloors(ctx, room.floors, { litColor: FLOOR_LIT });
@@ -332,9 +391,7 @@ function drawSconces() {
 }
 
 function drawMinotaurVignette() {
-  const room = currentRoom();
-  if (!room.isMinotaurRoom) return;
-  if (!minotaurGlimpse) minotaurGlimpse = Minotaur.spawn([room.minotaurSpot]);
+  if (!minotaurGlimpse || state.currentRoomIdx !== state.minotaurRoomIdx) return;
   Minotaur.draw(ctx, minotaurGlimpse);
 }
 let minotaurGlimpse = null;
@@ -377,7 +434,6 @@ function drawHubScene() {
   drawHubFloors();
   drawTorches();
   drawNumerals();
-  drawEscapeOrb();
   drawPlayer();
 }
 
@@ -391,7 +447,27 @@ function drawRoomScene() {
   drawFallingSequence();
 }
 
+function drawEscapeFloors() {
+  Engine.drawFloors(ctx, MAZE.escapeRoom.floors, { litColor: FLOOR_LIT });
+}
+
+function drawEscapeScene() {
+  drawEscapeFloors();
+  drawGoalOrb(MAZE.escapeRoom.escapeOrb, MAZE.escapeRoom.escapeOrb.r);
+  drawPlayer();
+}
+
 function render() {
+  // The escape room is noFog, same "always fully visible, no fog-of-war"
+  // convention level24-32's own finale rooms already use -- skip the fog
+  // wrapper entirely rather than passing an oversized radius.
+  if (state.location === "escape") {
+    ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    drawEscapeScene();
+    return;
+  }
   Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, state.player, FOG_RADIUS, () => {
     if (state.location === "hub") drawHubScene();
     else drawRoomScene();

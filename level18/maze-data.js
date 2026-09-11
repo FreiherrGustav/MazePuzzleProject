@@ -29,28 +29,35 @@ const MAIN_HUB_SIZE = 130;
 const HUB_ROOM = { x: 250, y: 125, w: 400, h: 260 }; // x:250-650, y:125-385, center (450,255)
 const ENTRY_VERT = { x: 415, y: 350, w: 70, h: 295 }; // south spawn corridor, y:350-645
 
-// The hidden path north -- genuinely not part of the floor union (not just
-// undecorated, like every other hidden branch) until state.correctCount
-// reaches 4, same convention level15's own Invisible Door uses
-// (EXTRA_FLOOR_KEY excluded from currentFloorList() unless it's this
-// round's answer). Nothing to walk on, nothing to see, until it's earned.
-const NORTH_BRANCH = { x: 415, y: 15, w: 70, h: 150 }; // y:15-165, overlaps HUB_ROOM's north edge by 40
-const ESCAPE_ORB = { x: 450, y: 32, r: 20 };
+const BRANCH_DEPTH = 110;
+const OVERLAP = 40;
+const BUTTON_INSET = 24;
+
+// Same shape every hidden door's own branch/button/roomMouth uses (see
+// hiddenRoomsList() below) -- lifted to module scope so the hidden north
+// path (not one of the 10 numbered doors, just built the identical way)
+// can reuse it too.
+function topDoor(x, numeral) {
+  return {
+    numeral, hubSide: "top",
+    floor: { x: x - CORR_W / 2, y: HUB_ROOM.y - BRANCH_DEPTH, w: CORR_W, h: BRANCH_DEPTH + OVERLAP },
+    button: { x, y: HUB_ROOM.y - BRANCH_DEPTH + BUTTON_INSET, r: 24 },
+    roomMouth: { x, y: HUB_ROOM.y + OVERLAP - BUTTON_INSET },
+    numeralPos: { x, y: HUB_ROOM.y + 25 },
+  };
+}
+
+// The hidden path north -- built exactly like any other hidden door, but
+// genuinely not part of the floor union (not just undecorated) until
+// state.correctCount reaches 4, same convention level15's own Invisible
+// Door uses. Nothing to walk on, nothing to see, until it's earned. Once
+// touched (see game.js's checkNorthPath()), it leads into a real,
+// separately-rendered escape room (ESCAPE_ROOM below), not just an area
+// tacked onto this shared hub frame.
+const NORTH_DOOR = topDoor(450, null);
+const NORTH_BRANCH = NORTH_DOOR.floor;
 
 function hiddenRoomsList() {
-  const BRANCH_DEPTH = 110;
-  const OVERLAP = 40;
-  const BUTTON_INSET = 24;
-
-  function top(x, numeral) {
-    return {
-      numeral, hubSide: "top",
-      floor: { x: x - CORR_W / 2, y: HUB_ROOM.y - BRANCH_DEPTH, w: CORR_W, h: BRANCH_DEPTH + OVERLAP },
-      button: { x, y: HUB_ROOM.y - BRANCH_DEPTH + BUTTON_INSET, r: 24 },
-      roomMouth: { x, y: HUB_ROOM.y + OVERLAP - BUTTON_INSET },
-      numeralPos: { x, y: HUB_ROOM.y + 25 },
-    };
-  }
   function bottom(x, numeral) {
     return {
       numeral, hubSide: "bottom",
@@ -83,7 +90,7 @@ function hiddenRoomsList() {
   // never which specific numeral a room happens to carry. Arranged so I/X
   // sit on top and VI/VII sit on bottom, matching the brief's own example.
   return [
-    top(320, "X"), top(580, "I"),
+    topDoor(320, "X"), topDoor(580, "I"),
     right(155, "II"), right(255, "III"), right(355, "IV"),
     bottom(580, "VI"), bottom(320, "VII"),
     left(355, "IX"), left(255, "VIII"), left(155, "V"),
@@ -141,6 +148,7 @@ function wallCenter(side, hub) {
 }
 
 const ROOM_ENTRANCE_DEPTH = 110;
+const MINOTAUR_PATROL_SIZE = 130; // the unreachable patrol room's own floor, same footprint as a destination room's hub
 
 // Rolls this room's trap (same trio/weighting every dead end in this
 // project already uses) and its sconce pattern -- which of its 3
@@ -153,7 +161,7 @@ function rollTrap(chance) {
   return "portal";
 }
 
-function buildDestinationRoom(door, index, minotaurIndex) {
+function buildDestinationRoom(door, index) {
   const entranceSide = OPPOSITE[HUB_SIDE_TO_COMPASS[door.hubSide]];
   const hub = makeHub(MAIN_HUB_SIZE);
   const entranceBranch = branchRect(entranceSide, ROOM_ENTRANCE_DEPTH, hub);
@@ -176,17 +184,40 @@ function buildDestinationRoom(door, index, minotaurIndex) {
     sconces: sconceWalls.map((side) => ({ side, pos: wallCenter(side, hub), lit: side !== missingWall })),
     missingWall,
     trapType: rollTrap(0.6),
-    isMinotaurRoom: index === minotaurIndex,
-    // Just past the far wall, in the dark -- no floor connects there, so
-    // it's visible (once close enough to see through the fog) but never
-    // reachable. Only meaningful for isMinotaurRoom.
-    minotaurSpot: (() => {
+    // A genuine little room just past the far wall -- real floor bounds
+    // (MINOTAUR_PATROL_SIZE square) and 2 waypoints so Minotaur.update()'s
+    // own default "patrol" mode walks him back and forth inside it exactly
+    // like levels 25-27's own Minotaur, not a static prop. No corridor
+    // bridges the gap between this room's own floor and the patrol
+    // room's, so it's visible (once close enough to see through the fog)
+    // but never reachable -- a teaser, not a real destination. Every room
+    // gets one computed (cheap), but only the room game.js designates
+    // state.minotaurRoomIdx for (see enterRoom() -- always the 3rd room
+    // entered each attempt, regardless of which one that turns out to be)
+    // actually spawns/draws him there.
+    minotaurPatrol: (() => {
       const c = wallCenter(farCompass, hub);
       const pushDist = 90;
-      if (farCompass === "N") return { x: c.x, y: c.y - pushDist };
-      if (farCompass === "S") return { x: c.x, y: c.y + pushDist };
-      if (farCompass === "E") return { x: c.x + pushDist, y: c.y };
-      return { x: c.x - pushDist, y: c.y }; // W
+      const center = farCompass === "N" ? { x: c.x, y: c.y - pushDist }
+        : farCompass === "S" ? { x: c.x, y: c.y + pushDist }
+        : farCompass === "E" ? { x: c.x + pushDist, y: c.y }
+        : { x: c.x - pushDist, y: c.y }; // W
+      const half = MINOTAUR_PATROL_SIZE / 2;
+      const floor = { x: center.x - half, y: center.y - half, w: MINOTAUR_PATROL_SIZE, h: MINOTAUR_PATROL_SIZE };
+      // Waypoints along whichever axis is perpendicular to the approach
+      // direction, so the walk reads as pacing side-to-side when glimpsed
+      // through the far wall, not walking straight at/away from the viewer.
+      // Inset well past MINOTAUR_R (his own collision radius, 30) from the
+      // floor's edge -- Engine.resolveFloor keeps his CENTER at least his
+      // own radius away from any wall, so a waypoint placed any closer
+      // than that is a target he can visibly approach but never actually
+      // reach, leaving him permanently stuck a few px short forever.
+      const horizontal = farCompass === "N" || farCompass === "S";
+      const inset = 40;
+      const waypoints = horizontal
+        ? [{ x: center.x - half + inset, y: center.y }, { x: center.x + half - inset, y: center.y }]
+        : [{ x: center.x, y: center.y - half + inset }, { x: center.x, y: center.y + half - inset }];
+      return { floor, waypoints };
     })(),
   };
 }
@@ -202,13 +233,32 @@ function resolveHint(room) {
   return COMPASS_TO_HUB_SIDE[room.missingWall];
 }
 
-// One fixed slot always hosts the Minotaur vignette -- picking a
-// left/right-entered room (rather than top/bottom) just so its far wall
-// sits at a natural distance from the hub's own vertical corridors instead
-// of on the same axis as the hidden north path.
-const MINOTAUR_ROOM_INDEX = 2; // right(155, "II")
+const DESTINATION_ROOMS = HIDDEN_ROOMS.map((door, i) => buildDestinationRoom(door, i));
 
-const DESTINATION_ROOMS = HIDDEN_ROOMS.map((door, i) => buildDestinationRoom(door, i, MINOTAUR_ROOM_INDEX));
+// ---------------------------------------------------------------------------
+// Escape room -- a real, separately-rendered destination (big hub, noFog,
+// same "isEscapeRoom" shape level24-32's own finale rooms already use),
+// not just an area tacked onto the hub's shared frame. Reached only via
+// NORTH_DOOR once state.unlocked (see game.js's checkNorthPath()).
+// ---------------------------------------------------------------------------
+
+function makeBigHub(w, h) {
+  return { x: 450 - w / 2, y: 325 - h / 2, w, h };
+}
+
+const ESCAPE_HUB = makeBigHub(640, 460);
+const ESCAPE_ENTRANCE = branchRect("S", ROOM_ENTRANCE_DEPTH, ESCAPE_HUB);
+const ESCAPE_ROOM = {
+  id: "escapeRoom",
+  isEscapeRoom: true,
+  noFog: true,
+  hub: ESCAPE_HUB,
+  floors: { hub: ESCAPE_HUB, entrance: ESCAPE_ENTRANCE },
+  entranceSide: "S",
+  trigger: triggerFor("S", ESCAPE_HUB, ROOM_ENTRANCE_DEPTH),
+  spawn: spawnFor("S", ESCAPE_HUB, ROOM_ENTRANCE_DEPTH),
+  escapeOrb: { x: 450, y: 325, r: 26 },
+};
 
 const MAZE = {
   start: { x: 450, y: 465 },
@@ -219,8 +269,8 @@ const MAZE = {
   hiddenRooms: HIDDEN_ROOMS,
   destinationRooms: DESTINATION_ROOMS,
   northBranchKey: "northBranch",
-  escapeOrb: ESCAPE_ORB,
-  objectiveR: ESCAPE_ORB.r,
+  northDoor: NORTH_DOOR,
+  escapeRoom: ESCAPE_ROOM,
   orbHaloColor: "rgba(90, 220, 140, 0.9)",
 
   torches: [
