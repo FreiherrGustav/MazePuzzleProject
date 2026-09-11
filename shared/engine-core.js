@@ -897,13 +897,13 @@ const Engine = (() => {
   // link). LAST_LEVEL is the one number that has to be bumped by hand
   // whenever a new level is appended at the end of the sequence.
   //
-  // level32 exists on disk (a work-in-progress level, directly playable via
+  // level33 exists on disk (a work-in-progress level, directly playable via
   // its own URL) but is deliberately NOT part of this chain and not listed
-  // in levels.html -- LAST_LEVEL stays 31 so level31's own Next Level
+  // in levels.html -- LAST_LEVEL stays 32 so level32's own Next Level
   // button loops back to the hub instead of surfacing the hidden level.
   // ==========================================================================
 
-  const LAST_LEVEL = 31;
+  const LAST_LEVEL = 32;
 
   function nextLevelHref() {
     const m = location.pathname.match(/\/level(\d+)\//);

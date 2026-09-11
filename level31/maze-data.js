@@ -1,53 +1,151 @@
-// Level 31 — "The Long Relay". Built directly on level30's own room shapes
-// and beam-relay mechanics (same makeHub/branchRect/connect() plumbing,
-// same lookup-table prism rotation, same single-corridor entrance) but a
-// different shape of puzzle: not "light two side branches AND the main
-// chain simultaneously," just ONE long chain -- six prisms, each correctly
-// aimed, relaying a single beam room to room until it reaches the receiver.
-// No crystals, no simultaneous-convergence requirement, no secondary
-// emitters -- just a sequence to discover and hold.
+// Level 31 — "The Atmosphere Plant Lock" (Light-Frequency Relay), redesigned
+// as a multi-room relay rather than one fully-visible room: the original
+// single-room version made the whole beam path visible at once, which made
+// the correct combination too easy to spot by eye. Now each beam-bending
+// object lives in its OWN room, reachable only by walking the room graph,
+// and the player has to hold the layout in memory rather than just reading
+// it off the screen.
+//
+// Still a lookup-table simulation, not literal optics -- see game.js's own
+// `prismExitSide`/`rotateCW` for the one fixed rule, applied identically
+// wherever a prism appears: a prism's own state is a plain clockwise
+// rotation, applied to WHATEVER direction the light currently hitting it
+// happens to be traveling. This is "two lights hitting the same prism
+// refract the same way" in its most literal sense -- blue and a lit
+// crystal's own light both pass through the exact same formula with the
+// exact same step count; they just naturally land on different exit sides
+// if they arrive from different sides. It is deliberately NOT a
+// physically-reversible mirror: a crystal's own light, retracing back
+// through the prism that lit it, can and often does come out somewhere
+// that does NOT lead back to the main chain (see game.js's
+// `traceLiveCrystalBeam`) -- that's the intended behavior, not a bug to
+// route around. A crystal's COUNTING toward the solution
+// (`state.crystals`) latches permanently the instant it first lights and
+// is never revisited -- but what its own light is currently shown doing,
+// room by room, is fully LIVE, recomputed every frame off whatever its
+// feeder prism(s) currently read, exactly like the main beam. Every beam-
+// relevant object (`room.beamObject`) sits at its own room's hub center
+// (450,325), the same shared-coordinate convention every room in this
+// project already uses; the global relay (`simulateBeam()`/
+// `traceLiveCrystalBeam()` in game.js -- both thin wrappers over the same
+// `traceBeamFrom()` walk) hops from room to room via each room's own
+// `exits` array -- the exact same graph the player walks -- redirecting at
+// each object exactly like the single-room version's local raycast did,
+// just one room-hop at a time instead of one straight-line step. Once
+// prism A is aimed home AND both crystals' own live light is CURRENTLY
+// reaching room2 too -- not just "have been lit at some point" (see
+// game.js's `allThreeMerged()`, the actual `isSolved()` condition) -- the
+// receiver's own three converging legs switch from their individual
+// colors to a single wide white beam, "mixing" them as they strike the
+// final crystal.
+//
+// This IS a real maze, not just a chain of set-piece rooms: every real
+// junction room (every room past the single-corridor entrance, other than
+// room4 and escapeRoom, which are destinations, not junctions) is a full
+// 4-path room, with whichever of its 4 sides the puzzle doesn't actually
+// need filled by a plain, undecorated `addDeadEnd()` room -- a real wrong
+// turn, discoverable only by walking it, never telegraphed by anything
+// about the junction room itself. This is deliberate: with every
+// meaningful room wired to 4 real exits, which way is actually "forward"
+// is never obvious just from standing in a junction. room1 itself is
+// deliberately excluded from this: it stays a single-corridor entrance
+// (one exit, north), exactly as originally specified, so the player is
+// committed to the maze from the very first step with no way to wander
+// off (and loop back around to where they started) before they've even
+// reached the first real puzzle room.
 //
 // --- The room graph -------------------------------------------------------
 //
-//   room1 (Entrance, single corridor north) -- the light generator, fixed
-//     firing north. Exactly like level30's own room1.
+//   room1 (Entrance, a single corridor north -- the one room in this maze
+//     that is NOT a 4-path junction) -- the light generator lives here,
+//     always firing north. There is nowhere else to go from here.
 //
-//   room2 / room3 / room4 / room5 / room6 / room7 -- the six solution
-//     prisms (A-F), each a real 4-path junction. Every one of them sits
-//     between two OTHER prism rooms via a genuine plain single-corridor
-//     buffer room (mid2..mid6, S<->N or E<->W only, no beamObject) -- no
-//     two solution prisms are ever directly adjacent, so the correct route
-//     never reads as "just keep walking forward." Each solution room's two
-//     non-chain sides are wrong turns: some hold their own DECOY prism
-//     (their own small dead-end-filled room, holding no significance to
-//     the real chain at all -- see makeDecoyPrism below, which never
-//     reconnects to anything the real chain uses), the rest are plain
-//     dead ends, some hiding a real trap (floor/portal/tiger, same trio
-//     every room-chain level in this project already rolls). Because every
-//     decoy branch is its own freshly-built sub-tree that never reconnects
-//     to an existing room, NO decoy prism's own rotation can ever redirect
-//     the beam into a solution room -- there is no edge for it to do that
-//     through, by construction, not by careful tuning.
+//   room2 (the first room up, a real 4-path hub: S back to room1, N/E/W all
+//     real) -- PRISM A. Its current state decides which ONE of the other
+//     three paths the beam actually reaches this moment: N continues the
+//     main chain toward the final room, E reaches prism R's chain, W
+//     reaches prism L's chain. State 0 (pass-through) sends it N; state 1
+//     (90°) sends it E; state 3 (270°) sends it W; state 2 (reverse) just
+//     sends it back out the way it came, a dead end. Unlike every other
+//     junction in this maze, all 4 of room2's own sides are already real
+//     puzzle content -- no wrong-turn filling needed here.
 //
-//   Two of the five decoy prisms (DECOY_DEATH_ROOMS, named in game.js) are
-//     wired into this project's newest hazard: once the LIVE beam actually
-//     hits one (an honest consequence of aiming an upstream prism the
-//     wrong way, not something hidden), it stays permanently primed for
-//     the rest of this attempt -- see game.js's `state.armedDeathPrisms`.
-//     Bumping a primed one melts the player instead of just rotating it.
+//   room3 (a real 4-path junction now, not just a pass-through) -- no
+//     beamObject at all; the beam (and the player) pass straight through
+//     on S<->N on the way to the final room, same as before. E/W are wrong
+//     turns. This is deliberately the "2nd room up," so the final room
+//     ends up exactly 3 rooms up from room1, matching the brief.
 //
-//   receiverRoom -- reached only via prism F's own correct exit, always
-//     walkable (matching level30's own room4: a destination, not a
-//     junction, no dead-end filling). Holds the actual beamObject
-//     `{type:"receiver"}` the six-prism trace has to reach LIVE, every
-//     frame, for `isSolved()` to hold -- there is no sticky/latching
-//     shortcut anywhere in this level; wander one prism off afterward and
-//     the vault-open flag stays open (matching level30's own "the vault,
-//     once blown open, stays open"), but the beam itself genuinely has to
-//     thread all six at once to open it in the first place.
+//   room4 (the final room, "3 rooms up") -- the RECEIVER, and (along with
+//     escapeRoom) the one exception to "every room is 4-path": it's a
+//     destination, not a junction. Starts with only an S exit; north stays
+//     sealed until solved. Needs THREE simultaneous LIVE inputs to unlock,
+//     all genuinely reaching this room at once -- the main beam from the S
+//     side (only true while prism A points north), AND each crystal's own
+//     re-emitted light also currently making it all the way here through
+//     its own feeder prism(s) (see game.js's `allThreeMerged`). A crystal
+//     that lit once and then had its feeder prism wandered elsewhere is
+//     still permanently "unlockable" (`state.crystals` stays sticky, the
+//     crystal keeps glowing) but no longer COUNTS toward opening the
+//     vault -- triggering both crystals once and then just pointing prism
+//     A home is deliberately NOT enough; all three lights have to actually
+//     be focused on the center prism together. Once that's true,
+//     `state.vaultOpen` latches permanently and room4's own N exit gets
+//     connected for real (see game.js's `openVault()`, which reuses
+//     `connectRooms` — the exact same `connect()` this file uses
+//     everywhere else, just called later) to a proper Escape Room.
 //
-//   escapeRoom -- exists at boot, only connected in once solved, exactly
-//     like level30's own.
+//   room2E (prism R's own room, a real 4-path junction, reached via room2's
+//     E side -- "1 over" from room2) -- PRISM R. Blue always arrives here
+//     traveling east; R's own correct state (1, a 90-degree clockwise
+//     rotation -- see game.js's `rotateCW`) sends it south, down toward
+//     the right crystal's chain. Once the crystal is lit, its own light
+//     re-emerges here traveling NORTH instead (having come back up
+//     through midRight) -- the SAME state, the SAME rotation, applied to
+//     that different entry direction, sends it out EAST instead, into
+//     this room's own dead end, not back toward room2. That's intentional
+//     (see game.js's header comment on `rotateCW`): the crystal's light is
+//     turned the identical clockwise amount blue's was, it doesn't retrace
+//     blue's path backward. Any other state sends blue somewhere that
+//     dead-ends at this room's own remaining wall (or one of its own
+//     wrong-turn rooms). N/E are wrong turns.
+//
+//   midRight (the "1st room down" from room2E) -- a genuine plain single
+//     corridor, S<->N only, no beamObject, no wrong turns of its own -- the
+//     same exception room1 already is. It exists purely so the right
+//     crystal sits a real 2 rooms down from room2E, not 1, matching the
+//     brief's own "1 over and 2 down" layout.
+//
+//   crystalRight (the "2nd room down," a real 4-path junction) -- holds the
+//     right CRYSTAL. Mirror layout for the left chain: room2W (PRISM L,
+//     correct state 3 -- a 270-degree clockwise rotation, the mirror-image
+//     amount from R's, since blue arrives here traveling WEST instead of
+//     east; "1 over" west) -> midLeft (plain single corridor, "1 down") ->
+//     crystalLeft ("2 down"). A crystal can only ever be lit by the live
+//     beam actually reaching it (i.e. prism A AND the matching side prism
+//     both correctly set at the same moment) -- once that happens even
+//     once, `state.crystals.right`/`.left` latches true PERMANENTLY
+//     (game.js never un-sets it), so the crystal itself stays lit and the
+//     player is free to wander off and work on the other chain without
+//     losing that progress. BUT that alone does NOT finish the puzzle --
+//     see game.js's `allThreeMerged`/`isSolved`: winning needs each
+//     crystal's own live re-emitted light (`traceLiveCrystalBeam`) to
+//     CURRENTLY be reaching all the way back to room2 (the center prism)
+//     at the same time prism A is aimed home, which is a DIFFERENT prism
+//     state than the one that originally lit it (R's own lighting state is
+//     1; the state that instead sends its light back to room2 is 3 -- L is
+//     the mirror, lighting state 3, return state 1). So the real solve
+//     sequence is: light both crystals (however you like, and in whichever
+//     order), then deliberately RE-AIM both R and L to their own "focus on
+//     room2" state before finally turning prism A home -- triggering both
+//     crystals once and then just pointing prism A north is deliberately
+//     NOT sufficient. N/E/W off crystalRight (N/W/E off crystalLeft) are
+//     wrong turns.
+//
+//   escapeRoom -- built at boot (hub/orb both exist from the start) but
+//     not connected to anything until `openVault()` actually wires it in.
+//     The other exception to "every room is 4-path" -- it's the reward,
+//     not a junction.
 "use strict";
 
 const CANVAS_W = 900, CANVAS_H = 650;
@@ -55,24 +153,11 @@ const CORR_W = 70;
 const OVERLAP = 35;
 const EDGE_MARGIN = 30;
 
-const MAIN_HUB_SIZE = 130;
+const MAIN_HUB_SIZE = 130; // wide enough to comfortably route around a room's own centered prism
 const FLOOR_LIT_MAIN = "#2c3049";
-const FLOOR_LIT_WRONG = "#24273a";
 
 const SIDES = ["N", "E", "S", "W"];
 const OPPOSITE = { N: "S", S: "N", E: "W", W: "E" };
-const DIR_ORDER = ["N", "E", "S", "W"];
-const DIR_INDEX = { N: 0, E: 1, S: 2, W: 3 };
-
-// The one number every solution prism's own `correctState` is derived
-// from, rather than hand-computed -- pick whichever exit direction the
-// chain should actually take next, and this works out the rotation state
-// that turns the room's own known entry direction into that exit. Keeps
-// the geometry (which way the chain visually goes) and the puzzle answer
-// (what state a prism needs) impossible to accidentally desync.
-function stepsFor(entryDir, exitDir) {
-  return (DIR_INDEX[exitDir] - DIR_INDEX[entryDir] + 4) % 4;
-}
 
 function makeHub(size) {
   const half = size / 2;
@@ -107,12 +192,19 @@ function spawnFor(side, hub, length) {
   if (side === "E") return { x: hub.x + hub.w + length - 65, y: 325 };
   return { x: hub.x - length + 65, y: 325 }; // W
 }
+// The hub's own near boundary on a given side -- where the room's floor
+// stops and the corridor floor begins.
 function hubEdgePoint(side, hub) {
   if (side === "N") return { x: 450, y: hub.y };
   if (side === "S") return { x: 450, y: hub.y + hub.h };
   if (side === "E") return { x: hub.x + hub.w, y: 325 };
   return { x: hub.x, y: 325 }; // W
 }
+// The FAR end of that same corridor -- where it either meets the next
+// room's own hub or, for a dead end, simply stops. game.js's beam
+// rendering uses this (not `hubEdgePoint`) so the light visibly travels
+// the corridor's own full length rather than stopping right at the hub's
+// own wall.
 function corridorFarPoint(side, hub) {
   const length = branchLength(side, hub);
   if (side === "N") return { x: 450, y: hub.y - length };
@@ -129,26 +221,11 @@ function diagonalTorches(hub) {
   ];
 }
 
-// Trap rolled for a plain dead end -- same trio (tiger/floor/portal) every
-// room-chain level in this project already uses. `chance` lets a caller
-// leave some dead ends genuinely empty, so a trap is never guaranteed the
-// instant you see an unfamiliar room.
-function rollTrap(chance) {
-  if (Math.random() > chance) return null;
-  const roll = Math.random();
-  if (roll < 1 / 3) return "tiger";
-  if (roll < 2 / 3) return "floor";
-  return "portal";
-}
-
 function buildMaze() {
   const rooms = {};
-  let deadEndCount = 0;
-  let decoyCount = 0;
 
-  function makeRoom(id, hub, opts) {
-    opts = opts || {};
-    const r = { id, hub, floors: { hub }, hiddenKeys: [], exits: [], torches: diagonalTorches(hub), isWrong: !!opts.isWrong };
+  function makeRoom(id, hub) {
+    const r = { id, hub, floors: { hub }, hiddenKeys: [], exits: [], torches: diagonalTorches(hub) };
     rooms[id] = r;
     return r;
   }
@@ -167,89 +244,23 @@ function buildMaze() {
     return { exitA, exitB };
   }
 
-  // Bends one branch corridor into a genuine L instead of connect()'s usual
-  // straight rect -- a near leg keeps running in `side`'s own direction
-  // close to the hub, then a far leg actually turns 90 degrees and runs
-  // toward `bendTo`, so the corridor visually curves toward whatever
-  // cardinal direction the connected room's own entrance needs, instead of
-  // a straight shot that pops the player out of a wall facing an unrelated
-  // direction. Only meant for a connect() whose two sides AREN'T already
-  // opposites (an ordinary N<->S or E<->W pair never needs this) -- the
-  // exit trigger itself is untouched (still whatever single-axis threshold
-  // connect() already set up on `side`), the far leg is just positioned so
-  // that threshold is still comfortably inside it. `roomId`/`side` is the
-  // corridor being bent; `farRoomId`/`farSide` is the OTHER room on this
-  // same connect(), whose own toSpawn (arrival point into `roomId`) needs
-  // to be dragged along into the new far leg too, or a player would arrive
-  // standing in what's now empty space.
-  // Where `side`'s own straight branch would be after `dist` (not
-  // necessarily the room's full branchLength) -- same shape as
-  // corridorFarPoint, just at an arbitrary distance so the turn can happen
-  // short of the canvas edge.
-  function pointAlong(side, hub, dist) {
-    if (side === "N") return { x: 450, y: hub.y - dist };
-    if (side === "S") return { x: 450, y: hub.y + hub.h + dist };
-    if (side === "E") return { x: hub.x + hub.w + dist, y: 325 };
-    return { x: hub.x - dist, y: 325 }; // W
-  }
-  function bendBranch(roomId, side, bendTo, farRoomId, farSide, bendDepth) {
-    const room = rooms[roomId];
-    const hub = room.hub;
-    const half = CORR_W / 2;
-    // Turn exactly where the exit trigger already fires (40px shy of the
-    // room's true full-length branch edge, same margin triggerFor always
-    // uses) -- so the near leg alone still reaches the threshold connect()
-    // already set on `side`, and the far leg (which turns away from that
-    // axis) straddles it too, rather than the trigger sitting somewhere
-    // the bent corridor can no longer actually reach.
-    const turnDist = branchLength(side, hub) - 40;
-    const near = branchRect(side, turnDist, hub);
-    const turnPoint = pointAlong(side, hub, turnDist);
-    let far;
-    if (bendTo === "N") far = { x: turnPoint.x - half, y: turnPoint.y - bendDepth, w: CORR_W, h: bendDepth + OVERLAP };
-    else if (bendTo === "S") far = { x: turnPoint.x - half, y: turnPoint.y - OVERLAP, w: CORR_W, h: bendDepth + OVERLAP };
-    else if (bendTo === "E") far = { x: turnPoint.x - OVERLAP, y: turnPoint.y - half, w: bendDepth + OVERLAP, h: CORR_W };
-    else far = { x: turnPoint.x - bendDepth, y: turnPoint.y - half, w: bendDepth + OVERLAP, h: CORR_W }; // W
-
-    room.floors["b_" + side] = near;
-    room.floors["b_" + side + "_bend"] = far;
-
-    // The far room's own exit back into this one has to spawn the player
-    // just past the bend (in the near leg, heading toward the hub), not
-    // the old straight corridor's now-gone midpoint -- spawnFor's usual
-    // "65px back from the far point" convention, just anchored to the new
-    // shorter turnDist instead of the room's full branchLength.
-    const newSpawn = spawnFor(side, hub, turnDist);
-    const farExit = rooms[farRoomId].exits.find((e) => e.side === farSide && e.toRoom === roomId);
-    if (farExit) farExit.toSpawn = newSpawn;
-  }
-
-  // A plain wrong turn -- optionally trapped. Never reconnects to an
-  // existing room, so it can never be part of any shortcut.
-  function addDeadEnd(fromRoomId, side, trapChance) {
+  // A plain, undecorated wrong turn -- same hub shape as every real room,
+  // one single exit back the way it came, no beamObject, no tell of any
+  // kind distinguishing it from a real junction until you've actually
+  // walked it and found nothing there.
+  let deadEndCount = 0;
+  function addDeadEnd(fromRoomId, side) {
     const id = "dead" + (deadEndCount++);
-    makeRoom(id, makeHub(MAIN_HUB_SIZE), { isWrong: true });
+    makeRoom(id, makeHub(MAIN_HUB_SIZE));
     connect(fromRoomId, side, id, OPPOSITE[side]);
-    if (trapChance) rooms[id].trapType = rollTrap(trapChance);
     return id;
   }
-  function fillRemainingWithDeadEnds(roomId, trapChance) {
+  // Fills every side of `roomId` NOT already wired with a plain dead end,
+  // so every real junction in this maze ends up a genuine 4-path room.
+  function fillRemainingWithDeadEnds(roomId) {
     const room = rooms[roomId];
     const used = new Set(room.exits.map((e) => e.side));
-    SIDES.forEach((side) => { if (!used.has(side)) addDeadEnd(roomId, side, trapChance); });
-  }
-
-  // A decoy prism room -- its own small 4-path junction, one real prism
-  // (irrelevant to the true chain, its state never checked by anything but
-  // the death-trap logic below), every OTHER side a plain dead end. Fresh
-  // room IDs throughout, so nothing it does can ever reach a solution room.
-  function makeDecoyPrism(fromRoomId, side, isDeathTrap) {
-    const id = "decoy" + (decoyCount++);
-    makeRoom(id, makeHub(MAIN_HUB_SIZE), { isWrong: true });
-    connect(fromRoomId, side, id, OPPOSITE[side]);
-    rooms[id].beamObject = { type: "prism", id: "D" + decoyCount, isDeathTrap: !!isDeathTrap };
-    fillRemainingWithDeadEnds(id, 0.5);
-    return id;
+    SIDES.forEach((side) => { if (!used.has(side)) addDeadEnd(roomId, side); });
   }
 
   // --- room1: Entrance -- the light generator ------------------------------
@@ -257,144 +268,70 @@ function buildMaze() {
   rooms.room1.spawnPoint = { x: 450, y: 325 };
   rooms.room1.beamObject = { type: "emitter", dir: "N" };
 
-  // --- room2: prism A (chain link 1) ---------------------------------------
+  // --- room2: first 4-path room -- prism A ---------------------------------
   makeRoom("room2", makeHub(MAIN_HUB_SIZE));
   connect("room1", "N", "room2", "S");
-  rooms.room2.beamObject = { type: "prism", id: "A", correctState: stepsFor("N", "N") };
-  makeDecoyPrism("room2", "E", true); // DEATH TRAP
-  addDeadEnd("room2", "W", 0.7);
+  rooms.room2.beamObject = { type: "prism", id: "A" };
 
-  makeRoom("mid2", makeHub(MAIN_HUB_SIZE));
-  connect("room2", "N", "mid2", "S");
-
-  // --- room3: prism B (chain link 2) ---------------------------------------
+  // --- room3: plain connector, no object -----------------------------------
   makeRoom("room3", makeHub(MAIN_HUB_SIZE));
-  connect("mid2", "N", "room3", "S");
-  rooms.room3.beamObject = { type: "prism", id: "B", correctState: stepsFor("N", "W") };
-  makeDecoyPrism("room3", "N", false);
-  addDeadEnd("room3", "E", 0.7);
+  connect("room2", "N", "room3", "S");
 
-  makeRoom("mid3", makeHub(MAIN_HUB_SIZE));
-  connect("room3", "W", "mid3", "E");
-
-  // --- room4: prism C (chain link 3) ---------------------------------------
+  // --- room4: the final room, receiver, north sealed until solved ---------
   makeRoom("room4", makeHub(MAIN_HUB_SIZE));
-  connect("mid3", "W", "room4", "E");
-  rooms.room4.beamObject = { type: "prism", id: "C", correctState: stepsFor("W", "S") };
-  addDeadEnd("room4", "N", 0);
-  makeDecoyPrism("room4", "W", true); // DEATH TRAP
+  connect("room3", "N", "room4", "S");
+  rooms.room4.beamObject = { type: "receiver" };
 
-  makeRoom("mid4", makeHub(MAIN_HUB_SIZE));
-  connect("room4", "S", "mid4", "N");
+  // --- room2E / midRight / crystalRight: prism R's chain -------------------
+  // "1 over, 2 down" from room2 -- room2E is the "1 over" (still Prism R,
+  // still a real 4-path junction); the crystal sits 2 rooms further, not 1,
+  // with a genuine single-corridor room (midRight, no dead ends, not a
+  // junction at all -- the same exception room1 already is) as the first
+  // of those two, so a player can't mistake it for a real decision point.
+  makeRoom("room2E", makeHub(MAIN_HUB_SIZE));
+  connect("room2", "E", "room2E", "W");
+  rooms.room2E.beamObject = { type: "prism", id: "R" };
 
-  // --- room5: prism D (chain link 4) ---------------------------------------
-  makeRoom("room5", makeHub(MAIN_HUB_SIZE));
-  connect("mid4", "S", "room5", "N");
-  rooms.room5.beamObject = { type: "prism", id: "D", correctState: stepsFor("S", "E") };
-  makeDecoyPrism("room5", "S", false);
-  addDeadEnd("room5", "W", 0.7);
+  makeRoom("midRight", makeHub(MAIN_HUB_SIZE));
+  connect("room2E", "S", "midRight", "N");
 
-  makeRoom("mid5", makeHub(MAIN_HUB_SIZE));
-  connect("room5", "E", "mid5", "W");
+  makeRoom("crystalRight", makeHub(MAIN_HUB_SIZE));
+  connect("midRight", "S", "crystalRight", "N");
+  rooms.crystalRight.beamObject = { type: "crystal", id: "right" };
 
-  // --- room6: prism E (chain link 5) ---------------------------------------
-  // The W corridor back to mid5 is where the permanent wall goes (see
-  // WALL_BLOCK_MID5/WALL_BLOCK_ROOM6 below) -- the beam itself still uses
-  // this exit exactly as before (prism D's correctState is unchanged), the
-  // wall only ever blocks the PLAYER'S own physical movement, checked
-  // manually in game.js the same way level2's own secret wall is. S used
-  // to be a plain dead end; it's now the far end of a real detour (see
-  // "the long way to room6" below), the only way a player can physically
-  // reach this room once the wall goes up.
-  makeRoom("room6", makeHub(MAIN_HUB_SIZE));
-  connect("mid5", "E", "room6", "W");
-  rooms.room6.beamObject = { type: "prism", id: "E", correctState: stepsFor("E", "N") };
-  makeDecoyPrism("room6", "E", false);
+  // --- room2W / midLeft / crystalLeft: prism L's chain (mirror) ------------
+  makeRoom("room2W", makeHub(MAIN_HUB_SIZE));
+  connect("room2", "W", "room2W", "E");
+  rooms.room2W.beamObject = { type: "prism", id: "L" };
 
-  makeRoom("mid6", makeHub(MAIN_HUB_SIZE));
-  connect("room6", "N", "mid6", "S");
+  makeRoom("midLeft", makeHub(MAIN_HUB_SIZE));
+  connect("room2W", "S", "midLeft", "N");
 
-  // --- room7: prism F (chain link 6, the last one) --------------------------
-  makeRoom("room7", makeHub(MAIN_HUB_SIZE));
-  connect("mid6", "N", "room7", "S");
-  rooms.room7.beamObject = { type: "prism", id: "F", correctState: stepsFor("N", "E") };
-  addDeadEnd("room7", "N", 0.7);
-  addDeadEnd("room7", "W", 0);
+  makeRoom("crystalLeft", makeHub(MAIN_HUB_SIZE));
+  connect("midLeft", "S", "crystalLeft", "N");
+  rooms.crystalLeft.beamObject = { type: "crystal", id: "left" };
 
-  // --- the long way to room6 ------------------------------------------------
-  // With the wall permanently up on the mid5<->room6 corridor, this is the
-  // ONLY physical route a player can ever use to actually stand in room6 --
-  // branching off mid2's own free W side (mid2 only ever uses N/S for the
-  // beam chain, so a W exit there is never queried by the beam relay at
-  // all: it just isn't the direction the light happens to be traveling
-  // when it passes through). Four rooms, each dropping its own remaining
-  // free sides to plain (sometimes trapped) dead ends via
-  // fillRemainingWithDeadEnds, same as everywhere else in this maze --
-  // "a lengthy detour," not a single hallway. The beam is never routed
-  // through any of these rooms in normal play; even if a wrong prism state
-  // somewhere upstream did send it wandering down here, none of it has a
-  // beamObject, so it just continues straight in whatever direction it
-  // arrived and eventually dead-ends -- no accidental backdoor solve.
-  // Every forward connect() for the whole chain is wired FIRST, and only
-  // THEN does each room get its remaining sides filled with dead ends --
-  // fillRemainingWithDeadEnds() has to run after a room's outgoing
-  // connection exists, not before, or it claims that still-unused side
-  // for a dead end itself and the real connect() below it just pushes a
-  // second, shadowed exit for the same side that checkExits() (which
-  // takes the first array match for a given side) can never actually
-  // reach. Bit the detour chain exactly this way the first time: each
-  // room's fillRemainingWithDeadEnds ran immediately after its OWN
-  // connect() but before the NEXT room's connect() had claimed the
-  // forward side yet, so every forward step silently dead-ended.
-  makeRoom("detour1", makeHub(MAIN_HUB_SIZE));
-  connect("mid2", "W", "detour1", "E");
-  makeRoom("detour2", makeHub(MAIN_HUB_SIZE));
-  connect("detour1", "S", "detour2", "N");
-  makeRoom("detour3", makeHub(MAIN_HUB_SIZE));
-  connect("detour2", "E", "detour3", "W");
-  makeRoom("detour4", makeHub(MAIN_HUB_SIZE));
-  connect("detour3", "S", "detour4", "N");
-  connect("detour4", "W", "room6", "S");
-  // detour4's W exit and room6's S entrance are the one place in this
-  // level a connect() pairs non-opposite sides (every other connect() here
-  // is a plain N<->S or E<->W pair) -- a straight shot between them would
-  // read as a flat-out teleport (exit the bottom of a room, pop out the
-  // side of another). Bend each room's own corridor into a genuine L
-  // instead, curving toward the direction the OTHER room's entrance
-  // actually needs, so it reads as "this passage doglegs" rather than a
-  // spatial glitch.
-  bendBranch("detour4", "W", "S", "room6", "S", 140);
-  bendBranch("room6", "S", "W", "detour4", "W", 140);
+  // --- wrong turns: every real junction becomes a genuine 4-path room -----
+  // room1 is deliberately excluded -- it stays a single-corridor entrance,
+  // not a junction. room2 is deliberately excluded too -- all 4 of its own
+  // sides are already real puzzle content. room4/escapeRoom are
+  // destinations, not junctions. midRight/midLeft are deliberately excluded
+  // too -- they're genuine single corridors, the "1st room down," not
+  // junctions with wrong turns of their own.
+  fillRemainingWithDeadEnds("room3");
+  fillRemainingWithDeadEnds("room2E");
+  fillRemainingWithDeadEnds("room2W");
+  fillRemainingWithDeadEnds("crystalRight");
+  fillRemainingWithDeadEnds("crystalLeft");
 
-  fillRemainingWithDeadEnds("detour1", 0.5); // fills N, W (S is the way on)
-  fillRemainingWithDeadEnds("detour2", 0.5); // fills S, W (E is the way on)
-  fillRemainingWithDeadEnds("detour3", 0.5); // fills N, E (S is the way on)
-  fillRemainingWithDeadEnds("detour4", 0.5); // fills S, E (W is the way on)
-
-  // --- receiverRoom: destination, not a junction -- north sealed until solved
-  makeRoom("receiverRoom", makeHub(MAIN_HUB_SIZE));
-  connect("room7", "E", "receiverRoom", "W");
-  rooms.receiverRoom.beamObject = { type: "receiver" };
-
-  // --- escapeRoom: exists at boot, only reachable once openVault() wires it in
+  // --- escapeRoom: exists from boot, only reachable once openVault() wires
+  // it in (see game.js) -- same hub/orb every other escape room in this
+  // project uses, just not connected to anything yet.
   const hubEscape = makeBigHub(640, 460);
   makeRoom("escapeRoom", hubEscape);
   rooms.escapeRoom.isEscapeRoom = true;
   rooms.escapeRoom.noFog = true;
   rooms.escapeRoom.escapeOrb = { x: hubEscape.x + hubEscape.w / 2, y: hubEscape.y + hubEscape.h / 2, r: 26 };
-
-  // The permanent wall between mid5 and room6 -- unlike level2's own
-  // secret wall, this one never disarms. Every room shares the exact same
-  // hub shape/position (makeHub(MAIN_HUB_SIZE), always centered at
-  // 450,325), so its two halves -- one rendered/blocked from mid5's own
-  // side, one from room6's -- sit at genuinely identical local
-  // coordinates; game.js picks whichever applies based on state.roomId,
-  // the same way it already reads any other per-room data.
-  const genericHub = makeHub(MAIN_HUB_SIZE);
-  const mid5Door = hubEdgePoint("E", genericHub);
-  const room6Door = hubEdgePoint("W", genericHub);
-  const wallBlockMid5 = { x: mid5Door.x, y: mid5Door.y - 35, w: 14, h: 70 };
-  const wallBlockRoom6 = { x: room6Door.x - 14, y: room6Door.y - 35, w: 14, h: 70 };
 
   return {
     start: rooms.room1.spawnPoint,
@@ -402,13 +339,11 @@ function buildMaze() {
     startRoomId: "room1",
     rooms,
     floorLitMain: FLOOR_LIT_MAIN,
-    floorLitWrong: FLOOR_LIT_WRONG,
     orbHaloColor: "rgba(120, 210, 255, 0.9)",
     torchColor: { r: 255, g: 140, b: 60 },
-    hubEdgePoint,
-    corridorFarPoint,
-    connectRooms: connect,
-    wallBlocks: { mid5: wallBlockMid5, room6: wallBlockRoom6 },
+    hubEdgePoint, // exposed -- game.js's local beam rendering needs this per room
+    corridorFarPoint, // exposed -- beam segments run the corridor's full length, not just to the hub wall
+    connectRooms: connect, // exposed so openVault() can wire escapeRoom in exactly like every other connection here
   };
 }
 

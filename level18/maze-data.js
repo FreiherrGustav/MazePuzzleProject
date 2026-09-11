@@ -1,228 +1,231 @@
-// Level 18 — "No Left Turns" (v4: navigable wrong rooms). Same room-chain
-// technique as v3 (state.roomId selects which room's floors are live;
-// crossing a branch's far-edge trigger transitions into a new room) but
-// generalized from a fixed linear chain into a small graph: EVERY branch
-// (not just the "correct" one) is a full corridor reaching out toward the
-// canvas edge, and crossing ANY of them is a real room transition -- wrong
-// turns lead into genuine "dead" rooms you have to walk back out of, not
-// local stubs. A wrong room is marked only by being slightly smaller and a
-// shade darker than a real one -- a tell you can only notice once you're
-// already standing in it. Wrong-room chains never run more than two rooms
-// deep before dead-ending (back-exit only).
+// Level 18 — "The Sconce Chain". Same one-large-room + 10-hidden-door
+// geometry as level 13/15/17, but each door now leads to a real,
+// independently-rendered small room (same shape as a level27-32 "4-way
+// maze" dead-end room) instead of a button/trap in the shared frame. Each
+// destination room has 3 sconces on its 3 non-entrance walls; which one
+// (if any) is unlit tells the player which hub side to try next. Chain 4
+// correct guesses to unlock a hidden path at the hub's own top-center into
+// the escape room. A wrong guess risks whatever trap that specific room
+// rolled (tiger/floor/portal), same trio every dead end in this project
+// uses -- an empty roll is simply harmless, same as everywhere else.
 //
-// Room 0 (start): a 4-way hub. North is permanently blocked by an
-// electrified wall -- the escape orb sits beyond it, close enough to spot
-// once you're actually at the wall (well within fog range), but the wall
-// itself never opens. East is the only path that eventually loops back
-// here. South and west both lead into wrong rooms.
-//
-// Rooms 1-5: each a hub with an entry side and a CLOCKWISE-turn exit that
-// continues the loop; any other open side leads into a wrong room instead
-// of a local stub. Completing room 5's turn bypasses the wall entirely,
-// landing north of it, right by the orb.
-//
-// Fixed geometry -- never randomized, matching the deduction-style rooms.
+// Two coordinate frames share this one file: the HUB (one shared frame,
+// same convention as level13/15/17 -- multiHub geometry, `button` proximity
+// circles rather than the generic connect()/exits side+threshold system,
+// since that system can't tell apart two exits on the same cardinal side --
+// confirmed this exact failure mode this session with the level32 detour
+// bug) and each destination ROOM (independently recentered at local
+// (450,325), exactly like level27-32's own dead-end rooms).
 "use strict";
 
-const MAZE_CANVAS_W = 900, MAZE_CANVAS_H = 650;
+const CANVAS_W = 900, CANVAS_H = 650;
 const CORR_W = 70;
-const OVERLAP = 35;       // how far every branch reaches back INTO its hub
-const EDGE_MARGIN = 30;   // how close a branch's far end gets to the canvas edge
-const TRIGGER_INSET = 40; // trigger threshold, measured in from the branch's far end
-// Deliberately further in than TRIGGER_INSET: every branch is now a live
-// exit in BOTH directions (point 2), so a fresh arrival must land safely on
-// the near side of its own room's back-exit trigger, not past it -- landing
-// past it would immediately re-fire the exit the instant update() runs.
-const SPAWN_INSET = 65;
+const MAIN_HUB_SIZE = 130;
 
-const MAIN_HUB_SIZE = 100;
-const WRONG_HUB_SIZE = 92; // subtly smaller -- the tell that you took a wrong turn
+// ---------------------------------------------------------------------------
+// Hub frame (shared, single coordinate space)
+// ---------------------------------------------------------------------------
 
-const FLOOR_LIT_MAIN = "#2c3049";
-const FLOOR_LIT_WRONG = "#24273a"; // subtly darker -- the other half of the tell
+const HUB_ROOM = { x: 250, y: 125, w: 400, h: 260 }; // x:250-650, y:125-385, center (450,255)
+const ENTRY_VERT = { x: 415, y: 350, w: 70, h: 295 }; // south spawn corridor, y:350-645
+
+// The hidden path north -- genuinely not part of the floor union (not just
+// undecorated, like every other hidden branch) until state.correctCount
+// reaches 4, same convention level15's own Invisible Door uses
+// (EXTRA_FLOOR_KEY excluded from currentFloorList() unless it's this
+// round's answer). Nothing to walk on, nothing to see, until it's earned.
+const NORTH_BRANCH = { x: 415, y: 15, w: 70, h: 150 }; // y:15-165, overlaps HUB_ROOM's north edge by 40
+const ESCAPE_ORB = { x: 450, y: 32, r: 20 };
+
+function hiddenRoomsList() {
+  const BRANCH_DEPTH = 110;
+  const OVERLAP = 40;
+  const BUTTON_INSET = 24;
+
+  function top(x, numeral) {
+    return {
+      numeral, hubSide: "top",
+      floor: { x: x - CORR_W / 2, y: HUB_ROOM.y - BRANCH_DEPTH, w: CORR_W, h: BRANCH_DEPTH + OVERLAP },
+      button: { x, y: HUB_ROOM.y - BRANCH_DEPTH + BUTTON_INSET, r: 24 },
+      roomMouth: { x, y: HUB_ROOM.y + OVERLAP - BUTTON_INSET },
+      numeralPos: { x, y: HUB_ROOM.y + 25 },
+    };
+  }
+  function bottom(x, numeral) {
+    return {
+      numeral, hubSide: "bottom",
+      floor: { x: x - CORR_W / 2, y: HUB_ROOM.y + HUB_ROOM.h - OVERLAP, w: CORR_W, h: BRANCH_DEPTH + OVERLAP },
+      button: { x, y: HUB_ROOM.y + HUB_ROOM.h + BRANCH_DEPTH - BUTTON_INSET, r: 24 },
+      roomMouth: { x, y: HUB_ROOM.y + HUB_ROOM.h - OVERLAP + BUTTON_INSET },
+      numeralPos: { x, y: HUB_ROOM.y + HUB_ROOM.h - 25 },
+    };
+  }
+  function left(y, numeral) {
+    return {
+      numeral, hubSide: "left",
+      floor: { x: HUB_ROOM.x - BRANCH_DEPTH, y: y - CORR_W / 2, w: BRANCH_DEPTH + OVERLAP, h: CORR_W },
+      button: { x: HUB_ROOM.x - BRANCH_DEPTH + BUTTON_INSET, y, r: 24 },
+      roomMouth: { x: HUB_ROOM.x + OVERLAP - BUTTON_INSET, y },
+      numeralPos: { x: HUB_ROOM.x + 25, y },
+    };
+  }
+  function right(y, numeral) {
+    return {
+      numeral, hubSide: "right",
+      floor: { x: HUB_ROOM.x + HUB_ROOM.w - OVERLAP, y: y - CORR_W / 2, w: BRANCH_DEPTH + OVERLAP, h: CORR_W },
+      button: { x: HUB_ROOM.x + HUB_ROOM.w + BRANCH_DEPTH - BUTTON_INSET, y, r: 24 },
+      roomMouth: { x: HUB_ROOM.x + HUB_ROOM.w - OVERLAP + BUTTON_INSET, y },
+      numeralPos: { x: HUB_ROOM.x + HUB_ROOM.w - 25, y },
+    };
+  }
+
+  // Numerals are pure flavor -- the puzzle only ever cares about hubSide,
+  // never which specific numeral a room happens to carry. Arranged so I/X
+  // sit on top and VI/VII sit on bottom, matching the brief's own example.
+  return [
+    top(320, "X"), top(580, "I"),
+    right(155, "II"), right(255, "III"), right(355, "IV"),
+    bottom(580, "VI"), bottom(320, "VII"),
+    left(355, "IX"), left(255, "VIII"), left(155, "V"),
+  ];
+}
+
+const HIDDEN_ROOMS = hiddenRoomsList();
+
+const FLOORS = { room: HUB_ROOM, entryVert: ENTRY_VERT, northBranch: NORTH_BRANCH };
+const HIDDEN_FLOOR_KEYS = [];
+HIDDEN_ROOMS.forEach((r, i) => {
+  const key = "hidden" + i;
+  FLOORS[key] = r.floor;
+  HIDDEN_FLOOR_KEYS.push(key);
+});
+
+// ---------------------------------------------------------------------------
+// Destination-room geometry (independently recentered local frame,
+// (450,325), same convention level27-32's own dead-end rooms use).
+// ---------------------------------------------------------------------------
+
+const OPPOSITE = { N: "S", S: "N", E: "W", W: "E" };
+const HUB_SIDE_TO_COMPASS = { top: "N", bottom: "S", left: "W", right: "E" };
+const COMPASS_TO_HUB_SIDE = { N: "top", S: "bottom", W: "left", E: "right" };
+const OPPOSITE_HUB_SIDE = { top: "bottom", bottom: "top", left: "right", right: "left" };
 
 function makeHub(size) {
   const half = size / 2;
   return { x: 450 - half, y: 325 - half, w: size, h: size };
 }
-
-// Every branch is centered on the hub's own center line (450,325) --
-// hub size only affects where the branch's INNER end overlaps the hub,
-// never its centering, so branches from differently-sized hubs still
-// line up visually.
 function branchRect(side, length, hub) {
   const half = CORR_W / 2;
-  if (side === "N") return { x: 450 - half, y: hub.y - length, w: CORR_W, h: length + OVERLAP };
-  if (side === "S") return { x: 450 - half, y: hub.y + hub.h - OVERLAP, w: CORR_W, h: length + OVERLAP };
-  if (side === "E") return { x: hub.x + hub.w - OVERLAP, y: 325 - half, w: length + OVERLAP, h: CORR_W };
-  return { x: hub.x - length, y: 325 - half, w: length + OVERLAP, h: CORR_W }; // W
+  if (side === "N") return { x: 450 - half, y: hub.y - length, w: CORR_W, h: length + 35 };
+  if (side === "S") return { x: 450 - half, y: hub.y + hub.h - 35, w: CORR_W, h: length + 35 };
+  if (side === "E") return { x: hub.x + hub.w - 35, y: 325 - half, w: length + 35, h: CORR_W };
+  return { x: hub.x - length, y: 325 - half, w: length + 35, h: CORR_W }; // W
 }
-
-function branchLength(side, hub) {
-  if (side === "N") return hub.y - EDGE_MARGIN;
-  if (side === "S") return (MAZE_CANVAS_H - EDGE_MARGIN) - (hub.y + hub.h);
-  if (side === "E") return (MAZE_CANVAS_W - EDGE_MARGIN) - (hub.x + hub.w);
-  return hub.x - EDGE_MARGIN; // W
-}
-
 function triggerFor(side, hub, length) {
-  if (side === "N") return hub.y - length + TRIGGER_INSET;
-  if (side === "S") return hub.y + hub.h + length - TRIGGER_INSET;
-  if (side === "E") return hub.x + hub.w + length - TRIGGER_INSET;
-  return hub.x - length + TRIGGER_INSET; // W
+  if (side === "N") return hub.y - length + 40;
+  if (side === "S") return hub.y + hub.h + length - 40;
+  if (side === "E") return hub.x + hub.w + length - 40;
+  return hub.x - length + 40; // W
 }
-
 function spawnFor(side, hub, length) {
-  if (side === "N") return { x: 450, y: hub.y - length + SPAWN_INSET };
-  if (side === "S") return { x: 450, y: hub.y + hub.h + length - SPAWN_INSET };
-  if (side === "E") return { x: hub.x + hub.w + length - SPAWN_INSET, y: 325 };
-  return { x: hub.x - length + SPAWN_INSET, y: 325 }; // W
+  if (side === "N") return { x: 450, y: hub.y - length + 65 };
+  if (side === "S") return { x: 450, y: hub.y + hub.h + length - 65 };
+  if (side === "E") return { x: hub.x + hub.w + length - 65, y: 325 };
+  return { x: hub.x - length + 65, y: 325 }; // W
+}
+function wallCenter(side, hub) {
+  if (side === "N") return { x: 450, y: hub.y };
+  if (side === "S") return { x: 450, y: hub.y + hub.h };
+  if (side === "E") return { x: hub.x + hub.w, y: 325 };
+  return { x: hub.x, y: 325 }; // W
 }
 
-function cornerTorches(hub) {
-  const inset = 6;
-  return [
-    { x: hub.x + inset, y: hub.y + inset },
-    { x: hub.x + hub.w - inset, y: hub.y + hub.h - inset },
-  ];
+const ROOM_ENTRANCE_DEPTH = 110;
+
+// Rolls this room's trap (same trio/weighting every dead end in this
+// project already uses) and its sconce pattern -- which of its 3
+// non-entrance walls (far + the 2 perpendiculars) is unlit, or none.
+function rollTrap(chance) {
+  if (Math.random() > chance) return null;
+  const roll = Math.random();
+  if (roll < 1 / 3) return "tiger";
+  if (roll < 2 / 3) return "floor";
+  return "portal";
 }
 
-// ============================================================================
-// Room graph
-// ============================================================================
+function buildDestinationRoom(door, index, minotaurIndex) {
+  const entranceSide = OPPOSITE[HUB_SIDE_TO_COMPASS[door.hubSide]];
+  const hub = makeHub(MAIN_HUB_SIZE);
+  const entranceBranch = branchRect(entranceSide, ROOM_ENTRANCE_DEPTH, hub);
+  const farCompass = OPPOSITE[entranceSide];
+  const perpendiculars = (entranceSide === "N" || entranceSide === "S") ? ["E", "W"] : ["N", "S"];
+  const sconceWalls = [farCompass, ...perpendiculars]; // the room's own 3 non-entrance walls
 
-const rooms = {};
+  const options = [farCompass, perpendiculars[0], perpendiculars[1], null];
+  const missingWall = options[Math.floor(Math.random() * options.length)];
 
-function makeRoom(id, hubSize) {
-  const hub = makeHub(hubSize);
-  const r = {
-    id, hub,
-    isWrong: hubSize < MAIN_HUB_SIZE,
-    floors: { hub },
-    exits: [],
-    torches: cornerTorches(hub),
+  return {
+    id: "room" + index,
+    numeral: door.numeral,
+    hubSide: door.hubSide,
+    entranceSide,
+    hub,
+    floors: { hub, entrance: entranceBranch },
+    trigger: triggerFor(entranceSide, hub, ROOM_ENTRANCE_DEPTH),
+    spawn: spawnFor(entranceSide, hub, ROOM_ENTRANCE_DEPTH),
+    sconces: sconceWalls.map((side) => ({ side, pos: wallCenter(side, hub), lit: side !== missingWall })),
+    missingWall,
+    trapType: rollTrap(0.6),
+    isMinotaurRoom: index === minotaurIndex,
+    // Just past the far wall, in the dark -- no floor connects there, so
+    // it's visible (once close enough to see through the fog) but never
+    // reachable. Only meaningful for isMinotaurRoom.
+    minotaurSpot: (() => {
+      const c = wallCenter(farCompass, hub);
+      const pushDist = 90;
+      if (farCompass === "N") return { x: c.x, y: c.y - pushDist };
+      if (farCompass === "S") return { x: c.x, y: c.y + pushDist };
+      if (farCompass === "E") return { x: c.x + pushDist, y: c.y };
+      return { x: c.x - pushDist, y: c.y }; // W
+    })(),
   };
-  rooms[id] = r;
-  return r;
 }
 
-// Wires two rooms together through a matching pair of full-length branches:
-// crossing sideA's far trigger in idA transitions into idB (landing at
-// sideB's spawn point), and crossing sideB's far trigger in idB transitions
-// right back into idA (landing at sideA's spawn point). Every connection is
-// a real, walkable, edge-to-edge corridor -- nothing is ever a local stub.
-function connect(idA, sideA, idB, sideB) {
-  const A = rooms[idA], B = rooms[idB];
-  const lenA = branchLength(sideA, A.hub);
-  const lenB = branchLength(sideB, B.hub);
-  A.floors["b_" + sideA] = branchRect(sideA, lenA, A.hub);
-  B.floors["b_" + sideB] = branchRect(sideB, lenB, B.hub);
-  const spawnA = spawnFor(sideA, A.hub, lenA);
-  const spawnB = spawnFor(sideB, B.hub, lenB);
-  A.exits.push({ side: sideA, trigger: triggerFor(sideA, A.hub, lenA), toRoom: idB, toSpawn: spawnB, toSide: sideB });
-  B.exits.push({ side: sideB, trigger: triggerFor(sideB, B.hub, lenB), toRoom: idA, toSpawn: spawnA, toSide: sideA });
+// Given a destination room and the side it was JUST entered from (its own
+// hubSide), resolves which hub side the player should try next -- the one
+// fixed rule the whole puzzle hangs on. See maze-data.js's own header
+// comment / DESIGN.md for the derivation.
+function resolveHint(room) {
+  if (room.missingWall === null) return OPPOSITE_HUB_SIDE[room.hubSide];
+  const farCompass = OPPOSITE[room.entranceSide];
+  if (room.missingWall === farCompass) return room.hubSide;
+  return COMPASS_TO_HUB_SIDE[room.missingWall];
 }
 
-makeRoom("room0", MAIN_HUB_SIZE);
-makeRoom("room1", MAIN_HUB_SIZE);
-makeRoom("room2", MAIN_HUB_SIZE);
-makeRoom("room3", MAIN_HUB_SIZE);
-makeRoom("room4", MAIN_HUB_SIZE);
-makeRoom("room5", MAIN_HUB_SIZE);
+// One fixed slot always hosts the Minotaur vignette -- picking a
+// left/right-entered room (rather than top/bottom) just so its far wall
+// sits at a natural distance from the hub's own vertical corridors instead
+// of on the same axis as the hidden north path.
+const MINOTAUR_ROOM_INDEX = 2; // right(155, "II")
 
-makeRoom("w0s", WRONG_HUB_SIZE);
-makeRoom("w0w", WRONG_HUB_SIZE);
-makeRoom("w0w2", WRONG_HUB_SIZE);
-makeRoom("w1", WRONG_HUB_SIZE);
-makeRoom("w2", WRONG_HUB_SIZE);
-makeRoom("w3a", WRONG_HUB_SIZE);
-makeRoom("w3b", WRONG_HUB_SIZE);
-makeRoom("w3b2", WRONG_HUB_SIZE);
-makeRoom("w4", WRONG_HUB_SIZE);
-makeRoom("w5", WRONG_HUB_SIZE);
-
-// The main loop -- each connection's side pair is the one CLOCKWISE turn
-// that keeps the loop going (enter W, correct exit S; enter N, correct
-// exit W; and so on -- the same "always turn right" rule as before, just
-// no longer computed at runtime since every connection is hand-placed).
-connect("room0", "E", "room1", "W");
-connect("room1", "S", "room2", "N");
-connect("room2", "W", "room3", "E");
-connect("room3", "N", "room4", "S");
-connect("room4", "E", "room5", "W");
-
-// Wrong turns off the loop. Depth capped at two rooms (w0w->w0w2 and
-// w3b->w3b2 are the only two-deep chains; everything else dead-ends
-// immediately).
-connect("room0", "S", "w0s", "N");
-connect("room0", "W", "w0w", "E");
-connect("w0w", "W", "w0w2", "E");
-
-connect("room1", "E", "w1", "W");
-connect("room2", "E", "w2", "W");
-connect("room3", "W", "w3a", "E");
-connect("room3", "S", "w3b", "N");
-connect("w3b", "S", "w3b2", "N");
-connect("room4", "N", "w4", "S");
-connect("room5", "N", "w5", "S");
-
-// ============================================================================
-// Room 0's special mechanic -- the permanent electrified wall. North is a
-// hand-built shaft (not a normal branch): hub -> wall -> orb -> the loop's
-// landing spot, all one continuous (but wall-gated) rect. Room 5's correct
-// exit bypasses the wall entirely, landing past it -- this is the one
-// connection in the graph that's deliberately one-directional.
-// ============================================================================
-
-const NORTH_SHAFT = { x: 415, y: -50, w: CORR_W, h: 365 }; // overlaps room0's hub (y275-375)
-const WALL_BLOCK = { x: 415, y: 230, w: CORR_W, h: 8 };
-const WALL_CONTACT_ZONE = { x: 403, y: 222, w: 94, h: 24 };
-const ESCAPE_ORB = { x: 450, y: 140, r: 26 }; // ~82px north of the wall -- well within fog range once you're at it
-const NORTH_LANDING = { x: 450, y: 10 };
-
-rooms.room0.floors.northShaft = NORTH_SHAFT;
-rooms.room0.torches.push({ x: 450, y: 140 }); // beside the orb
-rooms.room0.spawnPoint = { x: 450, y: 400 }; // initial start, south of the hub
-
-{
-  const r5 = rooms.room5;
-  const lenS = branchLength("S", r5.hub);
-  r5.floors["b_S"] = branchRect("S", lenS, r5.hub);
-  r5.exits.push({ side: "S", trigger: triggerFor("S", r5.hub, lenS), toRoom: "room0", toSpawn: NORTH_LANDING });
-}
-
-// ============================================================================
-// Tiger placement — a man-eating tiger waits at the end of SOME of the
-// terminal wrong rooms (the ones with nothing beyond them but a way back;
-// the two rooms that continue on to a second wrong room, w0w and w3b, are
-// mid-chain, not "the end," so they're never candidates). Each candidate
-// independently has a 50% chance. The actual roll lives in game.js
-// (MAZE.rollTigerRooms()) rather than here, so it can re-run on every
-// restart -- a true page load AND a death-respawn both count as
-// "restarted" -- not just once when this file first loads.
-// ============================================================================
-
-const TIGER_ROOM_CANDIDATES = ["w0s", "w0w2", "w1", "w2", "w3a", "w3b2", "w4", "w5"];
-const TIGER_CHANCE = 0.5;
-const TIGER_SPAWN = { x: 450, y: 325 }; // every room's own hub center, in its own local frame
+const DESTINATION_ROOMS = HIDDEN_ROOMS.map((door, i) => buildDestinationRoom(door, i, MINOTAUR_ROOM_INDEX));
 
 const MAZE = {
-  start: rooms.room0.spawnPoint,
+  start: { x: 450, y: 465 },
   playerR: 13,
-  startRoomId: "room0",
 
-  rooms,
-  hiddenFloorKeys: [], // nothing is invisible here -- every corridor (right or wrong) renders identically
-
-  wallBlock: WALL_BLOCK,
-  wallContactZone: WALL_CONTACT_ZONE,
+  floors: FLOORS,
+  hiddenFloorKeys: HIDDEN_FLOOR_KEYS,
+  hiddenRooms: HIDDEN_ROOMS,
+  destinationRooms: DESTINATION_ROOMS,
+  northBranchKey: "northBranch",
   escapeOrb: ESCAPE_ORB,
-  orbHaloColor: "rgba(120, 170, 255, 0.9)",
+  objectiveR: ESCAPE_ORB.r,
+  orbHaloColor: "rgba(90, 220, 140, 0.9)",
 
-  floorLitMain: FLOOR_LIT_MAIN,
-  floorLitWrong: FLOOR_LIT_WRONG,
-
-  tigerRoomCandidates: TIGER_ROOM_CANDIDATES,
-  tigerChance: TIGER_CHANCE,
-  tigerSpawn: TIGER_SPAWN,
+  torches: [
+    { x: 450, y: HUB_ROOM.y + 6 },
+    { x: HUB_ROOM.x + 6, y: HUB_ROOM.y + HUB_ROOM.h / 2 },
+    { x: HUB_ROOM.x + HUB_ROOM.w - 6, y: HUB_ROOM.y + HUB_ROOM.h / 2 },
+  ],
 };

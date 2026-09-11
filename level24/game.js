@@ -10,13 +10,18 @@ const FOG_RADIUS = 130;
 
 const TORCH_COLOR = { r: 255, g: 140, b: 60 };
 const EATEN_DURATION = 1.6;
-const FALL_DURATION = 1.1; // shared by every portal fall AND the ambient floor-collapse trap
-const FLOOR_TRAP_TRIGGER_DIST = 26; // how close to a trap room's hub center before it fires
+const FALL_DURATION = 1.1; // ambient dead-end floor-collapse trap
+const FLOOR_TRAP_TRIGGER_DIST = 26; // how close to a floor-trap room's hub center before it gives way
+
+// The tiger room's own "can't run yet" opening stretch -- a real speed cap
+// (not just a suggestion), forcing the player to ease in rather than
+// blitzing the whole room at full tilt before the wake condition even
+// applies. Lifted the instant `room.quarterTrigger` is crossed.
+const EARLY_ZONE_SPEED_MULT = 0.5;
 
 // ============================================================================
-// Room graph — same technique as level 19/21: state.roomId selects which
-// room's floors are live. Stage 0 grows lazily; stages 1-4 are pre-built
-// in full by buildGuidedStage, so `ensureRoom` is simply absent there.
+// Room graph — same technique as level 19: state.roomId selects which
+// room's floors are live; MAZE.rooms grows lazily as the player explores.
 // ============================================================================
 
 function currentRoom() {
@@ -36,64 +41,44 @@ function crossedTrigger(player, side, triggerValue) {
   return player.x <= triggerValue; // W
 }
 
-// Forces the first stage-0 portal to show up quickly instead of leaving it
-// entirely to the per-room random roll: clockwise compass order N->E->S->
-// W->N, so a right turn is exactly one step clockwise from the heading
-// that led into the CURRENT room and a left turn exactly one step
-// counter-clockwise -- same formula level 19/20 already use for their own
-// right-turn counters, just tracking both rotational directions and
-// requiring them to be CONSECUTIVE (not cumulative) here.
-const DIR_INDEX = { N: 0, E: 1, S: 2, W: 3 };
-function turnKind(lastHeading, newSide) {
-  if (!lastHeading) return null; // the very first door crossed establishes a heading, isn't relative to anything yet
-  const diff = (DIR_INDEX[newSide] - DIR_INDEX[lastHeading] + 4) % 4;
-  if (diff === 1) return "right";
-  if (diff === 3) return "left";
-  return null; // straight through or a full U-turn -- neither extends a turn streak
-}
-
-const SAME_DIRECTION_FORCE_THRESHOLD = 4; // "going in 1 direction for 4 consecutive times"
-const SAME_TURN_FORCE_THRESHOLD = 3; // "3 rights or 3 lefts" -- "makes a complete circle"
-
-// Updates the two streaks off of an exit that's just been crossed --
-// called for EVERY stage-0 transition, including ones into already-built
-// rooms (backtracking through a dead end's own return trip, say), since a
-// direction change there is just as real as one into brand new territory.
-// Only the RETURN VALUE (whether either streak has now cleared its
-// threshold) actually matters for forcing anything, and that's only ever
-// acted on for a `pending` exit -- see checkExits() below.
-function updateStreaksAndCheckForce(exit) {
-  const isSameDirection = exit.side === state.lastHeading;
-  state.sameDirectionStreak = isSameDirection ? state.sameDirectionStreak + 1 : 1;
-
-  const turn = turnKind(state.lastHeading, exit.side);
-  if (turn) {
-    state.turnStreakCount = turn === state.turnStreakDir ? state.turnStreakCount + 1 : 1;
-    state.turnStreakDir = turn;
-  } else if (!isSameDirection) {
-    // A straight-through (turn===null with isSameDirection also false only
-    // happens on a U-turn) or a genuine reversal breaks any turn streak in
-    // progress; a plain continuation of the same heading leaves it alone,
-    // since it was never a turn either way.
-    state.turnStreakCount = 0;
-    state.turnStreakDir = null;
-  }
-
-  state.lastHeading = exit.side;
-
-  return state.sameDirectionStreak >= SAME_DIRECTION_FORCE_THRESHOLD
-    || state.turnStreakCount >= SAME_TURN_FORCE_THRESHOLD;
-}
-
+// Locked exits are never even checked for crossing -- the corridor still
+// reads as an ordinary full-length dead end (there's real floor all the
+// way to the screen edge), it just never actually transitions. Leaving the
+// room via any OTHER exit while a lock is still sprung here is what flips
+// `state.lockDebtActive` on for the rest of the life.
 function checkExits() {
   const room = currentRoom();
   for (const exit of room.exits) {
+    if (exit.locked) continue;
     if (crossedTrigger(state.player, exit.side, exit.trigger)) {
-      const shouldForce = state.stage === 0 ? updateStreaksAndCheckForce(exit) : false;
-      const targetRoom = exit.pending ? MAZE.ensureRoom(exit, { forcePortal: shouldForce }) : MAZE.rooms[exit.toRoom];
+      // The 4th room's own puzzle re-arms itself the instant the player
+      // leaves via anything other than its remembered lock side --
+      // `room.puzzleLockSide` stays put even after that exit's own
+      // `locked` flag has already flipped false, so this catches BOTH
+      // "never found/waited out the lock at all" and "solved it, then
+      // wandered off through a different door instead of using it" --
+      // literally "consider the puzzle restarted... locked again."
+      if (room.puzzleLockSide && exit.side !== room.puzzleLockSide) {
+        const lockExit = room.exits.find((e) => e.side === room.puzzleLockSide);
+        if (lockExit) lockExit.locked = true;
+      }
+
+      if (room.exits.some((e) => e.locked)) state.lockDebtActive = true;
+
+      const targetRoom = MAZE.ensureRoom(exit, { lockDebtActive: state.lockDebtActive, parentRoomId: state.roomId });
+
       state.roomId = targetRoom.id;
       state.player.x = exit.toSpawn.x;
       state.player.y = exit.toSpawn.y;
+      state.stillTimer = 0;
+
+      if (targetRoom.isTigerRoom && !state.raceTiger) {
+        state.raceTiger = Tiger.spawn({ x: 450, y: 325 });
+        state.raceTigerAwake = false;
+        state.raceTigerClock = 0;
+        SFX.purr();
+      }
+
       return exit;
     }
   }
@@ -108,56 +93,29 @@ const state = {
   phase: "playing", // playing -> eaten | falling -> playing (respawn) | won
   player: { x: MAZE.start.x, y: MAZE.start.y },
   roomId: MAZE.startRoomId,
-  stage: 0,
-  pendingAdvance: false, // true while a FALLING sequence is a true-portal advance rather than a death
-  chasingTiger: null, // stage-0-only ambient dead-end trap tiger
+  stillTimer: 0, // seconds the player has stood motionless in the current room
+  lockDebtActive: false, // true once a room has been left with a lock still sprung
+  raceTiger: null, // the fixed solution tail's own tiger, created the instant that room is first entered
+  raceTigerAwake: false,
+  raceTigerClock: 0, // seconds since the race tiger was created -- drives the sleeping z's
+  chasingTiger: null, // whichever tiger is actively pursuing right now -- the race tiger once woken, OR an ambient dead-end trap tiger
   eatenTimer: 0,
   fallTimer: 0,
-  // Stage-0-only streak tracking that forces the first portal -- see
-  // updateStreaksAndCheckForce() above. Reset on every fresh stage-0 maze
-  // (a full restart or the very start of a life); irrelevant during
-  // stages 1-4, but cleared on advanceStage() too for cleanliness.
-  lastHeading: null,
-  sameDirectionStreak: 0,
-  turnStreakDir: null,
-  turnStreakCount: 0,
 };
 
-// Full restart, back to stage 0 -- both an ordinary trap death (tiger/
-// floor/false portal) and "took any other path than the lights indicated"
-// end up here, since a wrong turn in a guided stage IS a false portal.
-function resetToStageZero() {
-  state.stage = 0;
-  MAZE = buildMazeForStage(0);
+function resetAfterDeath() {
+  MAZE = buildMaze(); // a fresh maze from scratch -- previously-explored territory doesn't carry over, same reroll-on-death rule as every other level in this family
   state.player.x = MAZE.start.x; state.player.y = MAZE.start.y;
   state.roomId = MAZE.startRoomId;
-  state.pendingAdvance = false;
+  state.stillTimer = 0;
+  state.lockDebtActive = false;
+  state.raceTiger = null;
+  state.raceTigerAwake = false;
+  state.raceTigerClock = 0;
   state.chasingTiger = null;
   state.phase = "playing";
   state.eatenTimer = 0;
   state.fallTimer = 0;
-  state.lastHeading = null;
-  state.sameDirectionStreak = 0;
-  state.turnStreakDir = null;
-  state.turnStreakCount = 0;
-}
-
-// A true portal's fall sequence finishing -- advance to the next stage's
-// freshly-built guided corridor, "recentered at the start of the room."
-function advanceStage() {
-  state.stage += 1;
-  MAZE = buildMazeForStage(state.stage);
-  state.player.x = MAZE.start.x; state.player.y = MAZE.start.y;
-  state.roomId = MAZE.startRoomId;
-  state.pendingAdvance = false;
-  state.chasingTiger = null;
-  state.phase = "playing";
-  state.eatenTimer = 0;
-  state.fallTimer = 0;
-  state.lastHeading = null;
-  state.sameDirectionStreak = 0;
-  state.turnStreakDir = null;
-  state.turnStreakCount = 0;
 }
 
 const OUTWARD = { N: { x: 0, y: -1 }, S: { x: 0, y: 1 }, E: { x: 1, y: 0 }, W: { x: -1, y: 0 } };
@@ -195,24 +153,19 @@ function triggerWin() {
   document.getElementById("winPanel").classList.remove("hidden");
 }
 
-// An ordinary death -- tiger catch, floor collapse, or a FALSE portal.
-// Always the normal fall-whistle/scream cue, always ends at resetToStageZero().
 function triggerFall() {
   state.phase = "falling";
   state.fallTimer = 0;
-  state.pendingAdvance = false;
   SFX.fallWhistle();
   Engine.playFallScream();
 }
 
-// A TRUE portal -- same falling-hole visual, but "Ah portal fall.mp3"
-// (echoing away) instead of the falling scream, and it advances the stage
-// instead of restarting.
-function triggerPortalAdvance() {
-  state.phase = "falling";
-  state.fallTimer = 0;
-  state.pendingAdvance = true;
-  SFX.portalFallCue();
+function wakeRaceTiger() {
+  state.raceTigerAwake = true;
+  state.chasingTiger = state.raceTiger;
+  // Tiger.update() fires the roar/meow cue itself the instant it sees
+  // tiger.chasing flip from false to true (its very first call after this),
+  // and the scream cue a beat later -- nothing extra to wire here.
 }
 
 // ============================================================================
@@ -224,42 +177,65 @@ function update(dt) {
 
   if (state.phase === "eaten") {
     state.eatenTimer += dt;
-    if (state.eatenTimer >= EATEN_DURATION) resetToStageZero();
+    if (state.eatenTimer >= EATEN_DURATION) resetAfterDeath();
     return;
   }
 
   if (state.phase === "falling") {
     state.fallTimer += dt;
-    if (state.fallTimer >= FALL_DURATION) {
-      if (state.pendingAdvance) advanceStage();
-      else resetToStageZero();
-    }
+    if (state.fallTimer >= FALL_DURATION) resetAfterDeath();
     return;
   }
 
   const floors = floorList();
   const useVec = input.getMoveVec();
   const playerMoved = useVec.x !== 0 || useVec.y !== 0;
-
-  const desiredX = state.player.x + useVec.x * MAX_SPEED * dt;
-  const desiredY = state.player.y + useVec.y * MAX_SPEED * dt;
-  const resolved = Engine.resolveFloor(desiredX, desiredY, floors, PLAYER_R);
-  state.player.x = resolved.x; state.player.y = resolved.y;
+  if (playerMoved) state.stillTimer = 0; else state.stillTimer += dt;
 
   const room = currentRoom();
 
-  if (room.trapType === "floor" || room.trapType === "portal") {
-    const d = Math.hypot(state.player.x - 450, state.player.y - 325);
-    if (d < FLOOR_TRAP_TRIGGER_DIST) {
-      if (room.trapType === "floor") { triggerFall(); return; }
-      if (room.portalTrue) triggerPortalAdvance(); else triggerFall();
-      return;
-    }
+  // The tiger room's own opening stretch -- a real speed cap, not just a
+  // pacing suggestion, lifted the instant the player clears quarterTrigger.
+  const pastQuarter = !room.isTigerRoom || crossedTrigger(state.player, room.travelSide, room.quarterTrigger);
+  const speedMult = (room.isTigerRoom && !pastQuarter) ? EARLY_ZONE_SPEED_MULT : 1;
+
+  const desiredX = state.player.x + useVec.x * MAX_SPEED * speedMult * dt;
+  const desiredY = state.player.y + useVec.y * MAX_SPEED * speedMult * dt;
+  const resolved = Engine.resolveFloor(desiredX, desiredY, floors, PLAYER_R);
+  state.player.x = resolved.x; state.player.y = resolved.y;
+
+  // Any locked exit(s) in the CURRENT room spring open once the player has
+  // stood motionless for unlockHoldTime seconds -- flipping `locked` back
+  // to false here makes this naturally edge-triggered: the very next frame
+  // the room has no locked exits left, so the SFX/branch never repeats.
+  const lockedExits = room.exits.filter((e) => e.locked);
+  if (lockedExits.length && state.stillTimer >= MAZE.unlockHoldTime) {
+    lockedExits.forEach((e) => { e.locked = false; });
+    SFX.doorUnlock();
   }
 
-  // Ambient dead-end tiger trap -- stage 0 only, same "dormant tiger tied
-  // to a room, wakes the instant you're found in it" convention as every
-  // other level in this family.
+  // Ambient dead-end floor-collapse trap -- triggers once the player
+  // actually walks into the room's own hub, not just crosses the entry
+  // threshold.
+  if (room.trapType === "floor") {
+    const d = Math.hypot(state.player.x - 450, state.player.y - 325);
+    if (d < FLOOR_TRAP_TRIGGER_DIST) { triggerFall(); return; }
+  }
+
+  if (state.raceTiger) state.raceTigerClock += dt;
+
+  // Wake condition for the race tiger: only matters while standing in its
+  // own room, only once actually past the 25%-of-room-depth mark (before
+  // that the tiger is unconditionally dormant, matching the enforced speed
+  // cap above), and -- unlike level 19's sneak mechanic -- inverted: any
+  // frame with zero movement input wakes it, while active movement (at
+  // full speed, once past the cap) keeps it asleep.
+  if (room.isTigerRoom && state.raceTiger && !state.raceTigerAwake) {
+    if (pastQuarter && !playerMoved) wakeRaceTiger();
+  }
+
+  // Ambient dead-end tiger trap -- same "dormant tiger tied to a room,
+  // wakes the instant you're found in it" convention as levels 12/16-19.
   if (!state.chasingTiger && room.trapType === "tiger") {
     if (!room.trapTiger) room.trapTiger = Tiger.spawn({ x: 450, y: 325 });
     state.chasingTiger = room.trapTiger;
@@ -307,7 +283,13 @@ function drawEscapeOrb() {
 }
 
 function drawTiger() {
-  if (state.chasingTiger && !state.chasingTiger.caught) Tiger.draw(ctx, state.chasingTiger);
+  if (state.chasingTiger && !state.chasingTiger.caught) {
+    Tiger.draw(ctx, state.chasingTiger);
+    return;
+  }
+  if (state.raceTiger && !state.raceTiger.caught && !state.raceTigerAwake && currentRoom().isTigerRoom) {
+    Tiger.drawSleeping(ctx, state.raceTiger, state.raceTigerClock);
+  }
 }
 
 function drawEatenSequence() {
@@ -325,9 +307,8 @@ function drawPlayer() {
   ctx.restore();
 }
 
-// Comic "floor gives way" sequence -- shared visual for every fall,
-// portal or otherwise; only the SFX differs (see triggerFall/
-// triggerPortalAdvance above).
+// Comic "floor gives way" sequence -- same shape as every other level's
+// ambient floor-collapse trap.
 function drawFallingSequence() {
   if (state.phase !== "falling") return;
   const progress = Math.min(1, state.fallTimer / FALL_DURATION);
@@ -359,7 +340,19 @@ function drawScene() {
   drawFallingSequence();
 }
 
+// The tiger room AND the final room past it both drop fog of war entirely
+// -- same reasoning every other level's race-tiger finale already uses:
+// a run-past-it challenge only works if the player can actually see the
+// tiger and judge distance/timing.
 function render() {
+  const room = currentRoom();
+  if (room.isTigerRoom || room.isFinalRoom) {
+    ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    drawScene();
+    return;
+  }
   Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, state.player, FOG_RADIUS, drawScene);
 }
 

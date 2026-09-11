@@ -1,22 +1,18 @@
-// Small SFX library for level 31. winChime/reveal reuse level30's own real
-// samples verbatim ("Exit Orb Warp.mp3" for the escape orb, "light crystal
-// activated.mp3" for the chain-complete moment -- "just as in level30").
-// fallWhistle/portalFallCue are the same plain synth/real-sample pair every
-// room-chain level in this project already uses for its own wrong-turn
-// traps. meltZap is the one genuinely new sound here -- the death-prism
-// burst.
+// Small synth SFX library for level 29.
 "use strict";
 
 const SFX = (() => {
   let ctx = null;
   let masterGain = null;
+  let exitOrbAudio = null; // "Exit Orb Warp.mp3", preloaded in start()
 
   const SOUND_DIR = "../Sounds/";
-  let exitOrbAudio = null;
-  const CHAIN_COMPLETE_FILE = "light crystal activated.mp3";
-  let chainCompleteAudio = null;
-  const PORTAL_FALL_FILE = "Ah portal fall.mp3";
-  let portalFallAudio = null;
+  const CRYSTALS_JOINED_FILE = "light crystal activated.mp3";
+  const CRYSTALS_JOINED_LEVEL = 0.4; // "reduced level" -- this fires every time the live convergence re-forms, not just once, so it should sit under the chimes, not compete with them
+  let crystalsJoinedAudio = null;
+
+  const SECONDARY_LIGHT_FILE = "Secondary light crystal activated.mp3";
+  let secondaryLightAudio = null;
 
   function ensureContext() {
     if (ctx) return;
@@ -33,23 +29,41 @@ const SFX = (() => {
       exitOrbAudio = new Audio(SOUND_DIR + encodeURIComponent("Exit Orb Warp.mp3"));
       exitOrbAudio.preload = "auto";
     }
-    if (!chainCompleteAudio) {
-      chainCompleteAudio = new Audio(SOUND_DIR + encodeURIComponent(CHAIN_COMPLETE_FILE));
-      chainCompleteAudio.preload = "auto";
+    if (!crystalsJoinedAudio) {
+      crystalsJoinedAudio = new Audio(SOUND_DIR + encodeURIComponent(CRYSTALS_JOINED_FILE));
+      crystalsJoinedAudio.preload = "auto";
     }
-    if (!portalFallAudio) {
-      portalFallAudio = new Audio(SOUND_DIR + encodeURIComponent(PORTAL_FALL_FILE));
-      portalFallAudio.preload = "auto";
+    if (!secondaryLightAudio) {
+      secondaryLightAudio = new Audio(SOUND_DIR + encodeURIComponent(SECONDARY_LIGHT_FILE));
+      secondaryLightAudio.preload = "auto";
     }
   }
 
-  function tone(freq, dur, type, peak, now, opts) {
-    opts = opts || {};
+  // Fired on the rising edge of `allThreeMerged()` in game.js -- the instant
+  // all three colors of light are simultaneously threading the shared prism
+  // correctly, not a one-time-ever event (nudging a prism can break and
+  // later re-form the convergence, and each re-forming gets its own cue).
+  function crystalsJoined() {
+    if (!crystalsJoinedAudio) return;
+    const node = crystalsJoinedAudio.cloneNode();
+    node.volume = CRYSTALS_JOINED_LEVEL;
+    node.play().catch(() => {});
+  }
+
+  // "Secondary light crystal activated.mp3" -- fired once, the instant
+  // EITHER the right or left crystal first lights (a one-time trigger, not
+  // repeated on later re-convergence -- that's crystalsJoined()'s job).
+  function secondaryLightActivated() {
+    if (!secondaryLightAudio) return;
+    const node = secondaryLightAudio.cloneNode();
+    node.play().catch(() => {});
+  }
+
+  function tone(freq, dur, type, peak, now) {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = type || "sine";
     osc.frequency.setValueAtTime(freq, now);
-    if (opts.slideTo) osc.frequency.exponentialRampToValueAtTime(opts.slideTo, now + dur);
     gain.gain.setValueAtTime(0.0001, now);
     gain.gain.exponentialRampToValueAtTime(peak, now + Math.min(0.02, dur * 0.2));
     gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
@@ -59,75 +73,9 @@ const SFX = (() => {
     osc.stop(now + dur + 0.02);
   }
 
-  // Fired once, the instant the live beam finally threads all six prisms
-  // at once -- "just as in level30," the same real sample its own
-  // crystalsJoined() cue uses, at the same reduced level (this can fire
-  // more than once per attempt, if the chain breaks and later re-forms).
-  function chainComplete() {
-    if (!chainCompleteAudio) return;
-    const node = chainCompleteAudio.cloneNode();
-    node.volume = 0.4;
-    node.play().catch(() => {});
-  }
-
-  // Classic cartoon "falling" slide-whistle -- floor-collapse wrong turns.
-  function fallWhistle() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(1200, now);
-    osc.frequency.exponentialRampToValueAtTime(90, now + 0.7);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.28, now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.75);
-    osc.connect(gain);
-    gain.connect(masterGain);
-    osc.start(now);
-    osc.stop(now + 0.78);
-  }
-
-  // Portal wrong turns -- same falling-hole death sequence as a floor trap,
-  // just an audibly different cue so it reads as "a portal," not a collapse.
-  function portalFallCue() {
-    if (!portalFallAudio) return;
-    const node = portalFallAudio.cloneNode();
-    node.volume = 1.0;
-    node.play().catch(() => {});
-  }
-
-  // The death-prism burst -- a harsh, short downward-sweeping tone layered
-  // with a quick sizzling noise burst, distinct from the wall/Minotaur
-  // "electrified" cue used elsewhere in this project (that one's a shock;
-  // this is meant to read as something much worse).
-  function meltZap() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    tone(1400, 0.4, "sawtooth", 0.3, now, { slideTo: 80 });
-    tone(90, 0.5, "square", 0.22, now + 0.02, { slideTo: 40 });
-
-    const bufferSize = ctx.sampleRate * 0.5;
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize);
-    const noise = ctx.createBufferSource();
-    noise.buffer = buffer;
-    const filter = ctx.createBiquadFilter();
-    filter.type = "highpass";
-    filter.frequency.setValueAtTime(3000, now);
-    filter.frequency.exponentialRampToValueAtTime(200, now + 0.45);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(0.3, now + 0.03);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.5);
-    noise.connect(filter);
-    filter.connect(gain);
-    gain.connect(masterGain);
-    noise.start(now);
-  }
-
-  // A soft two-note twinkle -- reused verbatim from level30/28/24/15 -- the
-  // vault actually blowing open.
+  // A soft two-note twinkle -- level 15/24/28's own reveal chime, reused
+  // verbatim -- played once when the vault actually blows open (all three
+  // inputs simultaneously true for the first time).
   function reveal() {
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -135,7 +83,10 @@ const SFX = (() => {
     tone(1318.5, 0.18, "sine", 0.14, now + 0.09);
   }
 
-  // Real sample -- "Exit Orb Warp.mp3" -- reaching the actual escape orb.
+  // Real sample -- "Exit Orb Warp.mp3" -- in place of the old synthesized
+  // four-note chime. Plays whenever the player actually reaches the exit
+  // orb; the separate Music-module victory theme (Music.fadeOutAndStop()
+  // elsewhere, a new track picked up on the next level) is untouched.
   function winChime() {
     if (!exitOrbAudio) return;
     const node = exitOrbAudio.cloneNode();
@@ -143,5 +94,5 @@ const SFX = (() => {
     node.play().catch(() => {});
   }
 
-  return { start, chainComplete, fallWhistle, portalFallCue, meltZap, reveal, winChime };
+  return { start, crystalsJoined, secondaryLightActivated, reveal, winChime };
 })();

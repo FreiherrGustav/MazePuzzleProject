@@ -1,13 +1,8 @@
-// Small synth SFX library for level 18 -- level 17's win chime plus the
-// descending "cartoon fall" whistle (reused for both the wrong-room
-// floor-collapse trap and the void bridge's fall), plus one new persistent
-// voice: a soft hum that gets louder and pans toward the bridge as the
-// player nears it in corridor2 -- same "discover a hidden safe path by
-// ear" pattern as level 10's hiddenExitVoice, since an invisible bridge
-// with literally zero cue of any kind isn't findable by a real player, only
-// provably crossable in the abstract. No wall/stun sound needed (no
-// permanent wall) -- the tiger traps' own roar/scream/chomp/burp come from
-// the shared Tiger module, not from here.
+// Small synth SFX library for level 12 — the win chime (shared shape with
+// every other level) plus a new descending "cartoon fall" whistle for the
+// floor-collapse trap. No wall/stun sound needed this level (no permanent
+// wall) -- the tiger traps' own roar/scream/chomp/burp come from the
+// shared Tiger module, not from here.
 "use strict";
 
 const SFX = (() => {
@@ -15,7 +10,6 @@ const SFX = (() => {
   let masterGain = null;
   const SOUND_DIR = "../Sounds/";
   let exitOrbAudio = null; // "Exit Orb Warp.mp3", preloaded in start()
-  let bridgeVoice = null;
 
   function ensureContext() {
     if (ctx) return;
@@ -32,34 +26,6 @@ const SFX = (() => {
       exitOrbAudio = new Audio(SOUND_DIR + encodeURIComponent("Exit Orb Warp.mp3"));
       exitOrbAudio.preload = "auto";
     }
-    if (bridgeVoice) return;
-    const bus = ctx.createGain();
-    bus.gain.value = 0;
-    const panner = ctx.createStereoPanner();
-    const osc = ctx.createOscillator();
-    osc.type = "sine";
-    osc.frequency.value = 220;
-    // A quiet, slightly-detuned second voice gives the hum a felt "presence"
-    // rather than reading as a flat, clinical test tone.
-    const osc2 = ctx.createOscillator();
-    osc2.type = "sine";
-    osc2.frequency.value = 220 * 1.008;
-    osc.connect(bus);
-    osc2.connect(bus);
-    bus.connect(panner);
-    panner.connect(masterGain);
-    osc.start();
-    osc2.start();
-    bridgeVoice = { bus, panner };
-  }
-
-  // `closeness` 0 (out of range) -> 1 (dead on the bridge's centerline).
-  // `pan` -1 (bridge is to the left) -> 1 (bridge is to the right).
-  function setBridgeCue(closeness, pan) {
-    if (!ctx || !bridgeVoice) return;
-    const v = Math.max(0, Math.min(1, closeness));
-    bridgeVoice.bus.gain.setTargetAtTime(v * 0.16, ctx.currentTime, 0.1);
-    bridgeVoice.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), ctx.currentTime, 0.1);
   }
 
   function tone(freq, dur, type, peak, now) {
@@ -77,7 +43,8 @@ const SFX = (() => {
   }
 
   // Classic cartoon "falling" slide-whistle -- a fast descending pitch
-  // sweep, brief and a little silly on purpose.
+  // sweep, brief and a little silly on purpose (the floor trap is meant
+  // to read as "hilarious," not grim).
   function fallWhistle() {
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -105,5 +72,5 @@ const SFX = (() => {
     node.play().catch(() => {});
   }
 
-  return { start, fallWhistle, winChime, setBridgeCue };
+  return { start, fallWhistle, winChime };
 })();

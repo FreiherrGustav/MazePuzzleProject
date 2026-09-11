@@ -1,8 +1,6 @@
-// Small synth SFX library for level 12 — the win chime (shared shape with
-// every other level) plus a new descending "cartoon fall" whistle for the
-// floor-collapse trap. No wall/stun sound needed this level (no permanent
-// wall) -- the tiger traps' own roar/scream/chomp/burp come from the
-// shared Tiger module, not from here.
+// Small synth SFX library for level 11 — just the electrified-wall stun
+// and the win chime, matching every other level with a permanent hazard
+// wall (1, 8, 9, 10).
 "use strict";
 
 const SFX = (() => {
@@ -42,25 +40,6 @@ const SFX = (() => {
     osc.stop(now + dur + 0.02);
   }
 
-  // Classic cartoon "falling" slide-whistle -- a fast descending pitch
-  // sweep, brief and a little silly on purpose (the floor trap is meant
-  // to read as "hilarious," not grim).
-  function fallWhistle() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(1200, now);
-    osc.frequency.exponentialRampToValueAtTime(90, now + 0.7);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.28, now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.75);
-    osc.connect(gain);
-    gain.connect(masterGain);
-    osc.start(now);
-    osc.stop(now + 0.78);
-  }
-
   // Real sample -- "Exit Orb Warp.mp3" -- in place of the old synthesized
   // four-note chime. Plays whenever the player actually reaches the exit
   // orb; the separate Music-module victory theme (Music.fadeOutAndStop()
@@ -72,5 +51,5 @@ const SFX = (() => {
     node.play().catch(() => {});
   }
 
-  return { start, fallWhistle, winChime };
+  return { start, winChime };
 })();

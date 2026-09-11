@@ -1,16 +1,22 @@
-// Small synth SFX library for level 21 — a mechanical lever/altar/statue
-// set plus the shared fallWhistle/winChime shapes every trap-door level
-// uses. Extended for the three-room rebuild: pickupChime (WHO/DOOR token
-// collection), bounceThud (room 1/2's harmless recoverable failures),
-// commitClunk + sealClang (room 3's commit lever and the portcullis it
-// drops), and a pitch-shifted armSwing for rooms 1/2's affirm/deny axis.
+// Small SFX library for level 32. winChime/reveal reuse level30's own real
+// samples verbatim ("Exit Orb Warp.mp3" for the escape orb, "light crystal
+// activated.mp3" for the chain-complete moment -- "just as in level30").
+// fallWhistle/portalFallCue are the same plain synth/real-sample pair every
+// room-chain level in this project already uses for its own wrong-turn
+// traps. meltZap is the one genuinely new sound here -- the death-prism
+// burst.
 "use strict";
 
 const SFX = (() => {
   let ctx = null;
   let masterGain = null;
+
   const SOUND_DIR = "../Sounds/";
-  let exitOrbAudio = null; // "Exit Orb Warp.mp3", preloaded in start()
+  let exitOrbAudio = null;
+  const CHAIN_COMPLETE_FILE = "light crystal activated.mp3";
+  let chainCompleteAudio = null;
+  const PORTAL_FALL_FILE = "Ah portal fall.mp3";
+  let portalFallAudio = null;
 
   function ensureContext() {
     if (ctx) return;
@@ -26,6 +32,14 @@ const SFX = (() => {
     if (!exitOrbAudio) {
       exitOrbAudio = new Audio(SOUND_DIR + encodeURIComponent("Exit Orb Warp.mp3"));
       exitOrbAudio.preload = "auto";
+    }
+    if (!chainCompleteAudio) {
+      chainCompleteAudio = new Audio(SOUND_DIR + encodeURIComponent(CHAIN_COMPLETE_FILE));
+      chainCompleteAudio.preload = "auto";
+    }
+    if (!portalFallAudio) {
+      portalFallAudio = new Audio(SOUND_DIR + encodeURIComponent(PORTAL_FALL_FILE));
+      portalFallAudio.preload = "auto";
     }
   }
 
@@ -45,103 +59,18 @@ const SFX = (() => {
     osc.stop(now + dur + 0.02);
   }
 
-  // A single mechanical clunk -- the lever committing to its one pull.
-  function leverPull() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    tone(150, 0.1, "square", 0.28, now);
-    tone(80, 0.16, "sine", 0.2, now + 0.04);
+  // Fired once, the instant the live beam finally threads all six prisms
+  // at once -- "just as in level30," the same real sample its own
+  // crystalsJoined() cue uses, at the same reduced level (this can fire
+  // more than once per attempt, if the chain breaks and later re-forms).
+  function chainComplete() {
+    if (!chainCompleteAudio) return;
+    const node = chainCompleteAudio.cloneNode();
+    node.volume = 0.4;
+    node.play().catch(() => {});
   }
 
-  // Touching an already-used lever -- a duller, shorter thud, reading as
-  // "this doesn't do anything anymore" rather than a real event.
-  function leverJammed() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    tone(90, 0.08, "square", 0.12, now);
-  }
-
-  // A low stone-grinding creak as the queried statue's arm swings into
-  // position -- distinct from the lever's own sharper click. `positive`
-  // (rooms 1/2's affirm/deny axis only; omitted for room 3's left/right
-  // swing) nudges the pitch up for an affirm, down for a deny, so the two
-  // read as different events even with the fog hiding the arm itself.
-  function armSwing(positive) {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const base = positive === true ? 85 : positive === false ? 58 : 70;
-    const osc = ctx.createOscillator();
-    osc.type = "sawtooth";
-    osc.frequency.setValueAtTime(base, now);
-    osc.frequency.linearRampToValueAtTime(base - 20, now + 0.4);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.16, now + 0.08);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
-    osc.connect(gain);
-    gain.connect(masterGain);
-    osc.start(now);
-    osc.stop(now + 0.47);
-  }
-
-  // A bright, light click -- picking up a WHO or DOOR token. Distinct
-  // from every other cue in the set (all lower and either sharper or
-  // more mechanical), so "you're now carrying something" reads instantly.
-  function pickupChime() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    tone(880, 0.07, "sine", 0.18, now);
-  }
-
-  // Room 1/2's harmless recoverable failure -- a soft, springy "boing,"
-  // not a zap or a thud, since nothing bad actually happened.
-  function bounceThud() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(220, now);
-    osc.frequency.exponentialRampToValueAtTime(340, now + 0.09);
-    osc.frequency.exponentialRampToValueAtTime(180, now + 0.22);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.22, now + 0.03);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
-    osc.connect(gain);
-    gain.connect(masterGain);
-    osc.start(now);
-    osc.stop(now + 0.28);
-  }
-
-  // Room 3's commit lever -- a heavier, more deliberate clunk than the
-  // altar's own lighter mechanism, reading as "this is final."
-  function commitClunk() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    tone(120, 0.14, "square", 0.3, now);
-    tone(60, 0.22, "sine", 0.24, now + 0.05);
-  }
-
-  // The portcullis dropping the instant a commit locks in -- a short,
-  // heavy scrape-and-slam.
-  function sealClang() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    osc.type = "sawtooth";
-    osc.frequency.setValueAtTime(300, now);
-    osc.frequency.exponentialRampToValueAtTime(40, now + 0.3);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.3, now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
-    osc.connect(gain);
-    gain.connect(masterGain);
-    osc.start(now);
-    osc.stop(now + 0.34);
-  }
-
-  // Classic cartoon "falling" slide-whistle -- same shape as every other
-  // level's floor-collapse trap.
+  // Classic cartoon "falling" slide-whistle -- floor-collapse wrong turns.
   function fallWhistle() {
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -158,10 +87,55 @@ const SFX = (() => {
     osc.stop(now + 0.78);
   }
 
-  // Real sample -- "Exit Orb Warp.mp3" -- in place of the old synthesized
-  // four-note chime. Plays whenever the player actually reaches the exit
-  // orb; the separate Music-module victory theme (Music.fadeOutAndStop()
-  // elsewhere, a new track picked up on the next level) is untouched.
+  // Portal wrong turns -- same falling-hole death sequence as a floor trap,
+  // just an audibly different cue so it reads as "a portal," not a collapse.
+  function portalFallCue() {
+    if (!portalFallAudio) return;
+    const node = portalFallAudio.cloneNode();
+    node.volume = 1.0;
+    node.play().catch(() => {});
+  }
+
+  // The death-prism burst -- a harsh, short downward-sweeping tone layered
+  // with a quick sizzling noise burst, distinct from the wall/Minotaur
+  // "electrified" cue used elsewhere in this project (that one's a shock;
+  // this is meant to read as something much worse).
+  function meltZap() {
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    tone(1400, 0.4, "sawtooth", 0.3, now, { slideTo: 80 });
+    tone(90, 0.5, "square", 0.22, now + 0.02, { slideTo: 40 });
+
+    const bufferSize = ctx.sampleRate * 0.5;
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize);
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = "highpass";
+    filter.frequency.setValueAtTime(3000, now);
+    filter.frequency.exponentialRampToValueAtTime(200, now + 0.45);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.3, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.5);
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(masterGain);
+    noise.start(now);
+  }
+
+  // A soft two-note twinkle -- reused verbatim from level30/28/24/15 -- the
+  // vault actually blowing open.
+  function reveal() {
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    tone(880, 0.12, "sine", 0.16, now);
+    tone(1318.5, 0.18, "sine", 0.14, now + 0.09);
+  }
+
+  // Real sample -- "Exit Orb Warp.mp3" -- reaching the actual escape orb.
   function winChime() {
     if (!exitOrbAudio) return;
     const node = exitOrbAudio.cloneNode();
@@ -169,8 +143,5 @@ const SFX = (() => {
     node.play().catch(() => {});
   }
 
-  return {
-    start, leverPull, leverJammed, armSwing, fallWhistle, winChime,
-    pickupChime, bounceThud, commitClunk, sealClang,
-  };
+  return { start, chainComplete, fallWhistle, portalFallCue, meltZap, reveal, winChime };
 })();

@@ -1,60 +1,71 @@
-// Level 24 — "Portal Progression". Same basic lazy room-chain shape level
-// 21 uses, plus a new hazard/mechanic replacing the locked door entirely:
-// portals. Falling into one is never fatal by itself -- what matters is
-// whether it's a TRUE portal (progresses the level, `portalTrue: true`) or
-// a FALSE one (kills you, same as any other trap in this family). The
-// entire level is one continuous state machine of `state.stage` (0-4, see
-// game.js): stage 0 is a real, lazily-generated wandering maze (level 19/
-// 21's own `ensureRoom` technique, unchanged) where portals are just one
-// more dead-end trap type, weighted more heavily than tiger/floor/empty
-// per the request ("more of the portal traps"), and every portal found
-// there is TRUE -- there's no wrong direction yet to fail, so the very
-// first one found always advances to stage 1. None of the first three
-// rooms the player enters in stage 0 ever roll a portal (`PORTAL_SAFE_
-// ROOM_COUNT`), so the player always gets a genuinely portal-free look
-// around before any hazard of this new kind can appear.
+// Level 24 — "Hold Still, Then Run". Same lazy-generation room-chain
+// architecture as level 19 (rooms are ordinary 4-way hubs -- entry plus up
+// to 3 further branches -- generated one at a time, exactly when the
+// player is about to step into a not-yet-built one, via MAZE.ensureRoom).
+// Every room's corner lights are ambient/meaningless (level 19's own
+// cornerPositions/ambientLights, reused verbatim) EXCEPT room0, the very
+// first room, which keeps the plain 2-torch NW+SE diagonal placement every
+// non-decorated room in this project defaults to -- "their usual diagonal
+// position," per the request, is literally that default.
 //
-// The purely-random roll above has no upper bound on how long the FIRST
-// portal can take to find -- a player who keeps landing on the 60% "no
-// portal" side of the coin every time could wander a long while. game.js
-// tracks two streaks across stage-0 room transitions (consecutive exits
-// taken in the identical compass direction, and consecutive turns in the
-// same rotational direction) and passes `opts.forcePortal` into
-// `ensureRoom`/`generateRoom` once either hits its threshold (4 straight,
-// or 3 turns the same way -- "if the player makes a complete circle").
-// When set, `generateRoom` guarantees the new room has a real portal among
-// its branches (`attachForcedPortalDeadEnd`) instead of leaving it to the
-// normal per-side roll, which could easily have produced zero dead ends
-// at all that room. Nothing else about stage 0's generation changes --
-// the other (non-forced) sides of that same room still roll normally,
-// including still being subject to `PORTAL_SAFE_ROOM_COUNT` if somehow
-// reached that early (it can't be in practice, since both streak
-// thresholds require at least 4 room transitions to trigger).
+// New mechanic, layered on top of level 19's shape: starting with the 4th
+// room generated (`roomsGeneratedCount`), exactly one branch gets a locked
+// exit -- the corridor itself renders completely normally (full length,
+// same floor color, no lock icon anywhere: "not visibly so"), but its
+// `exit.locked` flag keeps checkExits() (game.js) from ever firing that
+// specific transition, so walking all the way down it just stops the
+// player at the corridor's own natural end, same as any ordinary dead
+// end would. The only way through is standing motionless for
+// `UNLOCK_HOLD_TIME` seconds anywhere in that room, which flips every
+// currently-locked exit in it back open (see game.js's stillTimer).
 //
-// Stages 1-4 are a completely different shape: not a wandering maze at
-// all, but a fixed, eagerly-built, three-room-long STRAIGHT corridor in
-// one compass direction (the "left halls for three straight rooms"
-// request) -- reusing the SAME `DIRECTION_FOR_LIGHT_COUNT`/`cornerLights`
-// convention levels 18/19 already established (1 light=W, 2=N, 3=E, 4=S).
-// Unlike the level's first version, the direction is NOT tied to the
-// stage number anymore -- each stage independently rolls a fresh random
-// light count (1-4) at build time, and ONLY the stage's first room (the
-// one the player recenters into right after falling through the previous
-// portal) actually shows it. Every room after that -- roomB, roomC, and
-// the stage's own terminus (a portal or, for whichever stage is last, the
-// real final room) -- is deliberately unlit: the player reads the
-// direction once, then has to hold onto it with no further confirmation
-// for the rest of the stage. Every one of the three rooms' non-correct
-// exits leads to a short dead-end alcove holding a FALSE portal -- falling
-// into any of them, in any of the three rooms, is what "takes any other
-// path... restarts the level from the beginning" actually means: there's
-// no separate wrong-turn mechanic, a wrong turn just walks the player
-// straight into a portal that happens to be false. The third room's own
-// correct exit is a TRUE portal for stages 1-3 (advancing to the next
-// stage, where a brand new random light count gets rolled) or the real
-// escape orb's room for stage 4 (per "the exit," no portal at all --
-// reusing the family's ordinary `finalRoom` shape, just unlit like every
-// other non-first room on the path).
+// The 4th room's lock is guaranteed and is *the* solution branch: its
+// locked exit is wired, eagerly and non-lazily (this project's own
+// "buildMaze() already knows exactly what belongs here, so don't bother
+// deferring it" convention -- see level 19's attachTigerRoom/
+// attachFinalRoom, copied below almost verbatim), straight to a fixed
+// 3-room tail: one empty pass-through corridor, then a room with a
+// sleeping tiger the player has to RUN through (the opposite of level 19's
+// sneak mechanic -- see game.js for the wake condition), then the escape
+// orb's own room. The 4th room's other two branches are ordinary,
+// never locked, and lead nowhere special -- finding the lock and waiting
+// it out is what actually matters, not guessing correctly among three
+// doors.
+//
+// If the player ever leaves a room while one of its exits is STILL locked
+// (backing out through a different door rather than waiting it out), that
+// sets `state.lockDebtActive` (game.js) for the rest of the life -- from
+// then on, every newly generated room independently has a 33% chance of
+// also getting a locked exit (on a random one of its own continuing
+// branches, never a dead-end alcove -- a lock has to guard something
+// worth waiting for). These later locks are pure friction, never
+// solution-bearing: the 4th room's own branch is the only one the fixed
+// tail is ever wired behind, so ignoring a later lock and pushing on some
+// other way never actually costs the player the win, just a possible
+// detour back to deal with it.
+//
+// Every room also now gets a real exit back through its own `entrySide`
+// (`opts.parentRoomId`, threaded through from game.js's checkExits(),
+// which already knows which room it's leaving FROM at the moment it
+// calls ensureRoom on a fresh exit) -- earlier versions never wired this,
+// which meant leaving a room via any door immediately made every OTHER
+// door in it permanently unreachable, including the 4th room's own lock
+// if the player happened to wander off before finding or waiting it out.
+// Reported as "the locked door always seems to be behind me" -- not
+// actually a bias in which side gets picked (verified empirically: the
+// locked side and the room's own entrySide never coincide, and both are
+// uniformly distributed across many trials), but the real consequence of
+// there being no way back once you'd committed to a wrong door. A genuine
+// two-way connection fixes that at the source. Note this does NOT make
+// entrySide itself eligible to be the 4th room's lock -- that side is
+// always spoken for by the connection back to the room the player just
+// came from, same as any of this project's other room-chain levels; the
+// lock is still drawn from the OTHER three (openSides), same as before.
+//
+// The 4th room also now remembers which of its three non-entry sides is
+// the real lock (`room.puzzleLockSide`) even after that exit's `locked`
+// flag flips to false -- see game.js's own "leaving via any other door
+// re-arms it" rule, the literal "consider the puzzle restarted" request.
 "use strict";
 
 const CANVAS_W = 900, CANVAS_H = 650;
@@ -72,15 +83,16 @@ const FLOOR_LIT_DEAD = "#24273a";
 
 const BRANCH_CONTINUE_CHANCE = 0.78;
 
-// Stage 0's dead ends stay portal-free for this many generated hub rooms
-// (room0 counts as the first), matching "none... in the first three
-// rooms you'd enter."
-const PORTAL_SAFE_ROOM_COUNT = 3;
+// Which newly-generated room is guaranteed to carry the one true locked
+// door (the solution branch); every room after it may roll a friction
+// lock instead, once lock debt is active.
+const LOCK_ROOM_INDEX = 4;
+const LOCK_DEBT_CHANCE = 1 / 3;
+const UNLOCK_HOLD_TIME = 5.0; // seconds motionless to spring any locked exit(s) in the current room
 
 // The very first room generated off the starting room (room0 itself is
-// generation #1) never rolls ANY real trap -- tiger/floor included, not
-// just portal -- on any of its own dead ends. Same rule now shared across
-// every level in this lazy-generation family (20, 21, 22).
+// generation #1) never rolls a real trap on any of its own dead ends --
+// same rule now shared across every level in this lazy-generation family.
 const FIRST_ROOM_OFF_START_INDEX = 2;
 
 function makeHub(size) {
@@ -120,13 +132,16 @@ function spawnFor(side, hub, length) {
 const SIDES = ["N", "E", "S", "W"];
 const OPPOSITE = { N: "S", S: "N", E: "W", W: "E" };
 
-// The fixed code every guided stage keys off of, identical to level 18/19's
-// own mapping: the stage NUMBER is both the light count shown and the
-// index into this table for which single direction is safe.
-const DIRECTION_FOR_LIGHT_COUNT = { 1: "W", 2: "N", 3: "E", 4: "S" };
-
 function randChoice(arr) {
   return arr[Math.floor(Math.random() * arr.length)];
+}
+function shuffledSides(sides) {
+  const a = sides.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = a[i]; a[i] = a[j]; a[j] = tmp;
+  }
+  return a;
 }
 
 // Corner positions clockwise from upper-left -- identical to level 18/19's
@@ -140,12 +155,14 @@ function cornerPositions(hub) {
     { x: hub.x + inset, y: hub.y + hub.h - inset },
   ];
 }
-function cornerLights(hub, count) {
+// 1-4 lights, meaningless -- same as level 19's ambientLights, used for
+// every room except room0.
+function ambientLights(hub) {
+  const count = 1 + Math.floor(Math.random() * 4);
   return cornerPositions(hub).slice(0, count);
 }
-// The plain "no hint" 2-light diagonal -- every stage-0 room uses this
-// (uniformly, not just room0), per "upon first entering the level, the
-// lights in every room are the standard diagonal."
+// The plain "no hint" 2-light diagonal every other undecorated room in
+// this project defaults to -- room0's own "usual diagonal position."
 function diagonalTorches(hub) {
   const inset = 6;
   return [
@@ -155,27 +172,28 @@ function diagonalTorches(hub) {
 }
 
 // ============================================================================
-// Stage 0 — the lazy wandering maze, level 19/21's own ensureRoom shape.
+// Lazy maze state — same createMazeState()/ensureRoom() shape as level 19.
 // ============================================================================
 
-function buildStage0Maze() {
+function buildMaze() {
   const rooms = {};
   let roomCounter = 0;
   let roomsGeneratedCount = 0;
+  let solutionPlaced = false;
 
   function newId() {
     roomCounter += 1;
-    return "s0r" + roomCounter;
+    return "r" + roomCounter;
   }
 
-  // A short, dead-end alcove -- same shape as level 19/21's attachDeadEnd,
-  // except the trap-type roll is weighted toward "portal" (and excludes it
-  // entirely) below `PORTAL_SAFE_ROOM_COUNT`. Every stage-0 portal is TRUE
-  // -- there's no wrong direction to fail yet, so whichever one the player
-  // finds first is simply "the" portal that advances to stage 1. The very
-  // first room off the start (`FIRST_ROOM_OFF_START_INDEX`) forces "empty"
-  // unconditionally, overriding even the ordinary tiger/floor roll that
-  // rooms 1 and 3 (still inside the portal-safe window) otherwise keep.
+  // A short, dead-end alcove off `parentRoom`'s `side` -- built immediately
+  // (never lazy, since it has nowhere further to go). Same even three-way
+  // trapType split every other level's dead/wrong rooms use, EXCEPT the
+  // very first room generated off the starting room (`FIRST_ROOM_OFF_
+  // START_INDEX`), whose dead ends are always forced "empty" -- the
+  // player's first step out of room0 should never be an ambush. Never
+  // eligible for a lock either way -- a lock has to guard a branch worth
+  // waiting for.
   function attachDeadEnd(parentRoom, side) {
     const len = branchLength(side, parentRoom.hub);
     parentRoom.floors["b_" + side] = branchRect(side, len, parentRoom.hub);
@@ -187,58 +205,27 @@ function buildStage0Maze() {
     const backLen = branchLength(backSide, hub);
     const deadRoom = {
       id, hub, floors: { hub }, exits: [], isDeadEnd: true,
-      torches: diagonalTorches(hub),
+      torches: ambientLights(hub),
     };
-    const roll = Math.random();
     if (roomsGeneratedCount === FIRST_ROOM_OFF_START_INDEX) {
       deadRoom.trapType = "empty";
-    } else if (roomsGeneratedCount <= PORTAL_SAFE_ROOM_COUNT) {
-      deadRoom.trapType = roll < 1 / 3 ? "tiger" : roll < 2 / 3 ? "floor" : "empty";
     } else {
-      // Portal weighted well above the other three -- "more of the portal
-      // traps" than level 21's own even split ever used.
-      deadRoom.trapType = roll < 0.4 ? "portal" : roll < 0.6 ? "tiger" : roll < 0.8 ? "floor" : "empty";
-      if (deadRoom.trapType === "portal") deadRoom.portalTrue = true;
+      const roll = Math.random();
+      deadRoom.trapType = roll < 1 / 3 ? "tiger" : roll < 2 / 3 ? "floor" : "empty";
     }
     deadRoom.floors["b_" + backSide] = branchRect(backSide, backLen, hub);
     const backTrigger = triggerFor(backSide, hub, backLen);
     const backSpawn = spawnFor(side, parentRoom.hub, len);
-    deadRoom.exits.push({ side: backSide, trigger: backTrigger, toRoom: parentRoom.id, toSpawn: backSpawn, toSide: side });
+    deadRoom.exits.push({ side: backSide, trigger: backTrigger, toRoom: parentRoom.id, toSpawn: backSpawn, toSide: side, locked: false });
     rooms[id] = deadRoom;
 
     const toSpawn = spawnFor(backSide, hub, backLen);
-    parentRoom.exits.push({ side, trigger, toRoom: id, toSpawn, toSide: backSide });
+    parentRoom.exits.push({ side, trigger, toRoom: id, toSpawn, toSide: backSide, locked: false });
   }
 
-  // A forced portal -- same dead-end shape as attachDeadEnd, but skips the
-  // random trapType roll entirely: this side is unconditionally a TRUE
-  // portal. Used for exactly one side of a room when game.js's streak
-  // tracking calls for it; every other side of that same room still goes
-  // through the normal attachPending/attachDeadEnd roll below.
-  function attachForcedPortalDeadEnd(parentRoom, side) {
-    const len = branchLength(side, parentRoom.hub);
-    parentRoom.floors["b_" + side] = branchRect(side, len, parentRoom.hub);
-    const trigger = triggerFor(side, parentRoom.hub, len);
-
-    const id = newId();
-    const hub = makeHub(DEAD_HUB_SIZE);
-    const backSide = OPPOSITE[side];
-    const backLen = branchLength(backSide, hub);
-    const deadRoom = {
-      id, hub, floors: { hub }, exits: [], isDeadEnd: true,
-      torches: diagonalTorches(hub),
-      trapType: "portal", portalTrue: true,
-    };
-    deadRoom.floors["b_" + backSide] = branchRect(backSide, backLen, hub);
-    const backTrigger = triggerFor(backSide, hub, backLen);
-    const backSpawn = spawnFor(side, parentRoom.hub, len);
-    deadRoom.exits.push({ side: backSide, trigger: backTrigger, toRoom: parentRoom.id, toSpawn: backSpawn, toSide: side });
-    rooms[id] = deadRoom;
-
-    const toSpawn = spawnFor(backSide, hub, backLen);
-    parentRoom.exits.push({ side, trigger, toRoom: id, toSpawn, toSide: backSide });
-  }
-
+  // A branch that continues the maze but isn't generated yet -- identical
+  // to level 19's attachPending. `locked` defaults false; generateRoom (or
+  // the designated-lock-room path) flips it after the fact when needed.
   function attachPending(parentRoom, side) {
     const len = branchLength(side, parentRoom.hub);
     parentRoom.floors["b_" + side] = branchRect(side, len, parentRoom.hub);
@@ -246,44 +233,193 @@ function buildStage0Maze() {
     const backSide = OPPOSITE[side];
     const farHub = makeHub(MAIN_HUB_SIZE);
     const toSpawn = spawnFor(backSide, farHub, branchLength(backSide, farHub));
-    parentRoom.exits.push({ side, trigger, toRoom: null, toSpawn, toSide: backSide, pending: true });
+    parentRoom.exits.push({ side, trigger, toRoom: null, toSpawn, toSide: backSide, pending: true, locked: false });
   }
 
+  // The fixed solution tail's tiger room: a single straight-through
+  // corridor (entry on one side, a real exit on the opposite) with a
+  // sleeping tiger at its hub center -- built eagerly, same "buildMaze()
+  // already knows what belongs here" reasoning as level 19's own
+  // attachTigerRoom. Unlike level 19, this tiger stays asleep through a
+  // RUN (see game.js) rather than a sneak, so `quarterTrigger` marks the
+  // "can't run yet" 25%-of-room-depth line the wake condition checks
+  // against.
+  function attachTigerRoom(corridor, side) {
+    const len = branchLength(side, corridor.hub);
+    corridor.floors["b_" + side] = branchRect(side, len, corridor.hub);
+    const trigger = triggerFor(side, corridor.hub, len);
+
+    const id = newId();
+    const hub = makeHub(MAIN_HUB_SIZE);
+    const entrySide = OPPOSITE[side];
+    const entryLen = branchLength(entrySide, hub);
+    const room = {
+      id, hub, floors: { hub }, exits: [], isTigerRoom: true, entrySide,
+      travelSide: side,
+      torches: ambientLights(hub),
+    };
+    room.floors["b_" + entrySide] = branchRect(entrySide, entryLen, hub);
+    const entryTrigger = triggerFor(entrySide, hub, entryLen);
+    const backSpawn = spawnFor(side, corridor.hub, len);
+    room.exits.push({ side: entrySide, trigger: entryTrigger, toRoom: corridor.id, toSpawn: backSpawn, toSide: side, locked: false });
+
+    rooms[id] = room;
+    const entryPoint = spawnFor(entrySide, hub, entryLen);
+    corridor.exits.push({ side, trigger, toRoom: id, toSpawn: entryPoint, toSide: entrySide, locked: false });
+
+    // The far corridor's own deep spawn point, computed the same way
+    // attachFinalRoom will independently re-derive it (branchLength/
+    // spawnFor are pure functions of side+hub, so both calls agree) --
+    // used here only to place the 25%-of-room-depth wake threshold.
+    const farLen = branchLength(side, hub);
+    const farPoint = spawnFor(side, hub, farLen);
+    const quarter = {
+      x: entryPoint.x + (farPoint.x - entryPoint.x) * 0.25,
+      y: entryPoint.y + (farPoint.y - entryPoint.y) * 0.25,
+    };
+    room.quarterTrigger = (side === "N" || side === "S") ? quarter.y : quarter.x;
+
+    attachFinalRoom(room, side);
+  }
+
+  // The escape orb's own room, straight through the tiger room's far
+  // wall -- same shape every other level's finalRoom already uses.
+  function attachFinalRoom(tigerRoom, side) {
+    const len = branchLength(side, tigerRoom.hub);
+    tigerRoom.floors["b_" + side] = branchRect(side, len, tigerRoom.hub);
+    const trigger = triggerFor(side, tigerRoom.hub, len);
+
+    const id = newId();
+    const hub = makeHub(MAIN_HUB_SIZE);
+    const entrySide = OPPOSITE[side];
+    const entryLen = branchLength(entrySide, hub);
+    const room = { id, hub, floors: { hub }, exits: [], isFinalRoom: true, torches: ambientLights(hub) };
+    room.floors["b_" + entrySide] = branchRect(entrySide, entryLen, hub);
+    const entryTrigger = triggerFor(entrySide, hub, entryLen);
+    const backSpawn = spawnFor(side, tigerRoom.hub, len);
+    room.exits.push({ side: entrySide, trigger: entryTrigger, toRoom: tigerRoom.id, toSpawn: backSpawn, toSide: side, locked: false });
+
+    const farLen = branchLength(side, hub);
+    room.floors["b_" + side] = branchRect(side, farLen, hub);
+    const orbSpawn = spawnFor(side, hub, farLen);
+    room.escapeOrb = { x: orbSpawn.x, y: orbSpawn.y, r: 26 };
+
+    rooms[id] = room;
+    const toSpawn = spawnFor(entrySide, hub, entryLen);
+    tigerRoom.exits.push({ side, trigger, toRoom: id, toSpawn, toSide: entrySide, locked: false });
+  }
+
+  // One empty pass-through corridor, then the tiger room (which itself
+  // chains into the final/orb room) -- the fixed tail wired eagerly behind
+  // the designated room's one locked exit.
+  function attachSolutionChain(designatedRoom, side) {
+    const len = branchLength(side, designatedRoom.hub);
+    designatedRoom.floors["b_" + side] = branchRect(side, len, designatedRoom.hub);
+    const trigger = triggerFor(side, designatedRoom.hub, len);
+
+    const corridorId = newId();
+    const corridorEntrySide = OPPOSITE[side];
+    const corridorHub = makeHub(MAIN_HUB_SIZE);
+    const corridorEntryLen = branchLength(corridorEntrySide, corridorHub);
+    const corridor = {
+      id: corridorId, hub: corridorHub, floors: { hub: corridorHub }, exits: [],
+      torches: ambientLights(corridorHub), isSolutionCorridor: true,
+    };
+    corridor.floors["b_" + corridorEntrySide] = branchRect(corridorEntrySide, corridorEntryLen, corridorHub);
+    const corridorEntryTrigger = triggerFor(corridorEntrySide, corridorHub, corridorEntryLen);
+    const backToDesignatedSpawn = spawnFor(side, designatedRoom.hub, len);
+    corridor.exits.push({ side: corridorEntrySide, trigger: corridorEntryTrigger, toRoom: designatedRoom.id, toSpawn: backToDesignatedSpawn, toSide: side, locked: false });
+    rooms[corridorId] = corridor;
+
+    const corridorToSpawn = spawnFor(corridorEntrySide, corridorHub, corridorEntryLen);
+    designatedRoom.exits.push({ side, trigger, toRoom: corridorId, toSpawn: corridorToSpawn, toSide: corridorEntrySide, locked: true });
+
+    attachTigerRoom(corridor, side);
+  }
+
+  // Fully generates the room reached by crossing `entrySide` into it.
+  // `opts.lockDebtActive` (threaded through from game.js's state, same
+  // `ensureRoom(exit, opts)` convention as level 19's `wantsBoss`) is what
+  // makes friction locks possible once the player has left at least one
+  // room with a lock still sprung. `opts.parentRoomId` is the room the
+  // player is standing in RIGHT NOW, about to leave via this exit -- used
+  // to wire a genuine two-way connection (see the file-header comment on
+  // why this matters) rather than a one-way corridor that dead-ends the
+  // instant you look away from it.
   function generateRoom(entrySide, opts) {
     opts = opts || {};
     roomsGeneratedCount += 1;
     const id = newId();
     const hub = makeHub(MAIN_HUB_SIZE);
-    const room = { id, hub, floors: { hub }, exits: [], entrySide: entrySide || null, torches: diagonalTorches(hub) };
+    const room = { id, hub, floors: { hub }, exits: [], entrySide: entrySide || null };
     if (entrySide) {
       const len = branchLength(entrySide, hub);
       room.floors["b_" + entrySide] = branchRect(entrySide, len, hub);
+      if (opts.parentRoomId) {
+        const backSide = OPPOSITE[entrySide];
+        // The real parent's hub is geometrically identical to any other
+        // MAIN_HUB_SIZE hub (every room in this maze reuses the same
+        // local template centered at 450,325) -- same "independently
+        // re-derive it, both calls agree" trick attachTigerRoom's own
+        // quarterTrigger calculation already relies on -- so there's no
+        // need to look the real parent room object up just to compute
+        // where its own matching spawn point sits.
+        const parentHub = makeHub(MAIN_HUB_SIZE);
+        const parentLen = branchLength(backSide, parentHub);
+        const parentSpawn = spawnFor(backSide, parentHub, parentLen);
+        const backTrigger = triggerFor(entrySide, hub, len);
+        room.exits.push({ side: entrySide, trigger: backTrigger, toRoom: opts.parentRoomId, toSpawn: parentSpawn, toSide: backSide, locked: false });
+      }
     }
+    room.torches = roomsGeneratedCount === 1 ? diagonalTorches(hub) : ambientLights(hub);
     rooms[id] = room;
 
     const openSides = entrySide ? SIDES.filter((s) => s !== entrySide) : SIDES;
-    let forcedSide = null;
-    if (opts.forcePortal) forcedSide = randChoice(openSides);
 
-    openSides.forEach((s) => {
-      if (s === forcedSide) { attachForcedPortalDeadEnd(room, s); return; }
-      if (Math.random() < BRANCH_CONTINUE_CHANCE) attachPending(room, s);
-      else attachDeadEnd(room, s);
-    });
+    if (roomsGeneratedCount === LOCK_ROOM_INDEX && !solutionPlaced) {
+      solutionPlaced = true;
+      const shuffled = shuffledSides(openSides);
+      room.puzzleLockSide = shuffled[0]; // remembered even after `locked` itself flips false -- see game.js's re-arm-on-wrong-exit rule
+      attachSolutionChain(room, shuffled[0]);
+      shuffled.slice(1).forEach((s) => {
+        if (Math.random() < BRANCH_CONTINUE_CHANCE) attachPending(room, s);
+        else attachDeadEnd(room, s);
+      });
+    } else {
+      const continuingSides = [];
+      openSides.forEach((s) => {
+        if (Math.random() < BRANCH_CONTINUE_CHANCE) { attachPending(room, s); continuingSides.push(s); }
+        else attachDeadEnd(room, s);
+      });
+      if (opts.lockDebtActive && continuingSides.length && Math.random() < LOCK_DEBT_CHANCE) {
+        const s = randChoice(continuingSides);
+        const exit = room.exits.find((e) => e.side === s);
+        if (exit) exit.locked = true;
+      }
+    }
     return room;
   }
 
+  // Room 0: the start, a full 4-way hub, never lockable (roomsGeneratedCount
+  // is 1 here, well before LOCK_ROOM_INDEX, and lock debt can't exist yet).
   generateRoom(null, {});
 
   return {
-    stage: 0,
     rooms,
-    startRoomId: "s0r1",
+    startRoomId: "r1",
     start: { x: 450, y: 325 },
     playerR: 13,
+
     floorLitMain: FLOOR_LIT_MAIN,
     floorLitDead: FLOOR_LIT_DEAD,
     orbHaloColor: "rgba(120, 170, 255, 0.9)",
+    unlockHoldTime: UNLOCK_HOLD_TIME,
+    lockDebtChance: LOCK_DEBT_CHANCE,
+
+    // Called by game.js's checkExits() the instant the player crosses a
+    // `pending` exit's trigger -- opts.lockDebtActive is state.lockDebtActive
+    // at that moment, opts.parentRoomId is whichever room the player is
+    // leaving (state.roomId, still current at the moment of the call).
     ensureRoom(exit, opts) {
       if (exit.toRoom) return rooms[exit.toRoom];
       const room = generateRoom(exit.toSide, opts || {});
@@ -294,147 +430,4 @@ function buildStage0Maze() {
   };
 }
 
-// ============================================================================
-// Stages 1-4 — a fixed, eager, three-room-straight guided corridor. No
-// laziness needed: the whole thing is small and fully determined by the
-// stage number, so it's simplest to just build every room right away.
-// ============================================================================
-
-function buildGuidedStage(stageNum) {
-  const rooms = {};
-  let roomCounter = 0;
-  function newId() {
-    roomCounter += 1;
-    return "g" + stageNum + "r" + roomCounter;
-  }
-
-  // Rolled fresh per stage, independent of stageNum -- "after the first
-  // time through the portal, it'll be a random number of lights."
-  const lightCount = 1 + Math.floor(Math.random() * 4);
-  const direction = DIRECTION_FOR_LIGHT_COUNT[lightCount];
-
-  // A dead-end alcove holding a portal -- `isTrue` false for every wrong
-  // turn in every one of the three guided rooms (falling into ANY of them
-  // is exactly what "takes any other path... restarts the level from the
-  // beginning" means), true only for the one the third room's own correct
-  // exit leads to (stages 1-3 only -- stage 4 uses a real final room
-  // instead, see attachFinalRoom below).
-  function attachPortalDeadEnd(parentRoom, side, isTrue) {
-    const len = branchLength(side, parentRoom.hub);
-    parentRoom.floors["b_" + side] = branchRect(side, len, parentRoom.hub);
-    const trigger = triggerFor(side, parentRoom.hub, len);
-
-    const id = newId();
-    const hub = makeHub(DEAD_HUB_SIZE);
-    const backSide = OPPOSITE[side];
-    const backLen = branchLength(backSide, hub);
-    const deadRoom = {
-      id, hub, floors: { hub }, exits: [], isDeadEnd: true,
-      torches: [], // deliberately unlit -- every portal alcove reads as "this is different," true or false alike
-      trapType: "portal", portalTrue: isTrue,
-    };
-    deadRoom.floors["b_" + backSide] = branchRect(backSide, backLen, hub);
-    const backTrigger = triggerFor(backSide, hub, backLen);
-    const backSpawn = spawnFor(side, parentRoom.hub, len);
-    deadRoom.exits.push({ side: backSide, trigger: backTrigger, toRoom: parentRoom.id, toSpawn: backSpawn, toSide: side });
-    rooms[id] = deadRoom;
-
-    const toSpawn = spawnFor(backSide, hub, backLen);
-    parentRoom.exits.push({ side, trigger, toRoom: id, toSpawn, toSide: backSide });
-  }
-
-  // Stage 4 only: the third room's correct exit leads here instead of a
-  // portal -- a real, ordinary escape-orb room, same shape every other
-  // level's finalRoom already uses. Unlit, same as every other non-first
-  // room on the path.
-  function attachFinalRoom(parentRoom, side) {
-    const len = branchLength(side, parentRoom.hub);
-    parentRoom.floors["b_" + side] = branchRect(side, len, parentRoom.hub);
-    const trigger = triggerFor(side, parentRoom.hub, len);
-
-    const id = newId();
-    const hub = makeHub(MAIN_HUB_SIZE);
-    const entrySide = OPPOSITE[side];
-    const entryLen = branchLength(entrySide, hub);
-    const room = { id, hub, floors: { hub }, exits: [], isFinalRoom: true, torches: [] };
-    room.floors["b_" + entrySide] = branchRect(entrySide, entryLen, hub);
-    const entryTrigger = triggerFor(entrySide, hub, entryLen);
-    const backSpawn = spawnFor(side, parentRoom.hub, len);
-    room.exits.push({ side: entrySide, trigger: entryTrigger, toRoom: parentRoom.id, toSpawn: backSpawn, toSide: side });
-
-    const farLen = branchLength(side, hub);
-    room.floors["b_" + side] = branchRect(side, farLen, hub);
-    const orbSpawn = spawnFor(side, hub, farLen);
-    room.escapeOrb = { x: orbSpawn.x, y: orbSpawn.y, r: 26 };
-
-    rooms[id] = room;
-    const toSpawn = spawnFor(entrySide, hub, entryLen);
-    parentRoom.exits.push({ side, trigger, toRoom: id, toSpawn, toSide: entrySide });
-  }
-
-  // A guided hub room: `entrySide` null only for the very first (the
-  // stage's own recenter/start point). Every non-entry, non-correct side
-  // is a false-portal dead end; the correct side either continues the
-  // straight line (roomA -> roomB -> roomC) or terminates the stage.
-  // `lit` is true only for roomA -- "subsequent rooms on this path will
-  // have no lights."
-  function makeGuidedRoom(entrySide, lit) {
-    const id = newId();
-    const hub = makeHub(MAIN_HUB_SIZE);
-    const room = { id, hub, floors: { hub }, exits: [], torches: lit ? cornerLights(hub, lightCount) : [] };
-    if (entrySide) {
-      const len = branchLength(entrySide, hub);
-      room.floors["b_" + entrySide] = branchRect(entrySide, len, hub);
-    }
-    rooms[id] = room;
-    return room;
-  }
-
-  const roomA = makeGuidedRoom(null, true);
-  SIDES.filter((s) => s !== direction).forEach((s) => attachPortalDeadEnd(roomA, s, false));
-
-  // roomA's correct exit connects straight to roomB (built manually here,
-  // not via attachPortalDeadEnd/attachFinalRoom, since it's a real
-  // continuing hub, not a terminal alcove). Every room this reaches is
-  // unlit -- only roomA itself ever carries the light hint.
-  function connectStraight(parentRoom) {
-    const len = branchLength(direction, parentRoom.hub);
-    parentRoom.floors["b_" + direction] = branchRect(direction, len, parentRoom.hub);
-    const trigger = triggerFor(direction, parentRoom.hub, len);
-    const entrySide = OPPOSITE[direction];
-    const child = makeGuidedRoom(entrySide, false);
-    const backSpawn = spawnFor(direction, parentRoom.hub, len);
-    const childEntryLen = branchLength(entrySide, child.hub);
-    const toSpawn = spawnFor(entrySide, child.hub, childEntryLen);
-    parentRoom.exits.push({ side: direction, trigger, toRoom: child.id, toSpawn, toSide: entrySide });
-    const childEntryTrigger = triggerFor(entrySide, child.hub, childEntryLen);
-    child.exits.push({ side: entrySide, trigger: childEntryTrigger, toRoom: parentRoom.id, toSpawn: backSpawn, toSide: direction });
-    return child;
-  }
-
-  const roomB = connectStraight(roomA);
-  SIDES.filter((s) => s !== direction && s !== OPPOSITE[direction]).forEach((s) => attachPortalDeadEnd(roomB, s, false));
-
-  const roomC = connectStraight(roomB);
-  SIDES.filter((s) => s !== direction && s !== OPPOSITE[direction]).forEach((s) => attachPortalDeadEnd(roomC, s, false));
-
-  if (stageNum < 4) attachPortalDeadEnd(roomC, direction, true);
-  else attachFinalRoom(roomC, direction);
-
-  return {
-    stage: stageNum,
-    rooms,
-    startRoomId: roomA.id,
-    start: { x: 450, y: 325 },
-    playerR: 13,
-    floorLitMain: FLOOR_LIT_MAIN,
-    floorLitDead: FLOOR_LIT_DEAD,
-    orbHaloColor: "rgba(120, 170, 255, 0.9)",
-  };
-}
-
-function buildMazeForStage(stage) {
-  return stage === 0 ? buildStage0Maze() : buildGuidedStage(stage);
-}
-
-let MAZE = buildMazeForStage(0);
+let MAZE = buildMaze();
