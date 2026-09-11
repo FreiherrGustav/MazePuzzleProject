@@ -4,120 +4,184 @@
 // Constants
 // ============================================================================
 
-const CANVAS_W = 900, CANVAS_H = 650;
 const PLAYER_R = MAZE.playerR;
 const MAX_SPEED = 230;
 const FOG_RADIUS = 130;
+const PRISM_RADIUS = 16; // small enough that the 130px-wide hub leaves real clearance to walk around it
 
-const FLOOR_LIT = "#2c3049";
-const TORCH_COLOR = { r: 255, g: 140, b: 60 };
-
-const FALL_DURATION = 1.1;
-const PULSE_DURATION = 0.7; // room 3's lever->statue travel time, same as the original single-room version
-
-// Vertical affirm/deny axis (rooms 1-2). Idle is a visible-but-relaxed
-// tilt (not dead vertical) so it never gets confused with a firm "deny"
-// once queried; affirm is a full flip to point straight up.
-const ARM_IDLE_TILT = -0.35;
-const ARM_DENY = 0;
-const ARM_AFFIRM = Math.PI;
-
-const statueImg = new Image();
-statueImg.src = "statue.png";
-const swordImg = new Image();
-swordImg.src = "sword.png";
-const STATUE_DRAW_W = 64;
-const STATUE_BASE_Y = 36;
-const SWORD_CROP_TOP_Y = 178;
-const SWORD_SCALE_BOOST = 1.5;
+const MAX_HOPS = 20; // safety cap against a beam bouncing between two rooms forever
+// OPPOSITE is declared once in maze-data.js (which loads first) and reused here.
 
 // ============================================================================
-// Room 1 — self, verified. One statue, one fixed nature rolled once: is
-// this room's single door (the only path there is) actually reported
-// truthfully? Ground truth is always "yes, this is correct" (it's the
-// only door), so `answer` reduces to `room1Truthful` directly.
+// Room graph plumbing — identical to every other level in this project.
 // ============================================================================
-const room1Truthful = Math.random() < 0.5;
 
-// ============================================================================
-// Room 2 — self vs other, contrast. Two statues, opposite natures (one
-// true, one false, which is which rolled once), and a real correct door.
-//
-// Self+Door on statue X reports X's own opinion, filtered by X's own
-// nature: natureX ? (door===correct) : !(door===correct). Since natureA
-// and natureB are always opposite, Self+SAME-door on both statues always
-// produces opposite answers regardless of what the correct door actually
-// is — provably contradictory, not solvable from Self alone no matter
-// how many times or which door it's tried on.
-//
-// Other+Door on statue X reports what Y (the OTHER statue) would say,
-// filtered through X's OWN nature — the classic riddle's indirection.
-// Working through both cases (X truthful/Y lying, X lying/Y truthful)
-// always lands on !(door===correct): Other is a guaranteed, invertible
-// liar regardless of which statue answers or which door is asked about.
-// ============================================================================
-const room2NatureA = Math.random() < 0.5;
-const room2NatureB = !room2NatureA;
-const room2CorrectDoor = Math.random() < 0.5 ? "A" : "B";
+function currentRoom() { return MAZE.rooms[state.roomId]; }
+function currentFloors() { return currentRoom().floors; }
+function floorList() { return Object.values(currentFloors()); }
 
-function room2Opinion(nature, door) {
-  const truth = door === room2CorrectDoor;
-  return nature ? truth : !truth;
-}
-function room2Query(statueKey, who, door) {
-  const nature = statueKey === "A" ? room2NatureA : room2NatureB;
-  if (who === "self") return room2Opinion(nature, door);
-  const otherNature = statueKey === "A" ? room2NatureB : room2NatureA;
-  const otherOpinion = room2Opinion(otherNature, door);
-  return nature ? otherOpinion : !otherOpinion;
+function crossedTrigger(pos, side, triggerValue) {
+  if (side === "N") return pos.y <= triggerValue;
+  if (side === "S") return pos.y >= triggerValue;
+  if (side === "E") return pos.x >= triggerValue;
+  return pos.x <= triggerValue; // W
 }
 
-// ============================================================================
-// Room 3 — final chamber. The original single-room version's own wiring,
-// untouched: whichever statue answers (always the OTHER one from
-// whichever altar the query was deposited at), its arm always ends up
-// pointing at trapDoor, regardless of which statue is which — see the
-// original file's own comment block (preserved in spirit) for the full
-// classic-riddle proof. Rolled once, same as room 1/2's facts above.
-// ============================================================================
-const correctDoor = Math.random() < 0.5 ? "A" : "B";
-const trapDoor = correctDoor === "A" ? "B" : "A";
-
-function otherOf(door) { return door === "A" ? "B" : "A"; }
-
-const ESCAPE_ORB = { x: MAZE.doorX[correctDoor], y: MAZE.orbY };
-
-function buildPulsePath(from, to) {
-  const room = MAZE.rooms.room3;
-  const leverFrom = room.altars[from];
-  const leverTo = room.altars[to];
-  const statueTo = room.statues[to];
-  return [
-    { x: leverFrom.x, y: leverFrom.y },
-    { x: leverFrom.x, y: MAZE.pipeDepthY },
-    { x: leverTo.x, y: MAZE.pipeDepthY },
-    { x: statueTo.x, y: statueTo.y },
-  ];
-}
-
-function pathLength(path) {
-  let len = 0;
-  for (let i = 1; i < path.length; i++) len += Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
-  return len;
-}
-
-function pointAlongPath(path, t) {
-  const total = pathLength(path);
-  let target = total * Math.max(0, Math.min(1, t));
-  for (let i = 1; i < path.length; i++) {
-    const segLen = Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
-    if (target <= segLen || i === path.length - 1) {
-      const segT = segLen > 0 ? Math.min(1, target / segLen) : 0;
-      return { x: path[i - 1].x + (path[i].x - path[i - 1].x) * segT, y: path[i - 1].y + (path[i].y - path[i - 1].y) * segT };
+function checkExits() {
+  const room = currentRoom();
+  for (const exit of room.exits) {
+    if (crossedTrigger(state.player, exit.side, exit.trigger)) {
+      state.roomId = exit.toRoom;
+      state.player.x = exit.toSpawn.x;
+      state.player.y = exit.toSpawn.y;
+      return exit;
     }
-    target -= segLen;
   }
-  return path[path.length - 1];
+  return null;
+}
+
+// ============================================================================
+// The beam relay — a lookup-table redirect, not literal optics, now hopping
+// across ROOMS rather than staying inside one. Every beam-relevant object
+// (`room.beamObject`) sits at its own room's hub center (450,325); the
+// relay walks the exact same room graph the player does, via each room's
+// own `exits` array, redirecting at each prism exactly like the original
+// single-room version's local raycast did — just one room-hop at a time.
+// ============================================================================
+
+const DIR_ORDER = ["N", "E", "S", "W"]; // clockwise compass order
+const DIR_INDEX = { N: 0, E: 1, S: 2, W: 3 };
+
+// A prism's own state is a plain clockwise ROTATION, applied identically to
+// whatever direction the light currently entering it happens to be
+// traveling. This is "the same logic" the whole light system shares: blue
+// and a lit crystal's own light both pass through the exact same formula,
+// with the exact same `state.prisms[id]` step count -- they just naturally
+// come out different sides if they arrive from different sides. It is
+// deliberately NOT a physically-reversible mirror reflection: a crystal's
+// own light retracing its way back through the prism that lit it can, and
+// often will, come out somewhere that does NOT lead back to the main
+// chain (see traceLiveCrystalBeam below) -- that's expected, not a bug.
+function rotateCW(dir, steps) { return DIR_ORDER[(DIR_INDEX[dir] + steps) % 4]; }
+function prismExitSide(id, entryDir) { return rotateCW(entryDir, state.prisms[id]); }
+
+// Generalized beam walk -- hops room-to-room via each room's own `exits`
+// array, redirecting at every prism via `prismExitSide` above, starting
+// from an arbitrary room and initial travel direction. `simulateBeam()`
+// (the forward trace from room1's fixed emitter) and each lit crystal's own
+// LIVE light (see `traceLiveCrystalBeam`) are both just this walk with a
+// different starting point.
+function traceBeamFrom(startRoomId, startDir, opts) {
+  opts = opts || {};
+  const hops = [];
+  let roomId = startRoomId;
+  let dir = startDir;
+
+  for (let i = 0; i < MAX_HOPS; i++) {
+    const room = MAZE.rooms[roomId];
+    // The starting room's own object is never treated as a live redirector
+    // -- it only ever sets the INITIAL direction above (room1's emitter
+    // always fires north; a crystal always starts back out the one real
+    // exit it was reached through).
+    const obj = i === 0 ? null : room.beamObject;
+    const entryDirForHop = i === 0 ? null : dir;
+    let exitSide = dir;
+    let hitObject = null;
+
+    if (obj) {
+      if (obj.type === "prism") {
+        exitSide = prismExitSide(obj.id, dir);
+        hitObject = "prism";
+      } else if (obj.type === "crystal") {
+        hitObject = "crystal";
+        hops.push({ roomId, entryDir: entryDirForHop, exitSide: null, hitObject, objId: obj.id });
+        if (opts.latchCrystals && !state.crystals[obj.id]) {
+          state.crystals[obj.id] = true; // sticky -- never un-set
+          SFX.secondaryLightActivated();
+        }
+        return { hops, reachedReceiver: false };
+      } else if (obj.type === "receiver") {
+        hops.push({ roomId, entryDir: entryDirForHop, exitSide: null, hitObject: "receiver" });
+        return { hops, reachedReceiver: true };
+      }
+    }
+
+    const exit = room.exits.find((e) => e.side === exitSide);
+    if (!exit) {
+      hops.push({ roomId, entryDir: entryDirForHop, exitSide, hitObject, terminatedAtWall: true });
+      return { hops, reachedReceiver: false };
+    }
+    hops.push({ roomId, entryDir: entryDirForHop, exitSide, hitObject });
+    roomId = exit.toRoom;
+    dir = exitSide;
+  }
+  return { hops, reachedReceiver: false }; // safety cap hit -- treat as unsolved
+}
+
+// Recomputed fresh from scratch every single frame, regardless of which
+// room the player is currently standing in — never incremental, never
+// cached across a bump. Starts at room1's own fixed emitter; this is the
+// one trace allowed to actually LATCH a crystal (see `state.crystals`
+// write in `traceBeamFrom`, the one deliberately STICKY exception to
+// "live every frame" -- once true, a crystal counts forever, no matter
+// what its own feeder prism does afterward).
+function simulateBeam() {
+  const dir = MAZE.rooms.room1.beamObject.dir; // the emitter's fixed direction, read once
+  const result = traceBeamFrom("room1", dir, { latchCrystals: true });
+  return { hops: result.hops, reachedReceiverLive: result.reachedReceiver };
+}
+
+// A lit crystal's own LIVE light -- re-walked every frame from the crystal's
+// own room, out through its one real exit, redirected by whatever its
+// feeder prism(s) currently read. NOT sticky, NOT frozen: bump a prism and
+// this display updates immediately, same frame, exactly like the "when the
+// prism is bumped, the same should happen to the red light" behavior asks
+// for. Once lit, a crystal's own COUNTING toward the solution
+// (`state.crystals`) latches permanently and can never un-set -- but
+// whether the puzzle is currently SOLVED is a different question this
+// trace's own live result now directly gates (see allThreeMerged/isSolved
+// below): the two crystals staying "unlockable forever" once triggered is
+// not the same thing as the vault actually opening, which needs all three
+// lights genuinely converging at once. Only ever run while the crystal is
+// actually lit; returns null otherwise (nothing to draw, nothing to check).
+function traceLiveCrystalBeam(crystalId, startRoomId) {
+  if (!state.crystals[crystalId]) return null;
+  return traceBeamFrom(startRoomId, "N", {});
+}
+
+// Whether a crystal's own live light is CURRENTLY passing through room2 --
+// the center prism -- at all, regardless of what happens to it afterward.
+function reachesCenterPrism(live) {
+  return !!(live && live.hops.some((h) => h.roomId === "room2"));
+}
+
+// The actual win condition: NOT just "both crystals have been triggered at
+// some point" -- red, green, AND blue all have to be GENUINELY, LIVE,
+// simultaneously focused on the center prism right now. Blue's own
+// requirement (`reachedReceiverLive`) already implies it passes through
+// room2 -- it's the only way there -- so it's checked directly; each
+// crystal's own light only needs to be CURRENTLY reaching room2, not all
+// the way to the receiver (a rotation-based redirect can never send three
+// different entry directions to the same one exit -- see the header
+// comment on `rotateCW` -- so "all three reach the receiver together" is
+// architecturally impossible; "all three are focused on this one shared
+// prism at once" is the real, achievable version of that same idea, and
+// is exactly the literal ask: solved when all three lights are focused on
+// the center prism, not solved by triggering both crystals once and then
+// separately pointing blue home). A crystal that lit earlier and then had
+// its own feeder prism wandered away doesn't count anymore -- it still
+// shows as permanently "unlockable" (state.crystals stays true, the
+// crystal itself stays lit, per "once activated, stay activated"), but
+// the puzzle itself isn't solved again until that light is actually
+// re-aimed back onto this prism alongside the other two.
+function allThreeMerged() {
+  return state.beam.reachedReceiverLive
+    && reachesCenterPrism(state.rightLive)
+    && reachesCenterPrism(state.leftLive);
+}
+
+function isSolved() {
+  return allThreeMerged();
 }
 
 // ============================================================================
@@ -125,111 +189,40 @@ function pointAlongPath(path, t) {
 // ============================================================================
 
 const state = {
-  // playing -> falling -> playing (room 3 only: wrong door or wrong commit, respawn IN room 3)
-  // playing -> won (room 3's correct door)
-  phase: "playing",
-  roomId: "room1",
+  phase: "playing", // playing -> won
   player: { x: MAZE.start.x, y: MAZE.start.y },
-
-  // What the player is currently carrying -- cleared on every room
-  // transition and on resetToStart(), since a token only ever makes
-  // sense within the room it was picked up in.
-  carriedWho: null,   // null | "self" | "other"
-  carriedDoor: null,  // null | "SOLO" | "A" | "B"
-  touchingAltar: {},
-  touchingCommit: {},
-
-  fallTimer: 0,
-
-  room1: {
-    queried: false,
-    answer: null,   // null | true (affirm) | false (deny)
-    bounced: false, // the one-time harmless "no" bounce, already used this life?
-  },
-
-  // answerA/answerB persist across a retry (there's no failure state in
-  // room 2 that would need them to reset) -- same "learned knowledge
-  // sticks" convention as levels 12/13/15's button roles.
-  room2: {
-    sealedA: false, sealedB: false,
-    answerA: null, answerB: null, // null | true | false
-  },
-
-  room3: {
-    sealedA: false, sealedB: false,
-    armA: null, armB: null, // null | "A" | "B" -- which door that statue's arm names, once queried
-    pulses: [],
-    committed: null,   // null | "A" | "B" -- transient, resets on a fall retry
-    sealedDoor: null,  // null | "A" | "B" -- transient, resets on a fall retry
-  },
+  roomId: MAZE.startRoomId,
+  prisms: { A: 0, R: 0, L: 0 }, // each 0..3 -- the only thing a bump ever changes
+  prismTouching: { A: false, R: false, L: false }, // edge-trigger tracking, one bump per contact
+  crystals: { right: false, left: false }, // sticky -- once true, never false again, and NEVER re-checked against anything -- this is the ONLY thing that has to "stay activated"
+  rightLive: null, leftLive: null, // NOT sticky -- each lit crystal's own live re-emitted light, recomputed every frame off the CURRENT prism states (see traceLiveCrystalBeam)
+  vaultOpen: false, // sticky -- room4's own N exit + escapeRoom connection, latched once
+  beam: { hops: [], reachedReceiverLive: false },
+  wasMerged: false, // edge-trigger for the "all three colors just converged" sound cue
 };
-
-function transitionTo(roomId) {
-  state.roomId = roomId;
-  state.player.x = MAZE.start.x;
-  state.player.y = MAZE.start.y;
-  state.carriedWho = null;
-  state.carriedDoor = null;
-  state.touchingAltar = {};
-  state.touchingCommit = {};
-}
-
-function resetToStart() {
-  state.player.x = MAZE.start.x;
-  state.player.y = MAZE.start.y;
-  state.phase = "playing";
-  state.fallTimer = 0;
-  state.carriedWho = null;
-  state.carriedDoor = null;
-  state.touchingAltar = {};
-  state.touchingCommit = {};
-  // Room 3's commit/seal is the only transient failure state in the
-  // level -- a fresh attempt should find both doors open again. Every
-  // statue's own sealed/armed state (here and in rooms 1-2) is
-  // session-persistent and deliberately NOT touched.
-  state.room3.committed = null;
-  state.room3.sealedDoor = null;
-}
+state.beam = simulateBeam();
 
 // ============================================================================
-// Input — via shared Engine.
+// Input — via shared Engine. This room deliberately does NOT use
+// Engine.initInteract() (Q/E) -- bump-triggering is a different
+// interaction style on purpose, for variety from the dial rooms.
 // ============================================================================
 
 const input = Engine.initInput();
 
-function unlockAudio() { SFX.start(); Music.start(); Engine.initIdleVoice("../Sounds/"); }
+function unlockAudio() {
+  SFX.start();
+  Music.start();
+  Engine.initIdleVoice("../Sounds/");
+}
 window.addEventListener("pointerdown", unlockAudio, { once: true });
 window.addEventListener("keydown", unlockAudio, { once: true });
 
 Engine.wireWinButtons();
 
 // ============================================================================
-// Floors — current room's rects, minus room 3's sealed door once committed.
-// ============================================================================
-
-function currentFloorList() {
-  const room = MAZE.rooms[state.roomId];
-  const sealedFloorKey = state.roomId === "room3" && state.room3.sealedDoor
-    ? (state.room3.sealedDoor === "A" ? "doorA" : "doorB")
-    : null;
-  const list = [];
-  for (const key in room.floors) {
-    if (key === sealedFloorKey) continue;
-    list.push(room.floors[key]);
-  }
-  return list;
-}
-
-// ============================================================================
 // Outcomes
 // ============================================================================
-
-function triggerFall() {
-  state.phase = "falling";
-  state.fallTimer = 0;
-  SFX.fallWhistle();
-  Engine.playFallScream();
-}
 
 function triggerWin() {
   state.phase = "won";
@@ -238,172 +231,48 @@ function triggerWin() {
   document.getElementById("winPanel").classList.remove("hidden");
 }
 
-// ============================================================================
-// Statues -- solid obstacles in every room.
-// ============================================================================
-
-function resolveStatueObstacles(x, y, room) {
-  for (const key in room.statues) {
-    const s = room.statues[key];
-    const dx = x - s.x, dy = y - s.y;
-    const dist = Math.hypot(dx, dy);
-    const minDist = MAZE.statueCollideR + PLAYER_R;
-    if (dist < minDist) {
-      if (dist < 0.01) { x = s.x; y = s.y - minDist; }
-      else { const push = minDist / dist; x = s.x + dx * push; y = s.y + dy * push; }
-    }
-  }
-  return { x, y };
+// The "even stronger light" moment -- reuses `connectRooms` (the exact same
+// `connect()` maze-data.js already uses for every other corridor in this
+// level) to wire room4's own N side to the escape room for real, the
+// instant all three inputs are simultaneously true. Latches permanently
+// (the early-return guard), so it can never be called twice and never
+// un-does itself even though the "live" S-input could later go dark again
+// if the player wandered back and disturbed prism A -- the vault, once
+// blown open, stays open.
+function openVault() {
+  if (state.vaultOpen) return;
+  state.vaultOpen = true;
+  MAZE.connectRooms("room4", "N", "escapeRoom", "S");
+  SFX.reveal();
 }
 
 // ============================================================================
-// Token pickups -- idempotent, no edge-triggering needed (just "you're now
-// carrying this").
+// Prism bumps — same solid-body-plus-edge-trigger shape as
+// shared/minotaur.js's own resolveSolid: `touching && !wasTouching` fires
+// the state change exactly once per discrete contact. Whichever prism (if
+// any) lives in the player's CURRENT room is the only one this can ever
+// touch -- the other two are simply elsewhere.
 // ============================================================================
 
-function checkTokenPickups() {
-  const room = MAZE.rooms[state.roomId];
-  for (const key in room.whoTokens) {
-    const t = room.whoTokens[key];
-    if (Math.hypot(state.player.x - t.x, state.player.y - t.y) < t.r && state.carriedWho !== key) {
-      state.carriedWho = key;
-      SFX.pickupChime();
-    }
+function resolvePrismBump(x, y) {
+  const room = currentRoom();
+  if (!room.beamObject || room.beamObject.type !== "prism") return { x, y };
+  const id = room.beamObject.id;
+  const cx = 450, cy = 325;
+  const dx = x - cx, dy = y - cy;
+  const dist = Math.hypot(dx, dy);
+  const minDist = PRISM_RADIUS + PLAYER_R;
+  let outX = x, outY = y;
+  const touching = dist < minDist;
+  if (touching) {
+    if (dist < 0.01) { outX = cx; outY = cy - minDist; }
+    else { const push = minDist / dist; outX = cx + dx * push; outY = cy + dy * push; }
   }
-  for (const key in room.doorTokens) {
-    const t = room.doorTokens[key];
-    if (Math.hypot(state.player.x - t.x, state.player.y - t.y) < t.r && state.carriedDoor !== key) {
-      state.carriedDoor = key;
-      SFX.pickupChime();
-    }
+  if (touching && !state.prismTouching[id]) {
+    state.prisms[id] = (state.prisms[id] + 1) % 4;
   }
-}
-
-// ============================================================================
-// Altars -- deposit both tokens to fire one query. Edge-triggered per
-// altar per room so standing in the zone doesn't refire every frame.
-// ============================================================================
-
-function fireAltar(statueKey) {
-  if (state.roomId === "room1") {
-    if (state.room1.queried) { SFX.leverJammed(); return; }
-    state.room1.queried = true;
-    state.room1.answer = room1Truthful;
-    SFX.armSwing(state.room1.answer);
-  } else if (state.roomId === "room2") {
-    const sealedKey = statueKey === "A" ? "sealedA" : "sealedB";
-    const answerKey = statueKey === "A" ? "answerA" : "answerB";
-    if (state.room2[sealedKey]) { SFX.leverJammed(); return; }
-    state.room2[sealedKey] = true;
-    const answer = room2Query(statueKey, state.carriedWho, state.carriedDoor);
-    state.room2[answerKey] = answer;
-    SFX.armSwing(answer);
-  } else if (state.roomId === "room3") {
-    if (state.carriedWho !== "other") { SFX.leverJammed(); return; } // must ask what the OTHER would say
-    const sealedKey = statueKey === "A" ? "sealedA" : "sealedB";
-    if (state.room3[sealedKey]) { SFX.leverJammed(); return; }
-    state.room3[sealedKey] = true;
-    SFX.leverPull();
-    const other = otherOf(statueKey);
-    state.room3.pulses.push({ to: other, path: buildPulsePath(statueKey, other), progress: 0 });
-  }
-}
-
-function checkAltars() {
-  const room = MAZE.rooms[state.roomId];
-  for (const key in room.altars) {
-    const a = room.altars[key];
-    const touching = Math.hypot(state.player.x - a.x, state.player.y - a.y) < a.r;
-    if (touching && !state.touchingAltar[key] && state.carriedWho && state.carriedDoor) {
-      fireAltar(key);
-    }
-    state.touchingAltar[key] = touching;
-  }
-}
-
-// ============================================================================
-// Room 3 -- pulse travel + commit levers.
-// ============================================================================
-
-function updateRoom3Pulses(dt) {
-  for (let i = state.room3.pulses.length - 1; i >= 0; i--) {
-    const p = state.room3.pulses[i];
-    p.progress += dt / PULSE_DURATION;
-    if (p.progress >= 1) {
-      if (p.to === "A") state.room3.armA = trapDoor; else state.room3.armB = trapDoor;
-      SFX.armSwing();
-      state.room3.pulses.splice(i, 1);
-    }
-  }
-}
-
-function commitTo(door) {
-  if (state.room3.committed) { SFX.leverJammed(); return; }
-  state.room3.committed = door;
-  state.room3.sealedDoor = otherOf(door);
-  SFX.commitClunk();
-  SFX.sealClang();
-  if (door !== correctDoor) { triggerFall(); return; }
-}
-
-function checkCommitLevers() {
-  const room = MAZE.rooms.room3;
-  for (const key in room.commitLevers) {
-    const c = room.commitLevers[key];
-    const touching = Math.hypot(state.player.x - c.x, state.player.y - c.y) < c.r;
-    if (touching && !state.touchingCommit[key]) commitTo(key);
-    state.touchingCommit[key] = touching;
-  }
-}
-
-// ============================================================================
-// Room exits.
-// ============================================================================
-
-function checkRoomExit() {
-  const p = state.player;
-
-  if (state.roomId === "room1") {
-    const doorX = MAZE.doorX.SOLO;
-    if (Math.abs(p.x - doorX) < 35 && p.y <= MAZE.orbY) {
-      if (state.room1.queried && state.room1.answer === false && !state.room1.bounced) {
-        state.room1.bounced = true;
-        SFX.bounceThud();
-        p.y = MAZE.orbY + 40; // gentle knockback south, not a reset -- harmless, reversible
-        return;
-      }
-      transitionTo("room2");
-    }
-    return;
-  }
-
-  if (state.roomId === "room2") {
-    for (const key of ["A", "B"]) {
-      const doorX = MAZE.doorX[key];
-      if (Math.abs(p.x - doorX) < 35 && p.y <= MAZE.orbY) {
-        if (key === room2CorrectDoor) { transitionTo("room3"); return; }
-        SFX.bounceThud();
-        p.x = MAZE.start.x; p.y = MAZE.start.y; // recoverable -- back to room 2's own spawn, no fail state
-        return;
-      }
-    }
-    return;
-  }
-
-  if (state.roomId === "room3") {
-    // Fallback: wandering straight into trapDoor's branch without ever
-    // committing still gives way, same trigger the original single-room
-    // version used.
-    const trapX = MAZE.doorX[trapDoor];
-    if (state.room3.sealedDoor !== trapDoor && Math.abs(p.x - trapX) < 35 && p.y <= MAZE.trapTriggerY) {
-      triggerFall();
-      return;
-    }
-    const correctX = MAZE.doorX[correctDoor];
-    if (Math.abs(p.x - correctX) < 35 && p.y <= MAZE.orbY) {
-      triggerWin();
-    }
-  }
+  state.prismTouching[id] = touching;
+  return { x: outX, y: outY };
 }
 
 // ============================================================================
@@ -413,29 +282,38 @@ function checkRoomExit() {
 function update(dt) {
   if (state.phase === "won") return;
 
-  if (state.phase === "falling") {
-    state.fallTimer += dt;
-    if (state.fallTimer >= FALL_DURATION) resetToStart();
-    return;
-  }
-
-  const room = MAZE.rooms[state.roomId];
+  const floors = floorList();
   const useVec = input.getMoveVec();
   const desiredX = state.player.x + useVec.x * MAX_SPEED * dt;
   const desiredY = state.player.y + useVec.y * MAX_SPEED * dt;
-  const resolved = Engine.resolveFloor(desiredX, desiredY, currentFloorList(), PLAYER_R);
-  const unstuck = resolveStatueObstacles(resolved.x, resolved.y, room);
-  state.player.x = unstuck.x; state.player.y = unstuck.y;
+  const resolved = Engine.resolveFloor(desiredX, desiredY, floors, PLAYER_R);
+  state.player.x = resolved.x; state.player.y = resolved.y;
 
-  checkTokenPickups();
-  checkAltars();
-  if (state.roomId === "room3") {
-    updateRoom3Pulses(dt);
-    checkCommitLevers();
+  const pushed = resolvePrismBump(state.player.x, state.player.y);
+  state.player.x = pushed.x; state.player.y = pushed.y;
+
+  // Recomputed every frame, from scratch, off the CURRENT prism states --
+  // this is what may newly latch a crystal (state.crystals) the instant
+  // its chain is correct.
+  state.beam = simulateBeam();
+  state.rightLive = traceLiveCrystalBeam("right", "crystalRight");
+  state.leftLive = traceLiveCrystalBeam("left", "crystalLeft");
+
+  const merged = allThreeMerged();
+  if (merged && !state.wasMerged) SFX.crystalsJoined();
+  state.wasMerged = merged;
+
+  if (isSolved()) openVault();
+
+  const exit = checkExits();
+  if (exit) return;
+
+  const room = currentRoom();
+  if (room.isEscapeRoom) {
+    const orb = room.escapeOrb;
+    const d = Math.hypot(state.player.x - orb.x, state.player.y - orb.y);
+    if (d < orb.r) { triggerWin(); return; }
   }
-  if (state.phase !== "playing") return; // a commit this frame may have already triggered a fall
-
-  checkRoomExit();
 }
 
 // ============================================================================
@@ -446,233 +324,253 @@ const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
 
 function drawFloors() {
-  const room = MAZE.rooms[state.roomId];
-  Engine.drawFloors(ctx, room.floors, { hiddenKeys: [], litColor: FLOOR_LIT });
+  Engine.drawFloors(ctx, currentFloors(), { hiddenKeys: currentRoom().hiddenKeys || [], litColor: MAZE.floorLitMain });
 }
-
 function drawTorches() {
-  Engine.drawTorches(ctx, MAZE.torches, { color: TORCH_COLOR });
+  Engine.drawTorches(ctx, currentRoom().torches || [], { color: MAZE.torchColor });
 }
 
-function drawPipe() {
-  if (state.roomId !== "room3") return;
-  const room = MAZE.rooms.room3;
+// The two crystal chains are colored distinctly from each other and from
+// the main chain (which stays the original blue) specifically so a player
+// standing somewhere multiple beams overlap -- room2, the final room -- can
+// still tell at a glance which light is which, rather than everything
+// blurring into one indistinguishable blue tangle.
+const BEAM_COLOR = { main: "150,220,255", right: "255,107,94", left: "99,232,138" };
+const EMITTER_COLOR = "255,226,122"; // the generator's own dot stays its original warm yellow -- it isn't part of either crystal chain
+
+// A small glowing dot -- shared by the emitter and the crystals, which are
+// deliberately visually IDENTICAL in FORM (a crystal, once lit, becomes its
+// own permanent light source, exactly like the generator that started it
+// all) and just as deliberately distinct from the diamond-shaped prisms,
+// which merely redirect light rather than producing it. Color still tells
+// them apart: the emitter is always warm yellow; each crystal takes on its
+// own chain's color once lit.
+function drawGlowDot(cx, cy, r, lit, rgb) {
+  const color = rgb || EMITTER_COLOR;
   ctx.save();
-  ctx.strokeStyle = "rgba(120,110,90,0.35)";
-  ctx.lineWidth = 6;
-  ctx.setLineDash([4, 6]);
+  ctx.fillStyle = lit ? `rgb(${color})` : "#4a4a4a";
+  if (lit) { ctx.shadowColor = `rgba(${color},0.85)`; ctx.shadowBlur = 16; }
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+function drawEmitter() {
+  const room = currentRoom();
+  if (!room.beamObject || room.beamObject.type !== "emitter") return;
+  drawGlowDot(450, 325, 12, true); // always lit -- the one fixed, unconditional light source
+}
+
+// A plain diamond, built from explicit points -- never a rotated shape,
+// matching "no rotation of any rendered geometry" -- reused for prisms,
+// crystals, and the final receiver alike, distinguished only by fill/glow.
+function drawDiamond(cx, cy, r, lit, fillLit, fillDim, strokeLit, strokeDim) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  if (lit) { ctx.shadowColor = strokeLit; ctx.shadowBlur = 20; }
+  ctx.fillStyle = lit ? fillLit : fillDim;
+  ctx.strokeStyle = lit ? strokeLit : strokeDim;
+  ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(room.altars.A.x, room.altars.A.y);
-  ctx.lineTo(room.altars.A.x, MAZE.pipeDepthY);
-  ctx.lineTo(room.altars.B.x, MAZE.pipeDepthY);
-  ctx.lineTo(room.altars.B.x, room.altars.B.y);
+  ctx.moveTo(0, -r); ctx.lineTo(r, 0); ctx.lineTo(0, r); ctx.lineTo(-r, 0);
+  ctx.closePath();
+  ctx.fill();
   ctx.stroke();
-  ctx.setLineDash([]);
   ctx.restore();
 }
 
-function drawPulses() {
-  if (state.roomId !== "room3") return;
-  for (const p of state.room3.pulses) {
-    const pos = pointAlongPath(p.path, p.progress);
-    ctx.save();
-    ctx.fillStyle = "rgba(255,220,140,0.95)";
-    ctx.shadowColor = "rgba(255,200,100,0.9)";
-    ctx.shadowBlur = 12;
-    ctx.beginPath(); ctx.arc(pos.x, pos.y, 6, 0, Math.PI * 2); ctx.fill();
-    ctx.restore();
-  }
+function currentRoomInBeam() {
+  return state.beam.hops.some((h) => h.roomId === state.roomId);
 }
 
-function drawAltars() {
-  const room = MAZE.rooms[state.roomId];
+function drawPrism() {
+  const room = currentRoom();
+  if (!room.beamObject || room.beamObject.type !== "prism") return;
+  drawDiamond(450, 325, PRISM_RADIUS, currentRoomInBeam(), "#bfe9ff", "#3a3f52", "rgba(150,220,255,0.9)", "#5a6079");
+}
+
+function drawCrystal() {
+  const room = currentRoom();
+  if (!room.beamObject || room.beamObject.type !== "crystal") return;
+  const id = room.beamObject.id;
+  const lit = state.crystals[id]; // sticky, not the live hop lookup
+  drawGlowDot(450, 325, 12, lit, BEAM_COLOR[id]);
+  // The crystal's own outgoing light (visible here and in every other room
+  // its lighting path passed through) is drawn by drawCrystalPaths(), not
+  // here -- there's nothing special about the crystal's own room, it's just
+  // one more room its stored path happens to include.
+}
+
+// The final prism: its own body reflects the live S-input (or full white
+// once solved), plus a full-length glowing beam converging in from each of
+// the E/W walls for the two STICKY crystal inputs -- each crystal's own
+// light, permanently "trained" on this room once activated, visible even
+// when the live main-chain beam isn't currently arriving from the south at
+// all, since those two inputs don't need to be "live" anymore once
+// latched. Once `allThreeMerged()` holds (prism A aimed home AND both
+// crystals lit -- the design brief's "all three colors... aimed up"), the
+// E/W crystal legs switch from their own individual colors to the shared,
+// wider, more intense white beam -- the S leg (the live main chain) gets
+// the exact same merged treatment too, but that's drawn by drawLocalBeam()
+// below (which handles it consistently for every room the main chain
+// passes through, not just this one), so it isn't repeated here.
+function drawReceiver() {
+  const room = currentRoom();
+  if (!room.beamObject || room.beamObject.type !== "receiver") return;
+  const solved = state.vaultOpen;
+  const live = state.beam.reachedReceiverLive;
+  const merged = allThreeMerged();
+  drawDiamond(450, 325, PRISM_RADIUS + 4, solved || live, solved ? "#ffffff" : "#bfe9ff", "#3a3f52", solved ? "rgba(255,255,255,0.95)" : "rgba(150,220,255,0.9)", "#5a6079");
+
+  const center = { x: 450, y: 325 };
+  [["E", "right"], ["W", "left"]].forEach(([side, id]) => {
+    if (!state.crystals[id]) return;
+    if (merged) drawMergedBeamSegment(MAZE.corridorFarPoint(side, room.hub), center);
+    else drawBeamSegment(MAZE.corridorFarPoint(side, room.hub), center, BEAM_COLOR[id]);
+  });
+}
+
+// One straight, glowing, axis-aligned line segment -- the single rendering
+// primitive every beam-shaped visual in this level shares, so every light
+// on screen is drawn the same way and differs only by which `rgb` triple
+// (see BEAM_COLOR) it's given: the live main-chain trace, a crystal's own
+// sticky light along its whole recorded path, and the final room's own
+// converging crystal-input indicators.
+function drawBeamSegment(from, to, rgb) {
+  const color = rgb || BEAM_COLOR.main;
   ctx.save();
-  ctx.strokeStyle = "rgba(200,180,120,0.55)";
+  ctx.strokeStyle = `rgba(${color},0.95)`;
+  ctx.shadowColor = `rgba(${color},0.8)`;
+  ctx.shadowBlur = 10;
   ctx.lineWidth = 3;
-  for (const key in room.altars) {
-    const a = room.altars[key];
-    ctx.beginPath(); ctx.arc(a.x, a.y, a.r, 0, Math.PI * 2); ctx.stroke();
-  }
+  ctx.beginPath();
+  ctx.moveTo(from.x, from.y);
+  ctx.lineTo(to.x, to.y);
+  ctx.stroke();
   ctx.restore();
 }
 
-function drawTokens() {
-  const room = MAZE.rooms[state.roomId];
+// Draws whichever piece of a given hops trace passes through the player's
+// CURRENT room, in the given color. Shared by the live main-chain trace and
+// each crystal's own live lighting path -- same lookup, same rendering,
+// different source array. Straight axis-aligned segments only, terminating
+// cleanly at the object or the wall, never drawn through either, and
+// running all the way to `corridorFarPoint` (the corridor's own far end),
+// not just to the hub's own near wall (`hubEdgePoint`) -- otherwise the
+// light would visually vanish the instant it left the hub square, even
+// though the corridor itself continues on. `draw` defaults to the plain
+// colored segment but can be swapped for `drawMergedBeamSegment` so the
+// SAME lookup renders the "all three colors joined" white beam instead.
+function drawPathSegmentsForRoom(hops, rgb, draw) {
+  const drawSegment = draw || ((from, to) => drawBeamSegment(from, to, rgb));
+  const hop = hops.find((h) => h.roomId === state.roomId);
+  if (!hop) return;
+  const hub = currentRoom().hub;
+  const center = { x: 450, y: 325 };
+
+  if (hop.entryDir != null) {
+    const entryWallSide = OPPOSITE[hop.entryDir];
+    drawSegment(MAZE.corridorFarPoint(entryWallSide, hub), center);
+  }
+  if (hop.exitSide) {
+    // A wall-hit hop still carries an `exitSide` (whatever direction the
+    // beam was pointed when it failed to find a real exit there) -- but
+    // that side was never wired via `connect()`, so no corridor floor
+    // exists past the hub at all. `corridorFarPoint` would still compute a
+    // point way out past the room's own wall (it's a pure geometry
+    // formula, blind to whether a floor was ever added), making the beam
+    // visibly shoot off into the void. Stop it right at the hub's own edge
+    // instead whenever this hop didn't actually leave through a real exit.
+    const endPoint = hop.terminatedAtWall
+      ? MAZE.hubEdgePoint(hop.exitSide, hub)
+      : MAZE.corridorFarPoint(hop.exitSide, hub);
+    drawSegment(center, endPoint);
+  }
+}
+
+const MERGE_COLOR = "255,255,255";
+
+// The "all three colors combine into white light" moment -- wider, more
+// intense than any single-color segment (see BEAM_COLOR/drawBeamSegment).
+// Used only for the receiver's own converging legs once `allThreeMerged()`
+// holds (see drawReceiver) -- that's the one place in the room graph these
+// three colors are ever meant to visually meet.
+function drawMergedBeamSegment(from, to) {
   ctx.save();
-  for (const key in room.whoTokens) {
-    const t = room.whoTokens[key];
-    if (state.carriedWho === key) continue; // picked up -- not on the floor anymore
-    ctx.fillStyle = key === "self" ? "#e8e6da" : "#e0b24a";
-    ctx.strokeStyle = "rgba(0,0,0,0.4)";
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(t.x, t.y, 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  }
-  for (const key in room.doorTokens) {
-    const t = room.doorTokens[key];
-    if (state.carriedDoor === key) continue;
-    ctx.fillStyle = "#5a7fa0";
-    ctx.strokeStyle = "rgba(0,0,0,0.4)";
-    ctx.lineWidth = 2;
-    ctx.fillRect(t.x - 8, t.y - 8, 16, 16);
-    ctx.strokeRect(t.x - 8, t.y - 8, 16, 16);
-  }
+  ctx.strokeStyle = `rgba(${MERGE_COLOR},0.98)`;
+  ctx.shadowColor = `rgba(${MERGE_COLOR},0.95)`;
+  ctx.shadowBlur = 22;
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(from.x, from.y);
+  ctx.lineTo(to.x, to.y);
+  ctx.stroke();
   ctx.restore();
 }
 
-function drawCommitLevers() {
-  if (state.roomId !== "room3") return;
-  const room = MAZE.rooms.room3;
-  for (const key in room.commitLevers) {
-    const c = room.commitLevers[key];
-    const pulled = state.room3.committed === key;
-    ctx.save();
-    ctx.translate(c.x, c.y);
-    ctx.fillStyle = "#3a3d4d";
-    ctx.strokeStyle = "#20222c";
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(0, 0, 12, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.strokeStyle = pulled ? "#7a5a44" : "#c9b98a";
-    ctx.lineWidth = 4;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    if (pulled) ctx.lineTo(10, 8); else ctx.lineTo(0, -16);
-    ctx.stroke();
-    ctx.restore();
-  }
+// The live main-chain trace -- looked up from the SAME `state.beam.hops`
+// the audio and prism lighting already use, so it can't fall out of sync.
+// Only ever shows in whichever rooms the beam is CURRENTLY routed through;
+// unlike a crystal's own path (see drawCrystalPaths below), this one isn't
+// sticky, since the live 3rd input is deliberately the one thing in this
+// puzzle that stays honest to the player's current prism settings. Once
+// `allThreeMerged()` holds, the WHOLE main chain -- every room from the
+// center prism up through the receiver, not just the receiver's own room
+// -- switches to the wide white merged beam instead of blue, since at
+// that point it genuinely IS the same combined light the whole way home.
+function drawLocalBeam() {
+  const merged = allThreeMerged();
+  drawPathSegmentsForRoom(state.beam.hops, BEAM_COLOR.main, merged ? drawMergedBeamSegment : null);
 }
 
-// Carried-token indicator -- small icons hovering just above the player,
-// same footprint as the shared idle-voice speech-bubble icon.
-function drawCarriedIndicator() {
-  if (!state.carriedWho && !state.carriedDoor) return;
-  const p = state.player;
-  let ix = p.x - 10;
-  ctx.save();
-  if (state.carriedWho) {
-    ctx.fillStyle = state.carriedWho === "self" ? "#e8e6da" : "#e0b24a";
-    ctx.strokeStyle = "rgba(0,0,0,0.5)";
-    ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.arc(ix, p.y - 28, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ix += 16;
-  }
-  if (state.carriedDoor) {
-    ctx.fillStyle = "#5a7fa0";
-    ctx.strokeStyle = "rgba(0,0,0,0.5)";
-    ctx.lineWidth = 1.5;
-    ctx.fillRect(ix - 5, p.y - 34, 10, 10);
-    ctx.strokeRect(ix - 5, p.y - 34, 10, 10);
-  }
-  ctx.restore();
-}
-
-function drawStatue(statue, mode, value) {
-  ctx.save();
-  ctx.translate(statue.x, statue.y);
-
-  let drawH = 0;
-  if (statueImg.complete && statueImg.naturalWidth) {
-    drawH = STATUE_DRAW_W * (statueImg.naturalHeight / statueImg.naturalWidth);
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(statueImg, -STATUE_DRAW_W / 2, STATUE_BASE_Y - drawH, STATUE_DRAW_W, drawH);
-  } else {
-    ctx.fillStyle = "#5a5f70";
-    ctx.fillRect(-16, -8, 32, 38);
-  }
-
-  // Two angle modes share the same sprite/pivot: "vertical" (rooms 1-2,
-  // self-report — idle tilt / straight down for deny / straight up for
-  // affirm) and "horizontal" (room 3, unchanged from the original
-  // single-room version — door A always left, door B always right, keyed
-  // off the door's own identity rather than relative position so there's
-  // no degenerate case to default an arbitrary side for).
-  let angle;
-  if (mode === "vertical") {
-    angle = value === null ? ARM_IDLE_TILT : value ? ARM_AFFIRM : ARM_DENY;
-  } else {
-    angle = 0;
-    if (value === "A") angle = Math.PI / 2;
-    else if (value === "B") angle = -Math.PI / 2;
-  }
-
-  if (statueImg.complete && statueImg.naturalWidth && swordImg.complete && swordImg.naturalWidth) {
-    const scale = (STATUE_DRAW_W / statueImg.naturalWidth) * SWORD_SCALE_BOOST;
-    const swordW = swordImg.naturalWidth * scale;
-    const swordH = swordImg.naturalHeight * scale;
-    const pivotY = STATUE_BASE_Y - drawH + SWORD_CROP_TOP_Y * (STATUE_DRAW_W / statueImg.naturalWidth);
-    ctx.save();
-    ctx.translate(0, pivotY);
-    ctx.rotate(angle);
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(swordImg, -swordW / 2, 0, swordW, swordH);
-    ctx.restore();
-  }
-  ctx.restore();
-}
-
-function drawStatues() {
-  const room = MAZE.rooms[state.roomId];
-  if (state.roomId === "room1") {
-    drawStatue(room.statues.SOLO, "vertical", state.room1.queried ? state.room1.answer : null);
-  } else if (state.roomId === "room2") {
-    drawStatue(room.statues.A, "vertical", state.room2.answerA);
-    drawStatue(room.statues.B, "vertical", state.room2.answerB);
-  } else if (state.roomId === "room3") {
-    drawStatue(room.statues.A, "horizontal", state.room3.armA);
-    drawStatue(room.statues.B, "horizontal", state.room3.armB);
-  }
+// Each lit crystal's own LIVE light (see traceLiveCrystalBeam) -- honest to
+// the CURRENT prism states every single frame, exactly like the main blue
+// trace: bump the prism that lit it, and this display updates immediately,
+// same frame, same rule (`prismExitSide`), full corridor length out to
+// whatever wall it hits -- not a short decorative poke. Whether the
+// crystal itself still COUNTS toward the solution (`state.crystals`) is a
+// completely separate, permanently-sticky question this never touches.
+function drawCrystalPaths() {
+  if (state.rightLive) drawPathSegmentsForRoom(state.rightLive.hops, BEAM_COLOR.right);
+  if (state.leftLive) drawPathSegmentsForRoom(state.leftLive.hops, BEAM_COLOR.left);
 }
 
 function drawEscapeOrb() {
-  if (state.roomId !== "room3") return;
-  Engine.drawOrb(ctx, ESCAPE_ORB, MAZE.objectiveR, { color: MAZE.orbHaloColor, glow: true });
+  const room = currentRoom();
+  if (!room.isEscapeRoom) return;
+  Engine.drawOrb(ctx, room.escapeOrb, room.escapeOrb.r, { color: MAZE.orbHaloColor, glow: true });
 }
 
 function drawPlayer() {
-  if (state.phase === "falling") return;
   ctx.save();
   ctx.translate(state.player.x, state.player.y);
   Engine.drawPlayerFigure(ctx, state.player, PLAYER_R, { color: "#eee", ringColor: "rgba(220,220,230,0.9)" });
   ctx.restore();
 }
 
-// Comic "floor gives way" sequence -- same shape as every other trap-door
-// level, self-contained (not built on engine-core's shared pose clock).
-function drawFallingSequence() {
-  if (state.phase !== "falling") return;
-  const progress = Math.min(1, state.fallTimer / FALL_DURATION);
-  const p = state.player;
-  const holeR = PLAYER_R * (1.5 + progress * 3);
-  ctx.save();
-  ctx.globalAlpha = Math.min(1, progress * 2.5);
-  ctx.fillStyle = "#000";
-  ctx.beginPath(); ctx.arc(p.x, p.y, holeR, 0, Math.PI * 2); ctx.fill();
-  ctx.restore();
-
-  const shrink = Math.max(0.02, 1 - progress);
-  ctx.save();
-  ctx.translate(p.x, p.y);
-  ctx.rotate(progress * 10);
-  ctx.scale(shrink, shrink);
-  ctx.globalAlpha = Math.max(0, 1 - progress * 1.2);
-  Engine.drawPlayerFigure(ctx, { x: 0, y: 0 }, PLAYER_R, { color: "#eee", ringColor: "rgba(220,220,230,0.9)" });
-  ctx.restore();
+function drawScene() {
+  drawFloors();
+  drawTorches();
+  drawEscapeOrb();
+  drawEmitter();
+  drawPrism();
+  drawCrystal();
+  drawReceiver();
+  drawLocalBeam();
+  drawCrystalPaths();
+  drawPlayer();
 }
 
 function render() {
-  Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, state.player, FOG_RADIUS, () => {
-    drawFloors();
-    drawTorches();
-    drawPipe();
-    drawAltars();
-    drawCommitLevers();
-    drawTokens();
-    drawStatues();
-    drawPulses();
-    drawEscapeOrb();
-    drawPlayer();
-    drawCarriedIndicator();
-    drawFallingSequence();
+  const room = currentRoom();
+  if (room.noFog) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    drawScene();
+    return;
+  }
+  Engine.renderWithFog(ctx, canvas.width, canvas.height, state.player, FOG_RADIUS, drawScene, {
+    torches: room.torches, torchColor: MAZE.torchColor,
   });
 }
 

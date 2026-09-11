@@ -1,15 +1,15 @@
-// Small synth SFX library for level 5. Three persistent tone voices: two
-// for the fork corridors (up/down — same proximity-crossfade pattern as
-// level 3, just now capable of high/medium/low instead of only high/low),
-// plus one for the hidden button (same as level 4, still audible, just
-// functionally inert now).
+// Small synth SFX library for level 4. Only one persistent tone voice now
+// — the corridor pitch cue from level 3 is gone; the button is the only
+// thing with a pitch, and there's only one of it per room.
 "use strict";
 
 const SFX = (() => {
   let ctx = null;
   let masterGain = null;
+  const SOUND_DIR = "../Sounds/";
+  let exitOrbAudio = null; // "Exit Orb Warp.mp3", preloaded in start()
   let started = false;
-  let upVoice = null, downVoice = null, buttonVoice = null;
+  let voice = null;
 
   function ensureContext() {
     if (ctx) return;
@@ -42,39 +42,23 @@ const SFX = (() => {
   function start() {
     ensureContext();
     if (ctx.state === "suspended") ctx.resume();
+    if (!exitOrbAudio) {
+      exitOrbAudio = new Audio(SOUND_DIR + encodeURIComponent("Exit Orb Warp.mp3"));
+      exitOrbAudio.preload = "auto";
+    }
     if (started) return;
     started = true;
-    upVoice = makeToneVoice(MAZE.lowFreq);
-    downVoice = makeToneVoice(MAZE.highFreq);
-    buttonVoice = makeToneVoice(MAZE.lowFreq);
+    voice = makeToneVoice(MAZE.lowFreq);
   }
 
-  function setUpFrequency(f) {
+  function setFrequency(f) {
     if (!ctx || !started) return;
-    upVoice.osc.frequency.setTargetAtTime(f, ctx.currentTime, 0.02);
-    upVoice.osc2.frequency.setTargetAtTime(f * 2, ctx.currentTime, 0.02);
+    voice.osc.frequency.setTargetAtTime(f, ctx.currentTime, 0.02);
+    voice.osc2.frequency.setTargetAtTime(f * 2, ctx.currentTime, 0.02);
   }
-  function setDownFrequency(f) {
+  function setVolume(v) {
     if (!ctx || !started) return;
-    downVoice.osc.frequency.setTargetAtTime(f, ctx.currentTime, 0.02);
-    downVoice.osc2.frequency.setTargetAtTime(f * 2, ctx.currentTime, 0.02);
-  }
-  function setButtonFrequency(f) {
-    if (!ctx || !started) return;
-    buttonVoice.osc.frequency.setTargetAtTime(f, ctx.currentTime, 0.02);
-    buttonVoice.osc2.frequency.setTargetAtTime(f * 2, ctx.currentTime, 0.02);
-  }
-  function setUpVolume(v) {
-    if (!ctx || !started) return;
-    upVoice.bus.gain.setTargetAtTime(Math.max(0, Math.min(1, v)) * 0.28, ctx.currentTime, 0.12);
-  }
-  function setDownVolume(v) {
-    if (!ctx || !started) return;
-    downVoice.bus.gain.setTargetAtTime(Math.max(0, Math.min(1, v)) * 0.28, ctx.currentTime, 0.12);
-  }
-  function setButtonVolume(v) {
-    if (!ctx || !started) return;
-    buttonVoice.bus.gain.setTargetAtTime(Math.max(0, Math.min(1, v)) * 0.28, ctx.currentTime, 0.12);
+    voice.bus.gain.setTargetAtTime(Math.max(0, Math.min(1, v)) * 0.28, ctx.currentTime, 0.12);
   }
 
   function tone(freq, dur, type, peak, now, opts) {
@@ -93,8 +77,9 @@ const SFX = (() => {
     osc.stop(now + dur + 0.02);
   }
 
-  // Short, dry click-thunk — the button's "clue" feedback. Still fires,
-  // still sounds like it means something. It doesn't.
+  // Short, dry click-thunk — the "clue" that the hidden button was found
+  // and pressed. Deliberately unglamorous: a mechanical confirmation, not
+  // a reward fanfare (that's winChime's job).
   function buttonClick() {
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -102,16 +87,16 @@ const SFX = (() => {
     tone(90, 0.14, "sine", 0.18, now + 0.05);
   }
 
+  // Real sample -- "Exit Orb Warp.mp3" -- in place of the old synthesized
+  // four-note chime. Plays whenever the player actually reaches the exit
+  // orb; the separate Music-module victory theme (Music.fadeOutAndStop()
+  // elsewhere, a new track picked up on the next level) is untouched.
   function winChime() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    [523.25, 659.25, 784.0, 1046.5].forEach((f, i) => tone(f, 0.5, "sine", 0.25, now + i * 0.09));
+    if (!exitOrbAudio) return;
+    const node = exitOrbAudio.cloneNode();
+    node.volume = 0.7;
+    node.play().catch(() => {});
   }
 
-  return {
-    start,
-    setUpFrequency, setDownFrequency, setButtonFrequency,
-    setUpVolume, setDownVolume, setButtonVolume,
-    buttonClick, winChime,
-  };
+  return { start, setFrequency, setVolume, buttonClick, winChime };
 })();

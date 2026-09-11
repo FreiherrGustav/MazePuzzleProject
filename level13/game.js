@@ -25,10 +25,13 @@ const TIGER_WAKE_DELAY = 2.0;  // seconds standing in a tiger room before it eme
 const EATEN_DURATION = 1.6;    // matches level 15/16/17's tiger-catch comic sequence
 
 const FLOOR_LIST = Object.values(MAZE.floors);
-const ROOM_CENTER_X = MAZE.floors.room.x + MAZE.floors.room.w / 2;
 
 // ============================================================================
-// Rocks — same rock-count clue as level 8.
+// Rocks — the decorative floor layer that's actually the clue this time.
+// Exactly state.rockCount of them, never more than the 10 hidden rooms
+// there are numerals for. Generated once at boot; the count (and
+// therefore the correct button) stays fixed for the whole session — only
+// a fresh page load re-rolls it.
 // ============================================================================
 
 function generateRocks(count) {
@@ -49,50 +52,27 @@ function generateRocks(count) {
 // ============================================================================
 
 const rockCount = 1 + Math.floor(Math.random() * 10); // 1-10, fixed for the session
+const correctButtonIndex = rockCount - 1; // rocks=N -> numeral N -> HIDDEN_ROOMS[N-1]
 
-// Room 1 — the rock-count match — is now a SAFE "reveal" button, not the
-// real exit. Pressing it relocates one of the two side-wall torches (the
-// one on the wall NOT adjacent to room 1 — the "far" wall you can't see
-// from inside it) onto a second door: the real correct room. Which wall
-// moves depends purely on which half of the room room 1 sits in.
-const room1Index = rockCount - 1;
-const room1 = MAZE.hiddenRooms[room1Index];
-const movingSide = room1.numeralPos.x < ROOM_CENTER_X ? "right" : "left";
-
-// The two side torches start out already sitting over rooms IV (right)
-// and IX (left) — a coincidence of the room's symmetric geometry, not
-// something authored specifically for this level. Whichever wall is
-// moving, its currently-lit door is excluded from the pool: the second
-// correct room can never be the one already lit.
-const currentlyLitNumeral = movingSide === "right" ? "IV" : "IX";
-const currentlyLitIndex = MAZE.hiddenRooms.findIndex((r) => r.numeral === currentlyLitNumeral);
-const wallCandidates = MAZE.hiddenRooms
-  .map((r, i) => i)
-  .filter((i) => MAZE.hiddenRooms[i].side === movingSide && i !== currentlyLitIndex);
-const room2Index = wallCandidates[Math.floor(Math.random() * wallCandidates.length)];
-
-// Every button falls into one of five roles now: room 1 (rockCount match)
-// is "reveal" — always safe, moves the light, never collapses or kills.
-// Room 2 (the door the light moves to) is "correct" — opens the wall for
-// real. Of the remaining 8, 5 falsely trigger the collapse sequence
-// (alarm, walls closing in, no way through), 2 kill outright, and 1 is a
-// tiger trap (reusing level 15-17's Tiger module, no new sounds). Rolled
-// fresh each session, alongside rockCount.
+// Every button falls into one of four roles now: the 1 correct button
+// (opens the wall for real), 6 that falsely trigger the exact same
+// collapse sequence — walls close in, alarm sounds, the works — but
+// never make the wall passable, so reaching it just gets you zapped and
+// the timer still runs out; 2 that kill outright with no drama at all;
+// and 1 that's a tiger trap -- reusing level 15-17's Tiger module, no new
+// sounds. Rolled fresh each session, alongside rockCount.
 const buttonRoles = new Array(MAZE.hiddenRooms.length).fill("death");
-buttonRoles[room1Index] = "reveal";
-buttonRoles[room2Index] = "correct";
+buttonRoles[correctButtonIndex] = "correct";
 {
   const remaining = [];
-  for (let i = 0; i < MAZE.hiddenRooms.length; i++) {
-    if (i !== room1Index && i !== room2Index) remaining.push(i);
-  }
+  for (let i = 0; i < MAZE.hiddenRooms.length; i++) if (i !== correctButtonIndex) remaining.push(i);
   for (let i = remaining.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     const tmp = remaining[i]; remaining[i] = remaining[j]; remaining[j] = tmp;
   }
-  remaining.slice(0, 5).forEach((i) => { buttonRoles[i] = "falseCollapse"; });
-  remaining.slice(5, 7).forEach((i) => { buttonRoles[i] = "death"; }); // (redundant with the fill, kept explicit)
-  buttonRoles[remaining[7]] = "tiger";
+  remaining.slice(0, 6).forEach((i) => { buttonRoles[i] = "falseCollapse"; });
+  remaining.slice(6, 8).forEach((i) => { buttonRoles[i] = "death"; }); // (redundant with the fill, kept explicit)
+  buttonRoles[remaining[8]] = "tiger";
 }
 
 const state = {
@@ -110,13 +90,9 @@ const state = {
   player: { x: MAZE.start.x, y: MAZE.start.y },
 
   rockCount,
-  room1Index,
-  room2Index,
-  movingSide,
+  correctButtonIndex,
   buttonRoles,
   rocks: generateRocks(rockCount),
-
-  lightRevealed: false, // room 1 found — the far-wall torch has moved to room 2's door
 
   wallPassable: false,
   touchingButtons: new Array(MAZE.hiddenRooms.length).fill(false),
@@ -130,7 +106,11 @@ const state = {
   // Tiger trap: one hidden room's dead end. Standing inside it starts a
   // 1s warm-up timer (per room, reset the instant the player leaves
   // before it fires); at 1s the tiger spawns and starts chasing, using
-  // the same Tiger module and cues levels 15-17 do.
+  // the same Tiger module and cues levels 15-17 do. tigerSpawned is a
+  // one-shot per room (spawning again on re-entry would just replace an
+  // already-loose tiger with a fresh dormant one), tigerWakeTimers/
+  // tigerRoomInside track the warm-up per room, eatenTimer drives the
+  // catch sequence.
   tigerWakeTimers: new Array(MAZE.hiddenRooms.length).fill(0),
   tigerRoomInside: new Array(MAZE.hiddenRooms.length).fill(false),
   tigerSpawned: new Array(MAZE.hiddenRooms.length).fill(false),
@@ -140,8 +120,9 @@ const state = {
 
 // One dormant Tiger instance per "tiger"-role room, created up front (not
 // spawned in the sense of waking) so resetToStart() has something to call
-// Tiger.reset() on. buttonRoles itself is fixed for the whole session —
-// only each tiger's own dormant/chasing state resets.
+// Tiger.reset() on. buttonRoles itself is fixed for the whole session
+// (same "learned knowledge persists across a retry" rule rockCount/roles
+// already follow) — only each tiger's own dormant/chasing state resets.
 const tigers = {};
 MAZE.hiddenRooms.forEach((room, i) => {
   if (state.buttonRoles[i] === "tiger") tigers[i] = Tiger.spawn(room.roomMouth);
@@ -162,8 +143,7 @@ function resetToStart() {
   state.chasingTiger = null;
   state.eatenTimer = 0;
   Object.values(tigers).forEach(Tiger.reset);
-  // lightRevealed intentionally NOT reset — same "learned knowledge
-  // persists across a retry" rule buttonRoles/rockCount already follow.
+  Music.setIntense(false);
 }
 
 // ============================================================================
@@ -187,12 +167,14 @@ function triggerDeath() {
   state.deathTimer = 0;
   SFX.deathZap();
   Engine.playFallScream();
+  Music.setIntense(true);
 }
 
 function triggerSquish() {
   state.phase = "squishing";
   state.squishTimer = 0;
   SFX.squishThud();
+  Music.setIntense(true);
 }
 
 function triggerWin() {
@@ -231,11 +213,6 @@ function checkButtons() {
         state.collapseTimer = 0;
         SFX.collapseAlarm();
         setTimeout(Engine.playUhOh, 1000); // beat of dread after the alarm, not right on top of it
-      } else if (role === "reveal") {
-        // Always safe. Moves the far-wall torch onto room 2's door —
-        // rendering picks this up via currentTorches() below.
-        state.lightRevealed = true;
-        SFX.lightReveal();
       } else if (role === "tiger") {
         // No effect of its own -- the ambush is driven entirely by how
         // long the player lingers in the room (see checkTigerRooms()
@@ -250,9 +227,11 @@ function checkButtons() {
 
 // A tiger room's 1s warm-up only counts while the player is actually
 // standing inside that room's own branch floor -- walking back out before
-// it fires cancels the countdown. Once it elapses, Tiger.update() is
-// called on it for the very first time, which is what fires its wake
-// roar/meow (see shared/tiger-trap.js).
+// it fires cancels the countdown, same "you got a warning and got clear"
+// grace every other timed trap in this project gives. Once the delay
+// elapses, Tiger.update() is called on it for the very first time, which
+// is what actually fires its wake roar/meow (see shared/tiger-trap.js) --
+// there's no separate cue to keep in sync with the 1s here.
 function checkTigerRooms(dt, floors, playerMoved) {
   if (state.chasingTiger && !state.chasingTiger.caught) {
     const result = Tiger.update(state.chasingTiger, dt, state.player, floors, PLAYER_R, MAX_SPEED, playerMoved);
@@ -376,24 +355,8 @@ function drawRocks() {
   Engine.drawScuffs(ctx, state.rocks);
 }
 
-// The left/right torches are no longer fixed — once room 1 (the reveal
-// button) has been found, whichever wall is "moving" relocates its torch
-// from its starting position (over IV or IX) to room 2's door. The other
-// side's torch never moves.
-function currentTorches() {
-  const base = MAZE.torches; // [top, left, right]
-  const leftTorch = { x: base[1].x, y: base[1].y };
-  const rightTorch = { x: base[2].x, y: base[2].y };
-  if (state.lightRevealed) {
-    const target = MAZE.hiddenRooms[state.room2Index].numeralPos;
-    if (state.movingSide === "left") leftTorch.y = target.y;
-    else rightTorch.y = target.y;
-  }
-  return [base[0], leftTorch, rightTorch];
-}
-
 function drawTorches() {
-  Engine.drawTorches(ctx, currentTorches(), { color: TORCH_COLOR });
+  Engine.drawTorches(ctx, MAZE.torches, { color: TORCH_COLOR });
 }
 
 // Small, dark, and easy to miss at a glance — same tone as the rocks, so

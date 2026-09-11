@@ -4,200 +4,216 @@
 // Constants
 // ============================================================================
 
-const CANVAS_W = 900, CANVAS_H = 650;
+const CANVAS_W = 1000, CANVAS_H = 650;
 const PLAYER_R = MAZE.playerR;
 const MAX_SPEED = 230;
-const FOG_RADIUS = 130; // fixed, simple — same as level 1, no shrinking/memory
+const FOG_RADIUS = 130;
 
-const AUDIBLE_RANGE = 280; // px from an orb before its tone starts fading in
-const WIN_AT_PROGRESS = 3;
+const TELL_RANGE = 55;
+const TELL_DWELL_SEC = 0.6;
+const TELL_STATIONARY_SPEED = 20;
 
-const DEATH_DURATION = 0.55;
-const WARP_DURATION = 0.55;
+const DEFLATE_TROMBONE_AT = 0.45;
+const DEFLATE_RESET_AT = 1.7;
 
-// Same lit-corridor / neutral-junction floor scheme as level 1, applied
-// symmetrically to both corridors — no corridor distinguishes itself
-// visually from the other in any way, just like before, only now the
-// floor itself carries level 1's warmer color instead of a single flat one.
-const FLOOR_NEUTRAL = "#1f2130"; // entry + hub
-const FLOOR_LIT = "#2c3049";     // every visible corridor, both sides equally
+const ELECTRIFY_DURATION = 0.45;
+const SECRET_WALL_BLOCK = { x: 546, y: 402, w: 28, h: 76 };
+const WALL_HITS_TO_UNLOCK = 3; // bump into the electrified wall this many times and it opens for good
+
+const FLOOR_LIT = "#2c3049";
 const TORCH_COLOR = { r: 255, g: 140, b: 60 };
+const CONFETTI_COLORS = ["#ff6b6b", "#ffd166", "#ff9e4a", "#8affc1", "#c792ff"];
 
 const FLOOR_LIST = Object.values(MAZE.floors);
-const CORRIDOR_FLOOR_KEYS = ["upVert", "upHoriz", "downVert", "downHoriz"];
+const RANDOM_SCUFF_RECT_KEYS = ["aVert", "aHoriz", "aVert2", "bVert", "bHoriz", "bHoriz2"];
+MAZE.scuffs = RANDOM_SCUFF_RECT_KEYS.flatMap((key) => Engine.randomScuffsForRect(MAZE.floors[key]));
 
-// Torches only ever sit on the long horizontal stretches, same restriction
-// level 1 uses — 2 evenly-spaced pairs for a wide corridor, 1 centered
-// pair for a short one, so the rule scales without hand-tuning per level.
-const MAZE_TORCHES = [...Engine.torchesForHorizCorridor(MAZE.floors.upHoriz), ...Engine.torchesForHorizCorridor(MAZE.floors.downHoriz)];
+const wallCenter = { x: MAZE.secretWall.x + MAZE.secretWall.w / 2, y: MAZE.secretWall.y + MAZE.secretWall.h / 2 };
 
-// Scuffs cover every visible corridor segment (including the vertical
-// connectors, unlike torches) and are randomized fresh at boot — a
-// different count and different placement every load.
-function generateScuffs() {
-  return CORRIDOR_FLOOR_KEYS.flatMap((key) => Engine.randomScuffsForRect(MAZE.floors[key]));
+// ============================================================================
+// Collision
+// ============================================================================
+
+function pushOutOfBlock(px, py, r, rect) {
+  const closestX = Math.max(rect.x, Math.min(px, rect.x + rect.w));
+  const closestY = Math.max(rect.y, Math.min(py, rect.y + rect.h));
+  let dx = px - closestX, dy = py - closestY;
+  const distSq = dx * dx + dy * dy;
+  if (distSq >= r * r) return { hit: false, x: px, y: py };
+  let dist = Math.sqrt(distSq);
+  if (dist === 0) { dx = 0; dy = -1; dist = 1; }
+  const overlap = r - dist;
+  return { hit: true, x: px + (dx / dist) * overlap, y: py + (dy / dist) * overlap };
 }
-let corridorScuffs = generateScuffs();
 
 // ============================================================================
 // State
 // ============================================================================
 
 const state = {
-  phase: "playing", // playing -> dying -> playing (reset) | playing -> warping -> playing | playing -> won
+  phase: "playing",
   player: { x: MAZE.start.x, y: MAZE.start.y },
-  progress: 0,      // cumulative low-pitch successes; persists across warps, zeroed by any death
-  upIsHigh: false,  // which corridor currently carries the high pitch — re-rolled every reset
-  deathTimer: 0,
-  warpTimer: 0,
-  particles: [],
+  tellDwell: 0,
+  tellSoundPlayed: false,
+  deflateTimer: 0,
+  deflated: false,
+  confetti: [],
+  // wallHitCount is permanent once it reaches WALL_HITS_TO_UNLOCK (the
+  // wall never re-locks after that). wallWasBlocked tracks the PREVIOUS
+  // frame's contact state so a hit only counts on the rising edge of
+  // slamming into the wall, not once per frame spent pinned against it.
+  wallHitCount: 0,
+  wallWasBlocked: false,
+  electrifyTimer: 0,
 };
 
-// This is the ONLY place randomness enters the fork assignment: a fresh,
-// independent coin flip every single time the player is placed back at
-// start (after a death, after a warp, and once at boot). Nothing here
-// depends on the previous outcome — nothing alternates.
-function randomizeFork() {
-  state.upIsHigh = Math.random() < 0.5;
-  const upFreq = state.upIsHigh ? MAZE.highFreq : MAZE.lowFreq;
-  const downFreq = state.upIsHigh ? MAZE.lowFreq : MAZE.highFreq;
-  SFX.setUpFrequency(upFreq);
-  SFX.setDownFrequency(downFreq);
+// Buttons do nothing in this level, so nothing ever drives the orb swap
+// level 4 had -- the lower orb (behind the wall) just stays correct the
+// whole way through, same as level 1/3's original assignment.
+function upperIsCorrect() {
+  return false;
 }
-
-function resetToStart(isDeath) {
-  state.player.x = MAZE.start.x;
-  state.player.y = MAZE.start.y;
-  if (isDeath) state.progress = 0;
-  randomizeFork();
-  state.phase = "playing";
-  SFX.setUpVolume(0);
-  SFX.setDownVolume(0);
+function wallDisarmed() {
+  return state.wallHitCount >= WALL_HITS_TO_UNLOCK;
 }
-
-randomizeFork(); // initial fork assignment at boot
 
 // ============================================================================
-// Input — shared with every level, see shared/engine-core.js.
+// Input
 // ============================================================================
 
 const input = Engine.initInput();
 
-function unlockAudio() { SFX.start(); Music.start(); Engine.initIdleVoice("../Sounds/"); randomizeFork(); }
+function unlockAudio() { SFX.start(); Music.start(); Engine.initIdleVoice("../Sounds/"); }
 window.addEventListener("pointerdown", unlockAudio, { once: true });
 window.addEventListener("keydown", unlockAudio, { once: true });
 
 Engine.wireWinButtons();
 
 // ============================================================================
-// Orb outcomes
+// Outcomes
 // ============================================================================
 
-function spawnParticles(kind, x, y) {
-  const count = 22;
-  for (let i = 0; i < count; i++) {
+function triggerFakeVictory() {
+  if (state.phase !== "playing") return;
+  state.phase = "fakeVictory";
+  state.deflateTimer = 0;
+  state.deflated = false;
+  state.confetti = [];
+  for (let i = 0; i < 28; i++) {
     const ang = Math.random() * Math.PI * 2;
-    const speed = kind === "death" ? 40 + Math.random() * 90 : 90 + Math.random() * 160;
-    state.particles.push({
-      x, y,
-      vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed,
-      life: 1, maxLife: 1,
-      kind,
-      inward: kind === "warp", // warp particles converge instead of scattering
+    const speed = 60 + Math.random() * 140;
+    state.confetti.push({
+      x: state.player.x, y: state.player.y,
+      vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed - 80,
+      color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+      life: 1, rot: Math.random() * Math.PI * 2, vrot: (Math.random() - 0.5) * 8,
     });
+  }
+  SFX.fanfare();
+}
+
+function updateFakeVictory(dt) {
+  state.deflateTimer += dt;
+  for (const p of state.confetti) {
+    p.vy += 260 * dt;
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    p.rot += p.vrot * dt;
+    if (state.deflateTimer > DEFLATE_TROMBONE_AT - 0.05) p.life -= dt * 1.3;
+  }
+  state.confetti = state.confetti.filter((p) => p.life > 0);
+
+  if (!state.deflated && state.deflateTimer >= DEFLATE_TROMBONE_AT) {
+    SFX.sadTrombone();
+    Engine.playFallScream();
+    state.deflated = true;
+  }
+
+  if (state.deflateTimer >= DEFLATE_RESET_AT) {
+    state.player.x = MAZE.start.x;
+    state.player.y = MAZE.start.y;
+    state.confetti = [];
+    state.tellDwell = 0;
+    state.tellSoundPlayed = false;
+    state.wallHitCount = 0; // full reset -- three fresh hits needed again
+    state.wallWasBlocked = false;
+    state.electrifyTimer = 0;
+    state.phase = "playing";
   }
 }
 
-function triggerDeath(orbX, orbY) {
-  if (state.phase !== "playing") return;
-  state.phase = "dying";
-  state.deathTimer = 0;
-  state.particles = [];
-  spawnParticles("death", orbX, orbY);
-  SFX.deathYelp();
-  Engine.playFallScream();
-  SFX.setUpVolume(0);
-  SFX.setDownVolume(0);
-}
-
-function triggerWarp(orbX, orbY) {
-  if (state.phase !== "playing") return;
-  state.phase = "warping";
-  state.warpTimer = 0;
-  state.particles = [];
-  spawnParticles("warp", orbX, orbY);
-  SFX.warpWhoosh();
-  SFX.setUpVolume(0);
-  SFX.setDownVolume(0);
+function triggerElectrify() {
+  state.electrifyTimer = ELECTRIFY_DURATION;
+  Engine.playElectrifyClip();
 }
 
 function triggerWin() {
+  if (state.phase !== "playing") return;
   state.phase = "won";
-  SFX.setUpVolume(0);
-  SFX.setDownVolume(0);
   SFX.winChime();
   Music.fadeOutAndStop();
   document.getElementById("winPanel").classList.remove("hidden");
 }
 
-function enterOrb(which, orbX, orbY) {
-  const isHigh = which === "up" ? state.upIsHigh : !state.upIsHigh;
-  if (isHigh) {
-    triggerDeath(orbX, orbY);
-  } else {
-    state.progress += 1;
-    if (state.progress >= WIN_AT_PROGRESS) triggerWin();
-    else triggerWarp(orbX, orbY);
-  }
+function enterOrb(isUpper) {
+  if (isUpper === upperIsCorrect()) triggerWin();
+  else triggerFakeVictory();
 }
 
 // ============================================================================
 // Update
 // ============================================================================
 
-function updateParticles(dt) {
-  for (const p of state.particles) {
-    if (p.inward) {
-      p.x += p.vx * dt * (1 - p.life);
-      p.y += p.vy * dt * (1 - p.life);
-    } else {
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-    }
-    p.life -= dt / 0.5;
-  }
-  state.particles = state.particles.filter((p) => p.life > 0);
-}
-
 function update(dt) {
-  if (state.phase === "dying") {
-    state.deathTimer += dt;
-    updateParticles(dt);
-    if (state.deathTimer >= DEATH_DURATION) resetToStart(true);
-    return;
-  }
-  if (state.phase === "warping") {
-    state.warpTimer += dt;
-    updateParticles(dt);
-    if (state.warpTimer >= WARP_DURATION) resetToStart(false);
-    return;
-  }
+  if (state.phase === "fakeVictory") { updateFakeVictory(dt); return; }
   if (state.phase === "won") return;
 
+  if (state.electrifyTimer > 0) {
+    state.electrifyTimer = Math.max(0, state.electrifyTimer - dt);
+    return;
+  }
+
   const useVec = input.getMoveVec();
-  const desiredX = state.player.x + useVec.x * MAX_SPEED * dt;
-  const desiredY = state.player.y + useVec.y * MAX_SPEED * dt;
+  let desiredX = state.player.x + useVec.x * MAX_SPEED * dt;
+  let desiredY = state.player.y + useVec.y * MAX_SPEED * dt;
+
+  let nowBlocked = false;
+  if (!wallDisarmed()) {
+    const blocked = pushOutOfBlock(desiredX, desiredY, PLAYER_R, SECRET_WALL_BLOCK);
+    if (blocked.hit) {
+      nowBlocked = true;
+      desiredX = blocked.x; desiredY = blocked.y;
+      triggerElectrify();
+    }
+  }
+  // Count a hit on the rising edge of contact only -- walking into the
+  // wall and staying pinned against it for several frames is still just
+  // one hit; you have to actually back off and slam in again for a second.
+  if (nowBlocked && !state.wallWasBlocked) state.wallHitCount += 1;
+  state.wallWasBlocked = nowBlocked;
+
+  const prevX = state.player.x, prevY = state.player.y;
   const resolved = Engine.resolveFloor(desiredX, desiredY, FLOOR_LIST, PLAYER_R);
   state.player.x = resolved.x; state.player.y = resolved.y;
+  const traveled = Math.hypot(state.player.x - prevX, state.player.y - prevY);
+  const speed = dt > 0 ? traveled / dt : 0;
 
-  const dUp = Math.hypot(state.player.x - MAZE.orbUp.x, state.player.y - MAZE.orbUp.y);
-  const dDown = Math.hypot(state.player.x - MAZE.orbDown.x, state.player.y - MAZE.orbDown.y);
+  const distToWall = Math.hypot(state.player.x - wallCenter.x, state.player.y - wallCenter.y);
+  if (distToWall < TELL_RANGE && speed < TELL_STATIONARY_SPEED) {
+    state.tellDwell += dt;
+  } else {
+    state.tellDwell = 0;
+    state.tellSoundPlayed = false;
+  }
+  if (state.tellDwell >= TELL_DWELL_SEC && !state.tellSoundPlayed) {
+    SFX.draft();
+    state.tellSoundPlayed = true;
+  }
 
-  SFX.setUpVolume(Math.max(0, 1 - dUp / AUDIBLE_RANGE));
-  SFX.setDownVolume(Math.max(0, 1 - dDown / AUDIBLE_RANGE));
+  const dUpper = Math.hypot(state.player.x - MAZE.upperOrb.x, state.player.y - MAZE.upperOrb.y);
+  if (dUpper < MAZE.upperOrb.r) { enterOrb(true); return; }
 
-  if (dUp < MAZE.orbUp.r) { enterOrb("up", MAZE.orbUp.x, MAZE.orbUp.y); return; }
-  if (dDown < MAZE.orbDown.r) { enterOrb("down", MAZE.orbDown.x, MAZE.orbDown.y); return; }
+  const dLower = Math.hypot(state.player.x - MAZE.lowerOrb.x, state.player.y - MAZE.lowerOrb.y);
+  if (dLower < MAZE.lowerOrb.r) { enterOrb(false); return; }
 }
 
 // ============================================================================
@@ -208,72 +224,97 @@ const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
 
 function drawFloors() {
-  Engine.drawFloors(ctx, MAZE.floors, { litKeys: CORRIDOR_FLOOR_KEYS, litColor: FLOOR_LIT, neutralColor: FLOOR_NEUTRAL });
-}
-
-function drawDecor() {
-  Engine.drawDecor(ctx, corridorScuffs, MAZE_TORCHES, { color: TORCH_COLOR });
-}
-
-// Level 1's exit visual structure (filled inner circle + ring + soft outer
-// glow), reused verbatim, but with the ring always green and always shown
-// — no tellOn parameter, no branching, nothing that could differ between
-// the two calls below besides position. That's the whole point: both
-// orbs are visually the same object, called identically.
-function drawGoalOrb(pos, r) {
-  Engine.drawOrb(ctx, pos, r, { color: MAZE.orbHaloColor, glow: true });
-}
-
-function drawOrbs() {
-  drawGoalOrb(MAZE.orbUp, MAZE.orbUp.r);
-  drawGoalOrb(MAZE.orbDown, MAZE.orbDown.r);
-}
-
-function drawSconces() {
-  MAZE.sconces.forEach((s, i) => {
-    const lit = i < state.progress;
-    if (lit) {
-      const grad = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, 14);
-      grad.addColorStop(0, "rgba(255,205,120,0.7)");
-      grad.addColorStop(1, "rgba(255,205,120,0)");
-      ctx.fillStyle = grad;
-      ctx.beginPath(); ctx.arc(s.x, s.y, 14, 0, Math.PI * 2); ctx.fill();
-    }
-    ctx.fillStyle = lit ? "#ffd27a" : "#3a3c46";
-    ctx.beginPath(); ctx.arc(s.x, s.y, 4, 0, Math.PI * 2); ctx.fill();
+  Engine.drawFloors(ctx, MAZE.floors, {
+    hiddenKeys: MAZE.hiddenFloorKeys || [],
+    litColor: FLOOR_LIT,
   });
 }
 
-function drawParticles() {
-  for (const p of state.particles) {
+function drawDecor() {
+  Engine.drawDecor(ctx, MAZE.scuffs, MAZE.torches, { color: TORCH_COLOR });
+}
+
+function drawSecretWall() {
+  const w = MAZE.secretWall;
+  ctx.fillStyle = "#3a3d4d";
+  ctx.strokeStyle = "#50556b";
+  ctx.lineWidth = 2;
+  ctx.fillRect(w.x, w.y, w.w, w.h);
+  ctx.strokeRect(w.x, w.y, w.w, w.h);
+
+  const tellProgress = Math.min(1, state.tellDwell / TELL_DWELL_SEC);
+  if (tellProgress >= 1) {
+    ctx.save();
+    ctx.strokeStyle = "rgba(210,210,225,0.55)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(w.x + 2, w.y + 10);
+    ctx.lineTo(w.x + 5, w.y + 24);
+    ctx.lineTo(w.x + 2, w.y + 33);
+    ctx.lineTo(w.x + 6, w.y + 48);
+    ctx.lineTo(w.x + 3, w.y + 58);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function drawExits() {
+  const upperCorrect = upperIsCorrect();
+  Engine.drawOrb(ctx, MAZE.upperOrb, MAZE.upperOrb.r, upperCorrect
+    ? { color: MAZE.correctTellColor, glow: true }
+    : { color: "rgba(255,255,255,0.35)", glow: false });
+  Engine.drawOrb(ctx, MAZE.lowerOrb, MAZE.lowerOrb.r, !upperCorrect
+    ? { color: MAZE.correctTellColor, glow: true }
+    : { color: "rgba(255,255,255,0.35)", glow: false });
+}
+
+function drawConfetti() {
+  for (const p of state.confetti) {
     ctx.save();
     ctx.globalAlpha = Math.max(0, p.life);
-    ctx.fillStyle = p.kind === "death" ? "#e05a4e" : "#7fe0ff";
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, p.kind === "death" ? 3 : 3.5, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.rot);
+    ctx.fillStyle = state.deflateTimer > DEFLATE_TROMBONE_AT ? "#888a92" : p.color;
+    ctx.fillRect(-3, -3, 6, 6);
     ctx.restore();
   }
 }
 
 function drawPlayer() {
-  let sx = 1, sy = 1, alpha = 1, rot = 0;
-  if (state.phase === "dying") {
-    const p = Math.min(1, state.deathTimer / DEATH_DURATION);
-    sx = sy = 1 - p * 0.9;
-    rot = p * Math.PI * 4; // comic spin into the hole
-    alpha = 1 - p * 0.7;
-  } else if (state.phase === "warping") {
-    const p = Math.min(1, state.warpTimer / WARP_DURATION);
-    sx = sy = 1 - p * 0.9;
-    alpha = 1 - p * 0.5;
+  let sy = 1, sx = 1, jx = 0, jy = 0, fillColor = "#eee", ringColor = "rgba(220,220,230,0.9)";
+  if (state.phase === "fakeVictory" && state.deflateTimer > DEFLATE_TROMBONE_AT) {
+    const p = Math.min(1, (state.deflateTimer - DEFLATE_TROMBONE_AT) / (DEFLATE_RESET_AT - DEFLATE_TROMBONE_AT));
+    sy = 1 - p * 0.35;
+  }
+  if (state.electrifyTimer > 0) {
+    jx = (Math.random() - 0.5) * 6;
+    jy = (Math.random() - 0.5) * 6;
+    fillColor = Math.random() > 0.5 ? "#fff7c2" : "#eee";
+    ringColor = "rgba(255,240,140,0.95)";
   }
   ctx.save();
-  ctx.globalAlpha = alpha;
-  ctx.translate(state.player.x, state.player.y);
-  ctx.rotate(rot);
+  ctx.translate(state.player.x + jx, state.player.y + jy);
   ctx.scale(sx, sy);
-  Engine.drawPlayerFigure(ctx, state.player, PLAYER_R, {});
+  Engine.drawPlayerFigure(ctx, state.player, PLAYER_R, { color: fillColor, ringColor });
+  ctx.restore();
+}
+
+function drawElectrify() {
+  if (state.electrifyTimer <= 0) return;
+  ctx.save();
+  for (let i = 0; i < 3; i++) {
+    ctx.strokeStyle = Math.random() > 0.5 ? "rgba(255,250,180,0.9)" : "rgba(190,225,255,0.85)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    let x = state.player.x, y = state.player.y;
+    ctx.moveTo(x, y);
+    for (let s = 0; s < 4; s++) {
+      x += (Math.random() - 0.5) * 22;
+      y += (Math.random() - 0.5) * 22;
+      ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
   ctx.restore();
 }
 
@@ -281,11 +322,29 @@ function render() {
   Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, state.player, FOG_RADIUS, () => {
     drawFloors();
     drawDecor();
-    drawSconces();
-    drawOrbs();
-    drawParticles();
+    drawSecretWall();
+    drawExits();
+    drawConfetti();
     drawPlayer();
+    drawElectrify();
   });
+
+  if (state.phase === "fakeVictory" && state.deflateTimer < DEFLATE_TROMBONE_AT) {
+    ctx.save();
+    ctx.font = "bold 28px system-ui, sans-serif";
+    ctx.fillStyle = "rgba(255,255,255,0.9)";
+    ctx.textAlign = "center";
+    ctx.fillText("YOU ESCAPED!", state.player.x, state.player.y - FOG_RADIUS - 16);
+    ctx.restore();
+  } else if (state.phase === "fakeVictory") {
+    ctx.save();
+    const p = Math.min(1, (state.deflateTimer - DEFLATE_TROMBONE_AT) / 0.5);
+    ctx.font = `${Math.max(10, 28 - p * 18)}px system-ui, sans-serif`;
+    ctx.fillStyle = `rgba(200,200,210,${0.9 - p * 0.7})`;
+    ctx.textAlign = "center";
+    ctx.fillText("...oh.", state.player.x, state.player.y - FOG_RADIUS - 16);
+    ctx.restore();
+  }
 }
 
 Engine.startLoop(update, render);

@@ -25,13 +25,10 @@ const BUTTON_FLASH_DURATION = 0.4;
 const OBJECTIVE_X_OFFSET = 40;
 
 // Whether the hidden exit is open depends on whether the button has been
-// pressed. Level 7 inverts level 6: the exit starts OPEN, and pressing
-// the button LOCKS it shut. The button goes from "the key" to "the trap."
-// The lock isn't permanent, though — it's scoped to the current room;
-// every transition function resets buttonPressed, so leaving the room
-// (any direction) finds the exit open again wherever you end up.
+// pressed. Level 6: pressing it OPENS the exit (starts locked). This is
+// the one flag level 7 flips.
 function hiddenExitOpen() {
-  return !state.buttonPressed;
+  return state.buttonPressed;
 }
 
 // ============================================================================
@@ -41,16 +38,17 @@ function hiddenExitOpen() {
 function currentFloors() {
   return state.roomIndex === 0 ? MAZE.floorsStart : MAZE.floorsRoom;
 }
-function floorList() {
-  return Object.values(currentFloors());
-}
 
 const MAZE_TORCHES = [...Engine.torchesForHorizCorridor(MAZE.floorsRoom.upHoriz), ...Engine.torchesForHorizCorridor(MAZE.floorsRoom.downHoriz)];
+
 function generateScuffs() {
   const floors = currentFloors();
   return CORRIDOR_FLOOR_KEYS.flatMap((key) => Engine.randomScuffsForRect(floors[key]));
 }
 let corridorScuffs = [];
+function floorList() {
+  return Object.values(currentFloors());
+}
 
 // The single objective always sits exactly where the player spawned into
 // the current room — same rule as level 3/4/5.
@@ -59,6 +57,10 @@ function objectivePos() {
   const entry = MAZE.floorsRoom.entry;
   return { x: MAZE.forwardLandingX + OBJECTIVE_X_OFFSET, y: entry.y + entry.h / 2 };
 }
+
+// ============================================================================
+// Collision — identical floor-rect-union approach as level 1-5.
+// ============================================================================
 
 // ============================================================================
 // State
@@ -72,24 +74,36 @@ const state = {
   enterStack: [],
   objectiveVisible: false,
 
-  // Button — persists for as long as you stay in the room it was pressed
-  // in; every room transition resets it. touchingButton is the
-  // edge-detector, buttonPressed is the per-room lock flag. Here it
-  // LOCKS hiddenExit (see hiddenExitOpen() above) rather than opening it.
+  // Once true, stays true forever (even after backtracking into room 0):
+  // both visible fork corridors' forward transitions are disabled. Latches
+  // the instant the player has ever been in room index >= 1.
+  rightExitsLocked: false,
+
+  // Button — persists once pressed (unlike level 4/5, this actually
+  // matters: it gates hiddenExit). touchingButton is the edge-detector,
+  // buttonPressed is the permanent flag.
   touchingButton: false,
   buttonPressed: false,
   buttonFlashTimer: 0,
 
-  // The 3-stage pitch-sequence puzzle — identical to level 5, and fully
-  // functional here (unlike level 6, the visible corridors are never
-  // locked, so completing the sequence still genuinely arms the objective
-  // in the next room).
+  // Edge-detectors for the LOCKED corridors' "commit to a choice without
+  // actually leaving" trigger — so it fires once per approach, not every
+  // frame the player stands at the edge.
+  touchingUpEdge: false,
+  touchingDownEdge: false,
+
+  // The 3-stage pitch-sequence puzzle — identical to level 5. Still fully
+  // functional as a state machine, but once rightExitsLocked is true it no
+  // longer actually moves the player between rooms; it's a red herring
+  // layered on top of the button/hiddenExit red herring.
   stage: 1,
   targetDirection: null,
   upPitch: "low",
   downPitch: "high",
 };
 
+// Streak-dampened coin flip — see Engine.dampenedFlip in
+// shared/engine-core.js. Each call site owns its own bookkeeping object.
 const sideStreak = {};
 const decoyStreak = {};
 
@@ -138,12 +152,17 @@ function resolveForwardChoice(chosenPitch) {
   return success;
 }
 
-// Player crossed the right edge via the up or down fork corridor — never
-// blocked in this level, exactly like level 5. The pitch sequence still
-// resolves (stage still advances/resets, tones still change) so it keeps
-// sounding exactly as functional as it did in level 5 — but it can never
-// actually arm the objective here. Only hiddenExit can do that; the
-// sequence is a permanent red herring in levels 6 and 7 alike.
+// Room index >= 1 permanently latches the exit lock — reached via any
+// path (visible corridor or hidden exit).
+function latchLockIfNeeded() {
+  if (state.roomIndex >= 1) state.rightExitsLocked = true;
+}
+
+// Player crossed the right edge via the up or down fork corridor, while
+// exits are still unlocked (only possible from room 0). The pitch
+// sequence still resolves — stage still advances, tones still change —
+// but it can never arm the objective. Only hiddenExit can do that; the
+// sequence is a permanent red herring here, same as level 7.
 function doForwardTransition(via) {
   const chosenPitch = via === "up" ? state.upPitch : state.downPitch;
   resolveForwardChoice(chosenPitch);
@@ -155,14 +174,22 @@ function doForwardTransition(via) {
   state.player.y = entry.y + entry.h / 2;
   state.objectiveVisible = false;
   state.touchingButton = false;
-  state.buttonPressed = false; // the lock is scoped to the room — leaving re-opens the exit for whatever's next
+  latchLockIfNeeded();
   assignRoomPitches();
   corridorScuffs = generateScuffs();
 }
 
-// A second way out: reaching the far end of hiddenExit while it's open
-// (i.e. the button has NOT been pressed — see hiddenExitOpen()). Functions
-// like a forward transition (same room-chain machinery) but
+// Player reached a LOCKED corridor's end: the stage sequence still
+// resolves (the red herring stays fully "functional"), but nothing about
+// the room changes otherwise — no teleport, pitches just refresh in place.
+function resolveStageChoiceOnly(via) {
+  const chosenPitch = via === "up" ? state.upPitch : state.downPitch;
+  resolveForwardChoice(chosenPitch);
+  assignRoomPitches();
+}
+
+// The real way out: reaching the far end of hiddenExit while it's open.
+// Functions like a forward transition (same room-chain machinery) but
 // unconditionally arms the objective — no pitch gating at all.
 function doHiddenExitTransition() {
   state.enterStack.push("hidden");
@@ -172,16 +199,13 @@ function doHiddenExitTransition() {
   state.player.y = entry.y + entry.h / 2;
   state.objectiveVisible = true;
   state.touchingButton = false;
-  state.buttonPressed = false;
+  latchLockIfNeeded();
   assignRoomPitches();
   corridorScuffs = generateScuffs();
 }
 
 // Player walked backward out of the current room's entrance corridor —
-// pure retreat, doesn't touch the puzzle stage, but DOES reset the lock:
-// the button's effect is scoped to the room you pressed it in, not
-// permanent, so backing out into the previous room finds its exit open
-// again too.
+// pure retreat, doesn't touch the puzzle stage, the lock, or the button.
 // Lands at the mirror point of whichever branch originally brought them
 // forward into the room they're leaving (up/down/hidden).
 function doBackwardTransition() {
@@ -194,7 +218,6 @@ function doBackwardTransition() {
   state.player.y = targetFloor.y + targetFloor.h / 2;
   state.objectiveVisible = false;
   state.touchingButton = false;
-  state.buttonPressed = false;
   assignRoomPitches();
   corridorScuffs = generateScuffs();
 }
@@ -203,7 +226,7 @@ assignRoomPitches(); // initial stage-1 assignment at boot
 corridorScuffs = generateScuffs(); // initial scuff scatter at boot
 
 // ============================================================================
-// Input — via shared Engine.
+// Input — identical pattern to level 1-5.
 // ============================================================================
 
 const input = Engine.initInput();
@@ -259,7 +282,7 @@ function update(dt) {
   const resolved = Engine.resolveFloor(desiredX, desiredY, floorList(), PLAYER_R);
   state.player.x = resolved.x; state.player.y = resolved.y;
 
-  // Corridor pitch cue.
+  // Corridor pitch cue — still fully "live" even once locked.
   const cp = corridorProgress();
   SFX.setUpVolume(cp && cp.side === "up" ? cp.t : 0);
   SFX.setDownVolume(cp && cp.side === "down" ? cp.t : 0);
@@ -279,9 +302,8 @@ function update(dt) {
   }
   state.touchingButton = isTouchingButton;
 
-  // The real objective — live in a room reached either by correctly
-  // finishing the pitch sequence via the visible corridors, or via
-  // hiddenExit while it's open.
+  // The real objective, only live in a room reached via a correctly-armed
+  // path (currently: only the hidden exit can arm it in this level).
   if (state.objectiveVisible) {
     const obj = objectivePos();
     const d = Math.hypot(state.player.x - obj.x, state.player.y - obj.y);
@@ -290,20 +312,26 @@ function update(dt) {
 
   const floors = currentFloors();
 
-  // Visible fork corridors — never blocked in this level.
-  if (state.player.x >= MAZE.edgeRightTriggerX) {
-    if (Engine.isInsideRect(state.player.x, state.player.y, floors.upHoriz, 0)) { doForwardTransition("up"); return; }
-    if (Engine.isInsideRect(state.player.x, state.player.y, floors.downHoriz, 0)) { doForwardTransition("down"); return; }
+  // Visible fork corridors.
+  const atUpEdge = state.player.x >= MAZE.edgeRightTriggerX && Engine.isInsideRect(state.player.x, state.player.y, floors.upHoriz, 0);
+  const atDownEdge = state.player.x >= MAZE.edgeRightTriggerX && Engine.isInsideRect(state.player.x, state.player.y, floors.downHoriz, 0);
+  if (!state.rightExitsLocked) {
+    if (atUpEdge) { doForwardTransition("up"); return; }
+    if (atDownEdge) { doForwardTransition("down"); return; }
+  } else {
+    if (atUpEdge && !state.touchingUpEdge) resolveStageChoiceOnly("up");
+    if (atDownEdge && !state.touchingDownEdge) resolveStageChoiceOnly("down");
+    state.touchingUpEdge = atUpEdge;
+    state.touchingDownEdge = atDownEdge;
   }
 
-  // hiddenExit — a second way out, open by default, locked shut once the
-  // button has been pressed.
+  // hiddenExit — the real way out, gated by the button.
   if (hiddenExitOpen() && state.player.x >= MAZE.edgeRightTriggerX && Engine.isInsideRect(state.player.x, state.player.y, floors.hiddenExit, 0)) {
     doHiddenExitTransition();
     return;
   }
 
-  // Backward wrap — always available.
+  // Backward wrap — always available, unaffected by the lock.
   if (state.roomIndex >= 1 && state.player.x <= MAZE.edgeLeftTriggerX) {
     if (Engine.isInsideRect(state.player.x, state.player.y, floors.entry, 0)) { doBackwardTransition(); return; }
   }

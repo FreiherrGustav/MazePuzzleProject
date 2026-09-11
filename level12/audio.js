@@ -1,12 +1,17 @@
-// Small synth SFX library for level 8's redesign. No persistent tone
-// voices this time — the puzzle is entirely visual (count the rocks, find
-// the matching numeral), so there's nothing for a proximity cue to guide
-// the player toward. Everything here is a one-shot effect.
+// Small synth SFX library for level 6. Three persistent tone voices: two
+// for the fork corridors (up/down, high/medium/low — same as level 5),
+// plus one for the hidden exit branch (a distinct, higher pitch — see
+// MAZE.hiddenExitFreq). The button itself stays silent, same as level 5 —
+// no voice for it at all, just the one-shot click.
 "use strict";
 
 const SFX = (() => {
   let ctx = null;
   let masterGain = null;
+  const SOUND_DIR = "../Sounds/";
+  let exitOrbAudio = null; // "Exit Orb Warp.mp3", preloaded in start()
+  let started = false;
+  let upVoice = null, downVoice = null, hiddenExitVoice = null;
 
   function ensureContext() {
     if (ctx) return;
@@ -16,9 +21,61 @@ const SFX = (() => {
     masterGain.connect(ctx.destination);
   }
 
+  function makeToneVoice(initialFreq) {
+    const bus = ctx.createGain();
+    bus.gain.value = 0;
+    bus.connect(masterGain);
+    const osc = ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.value = initialFreq;
+    const osc2 = ctx.createOscillator(); // quiet octave-up shimmer
+    osc2.type = "sine";
+    osc2.frequency.value = initialFreq * 2;
+    const osc2Gain = ctx.createGain();
+    osc2Gain.gain.value = 0.15;
+    osc.connect(bus);
+    osc2.connect(osc2Gain);
+    osc2Gain.connect(bus);
+    osc.start();
+    osc2.start();
+    return { bus, osc, osc2 };
+  }
+
   function start() {
     ensureContext();
     if (ctx.state === "suspended") ctx.resume();
+    if (!exitOrbAudio) {
+      exitOrbAudio = new Audio(SOUND_DIR + encodeURIComponent("Exit Orb Warp.mp3"));
+      exitOrbAudio.preload = "auto";
+    }
+    if (started) return;
+    started = true;
+    upVoice = makeToneVoice(MAZE.lowFreq);
+    downVoice = makeToneVoice(MAZE.highFreq);
+    hiddenExitVoice = makeToneVoice(MAZE.hiddenExitFreq);
+  }
+
+  function setUpFrequency(f) {
+    if (!ctx || !started) return;
+    upVoice.osc.frequency.setTargetAtTime(f, ctx.currentTime, 0.02);
+    upVoice.osc2.frequency.setTargetAtTime(f * 2, ctx.currentTime, 0.02);
+  }
+  function setDownFrequency(f) {
+    if (!ctx || !started) return;
+    downVoice.osc.frequency.setTargetAtTime(f, ctx.currentTime, 0.02);
+    downVoice.osc2.frequency.setTargetAtTime(f * 2, ctx.currentTime, 0.02);
+  }
+  function setUpVolume(v) {
+    if (!ctx || !started) return;
+    upVoice.bus.gain.setTargetAtTime(Math.max(0, Math.min(1, v)) * 0.28, ctx.currentTime, 0.12);
+  }
+  function setDownVolume(v) {
+    if (!ctx || !started) return;
+    downVoice.bus.gain.setTargetAtTime(Math.max(0, Math.min(1, v)) * 0.28, ctx.currentTime, 0.12);
+  }
+  function setHiddenExitVolume(v) {
+    if (!ctx || !started) return;
+    hiddenExitVoice.bus.gain.setTargetAtTime(Math.max(0, Math.min(1, v)) * 0.28, ctx.currentTime, 0.12);
   }
 
   function tone(freq, dur, type, peak, now, opts) {
@@ -37,8 +94,7 @@ const SFX = (() => {
     osc.stop(now + dur + 0.02);
   }
 
-  // Short dry click — the "clue" that a button was found and pressed,
-  // same feedback used in every other level's hidden buttons.
+  // Short, dry click-thunk — the button's "clue" feedback.
   function buttonClick() {
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -46,70 +102,21 @@ const SFX = (() => {
     tone(90, 0.14, "sine", 0.18, now + 0.05);
   }
 
-  // Wrong button — a harsher, longer zap that reads as final rather than
-  // a warning.
-  function deathZap() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    osc.type = "sawtooth";
-    osc.frequency.setValueAtTime(500, now);
-    osc.frequency.exponentialRampToValueAtTime(1400, now + 0.1);
-    osc.frequency.exponentialRampToValueAtTime(60, now + 0.5);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.32, now + 0.03);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.52);
-    osc.connect(gain);
-    gain.connect(masterGain);
-    osc.start(now);
-    osc.stop(now + 0.54);
-  }
-
-  // Correct button — a rising alarm sweep, played once, signaling the
-  // collapse sequence has begun.
-  function collapseAlarm() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    for (let i = 0; i < 3; i++) {
-      const t = now + i * 0.3;
-      const osc = ctx.createOscillator();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(220, t);
-      osc.frequency.exponentialRampToValueAtTime(660, t + 0.2);
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.0001, t);
-      gain.gain.exponentialRampToValueAtTime(0.25, t + 0.03);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
-      osc.connect(gain);
-      gain.connect(masterGain);
-      osc.start(t);
-      osc.stop(t + 0.26);
-    }
-  }
-
-  // Failed the escape — a low comic thud + descending pitch.
-  function squishThud() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(180, now);
-    osc.frequency.exponentialRampToValueAtTime(40, now + 0.4);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.35, now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
-    osc.connect(gain);
-    gain.connect(masterGain);
-    osc.start(now);
-    osc.stop(now + 0.47);
-  }
-
+  // Real sample -- "Exit Orb Warp.mp3" -- in place of the old synthesized
+  // four-note chime. Plays whenever the player actually reaches the exit
+  // orb; the separate Music-module victory theme (Music.fadeOutAndStop()
+  // elsewhere, a new track picked up on the next level) is untouched.
   function winChime() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    [523.25, 659.25, 784.0, 1046.5].forEach((f, i) => tone(f, 0.5, "sine", 0.25, now + i * 0.09));
+    if (!exitOrbAudio) return;
+    const node = exitOrbAudio.cloneNode();
+    node.volume = 0.7;
+    node.play().catch(() => {});
   }
 
-  return { start, buttonClick, deathZap, collapseAlarm, squishThud, winChime };
+  return {
+    start,
+    setUpFrequency, setDownFrequency,
+    setUpVolume, setDownVolume, setHiddenExitVolume,
+    buttonClick, winChime,
+  };
 })();

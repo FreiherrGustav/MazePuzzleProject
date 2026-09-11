@@ -1,63 +1,49 @@
-// Level 2 — "Second Guessing". Two-corridor geometry reused verbatim from
-// the earlier chime/drone design (same coordinates, still perfectly
-// mirror-symmetric — see the ratio note below), but the content at each
-// end is now this build's actual mechanic: a goal orb that plays a high
-// or low pitch on approach. Which corridor carries which pitch is
-// re-randomized every time the player is reset — see randomizeFork() in
-// game.js.
-//
-// Path lengths (centerline, verified before — exact mirror symmetry):
-//   Up corridor (start -> orbUp):     720px  (150 entry + 570 divergent)
-//   Down corridor (start -> orbDown): 720px  (150 entry + 570 divergent)
-//   Ratio: exactly 1.00.
+// Level 6 — "Three Strikes". Same geometry and orb-swap mechanic as
+// level 4, except the two hidden buttons do nothing at all -- they're
+// still there to be found and stood on, but pressing them has no effect.
+// The wall instead unlocks after the player has walked into it (and been
+// shocked/knocked back) 3 separate times -- see level6/game.js's
+// wallHitCount. Since nothing ever presses button1/button2, the orb
+// swap they used to drive in level 4 never fires either: the lower orb
+// (behind the wall) stays correct the whole way through, same as level
+// 1/3's original assignment, just reached via a different unlock method.
 "use strict";
 
 const MAZE = {
-  // Moved closer to the hub than a straight "150px in" placement would put
-  // it: with FOG_RADIUS=130 and the hub center 150px away, the fork was
-  // sitting just OUTSIDE the fog circle at boot — meaning the level looked
-  // like a single corridor until the player had already walked most of the
-  // way there. At x=250 the hub is 90px away, comfortably inside the fog
-  // radius, so the split is visible from the very first frame.
-  start: { x: 250, y: 325 },
+  start: { x: 190, y: 340 },
   playerR: 13,
 
-  // Every floor rect uses the identical width (70px) and the up/down
-  // branches are exact mirror images of each other across the hub's
-  // vertical center (y=325) — no length, width, or decoration tell.
-  // Overlaps at every turn are >=35px (comfortably past playerR=13's
-  // 26px minimum) to avoid the pinch-point issue documented in level 1's
-  // build notes.
   floors: {
-    entry: { x: 150, y: 290, w: 200, h: 70 },
-    hub: { x: 305, y: 290, w: 70, h: 70 },
-    upVert: { x: 305, y: 175, w: 70, h: 185 },     // reaches down through the hub's full height
-    upHoriz: { x: 305, y: 140, w: 495, h: 85 },
-    downVert: { x: 305, y: 290, w: 70, h: 185 },   // mirrors upVert exactly
-    downHoriz: { x: 305, y: 425, w: 495, h: 85 },  // mirrors upHoriz exactly
+    entry: { x: 150, y: 308, w: 190, h: 64 },
+    hub: { x: 295, y: 295, w: 90, h: 90 },
+    aVert: { x: 295, y: 220, w: 90, h: 120 },
+    aHoriz: { x: 295, y: 175, w: 650, h: 90 },
+    aVert2: { x: 855, y: 175, w: 90, h: 125 },
+    bVert: { x: 308, y: 340, w: 64, h: 100 },
+    bHoriz: { x: 308, y: 408, w: 252, h: 64 },
+    bHoriz2: { x: 510, y: 408, w: 130, h: 64 },
+    phantomDrop: { x: 598, y: 225, w: 64, h: 183 },
+    phantomBack: { x: 385, y: 270, w: 277, h: 64 },
   },
 
-  // Diegetic progress markers (not a numeric HUD) — small sconces near the
-  // start position that light up as cumulative low-pitch successes
-  // accumulate. Placed where the player already stands after every reset.
-  sconces: [
-    { x: 150, y: 305 },
-    { x: 190, y: 305 },
-    { x: 230, y: 305 },
+  hiddenFloorKeys: ["phantomDrop", "phantomBack"],
+
+  // Present but inert -- level6/game.js never wires proximity to these
+  // into anything. Left in so the hidden path still looks/feels the same
+  // to explore; only what happens when you reach the end of it changed.
+  button1: { x: 410, y: 300, r: 24 },
+  button2: { x: 630, y: 385, r: 24 },
+
+  secretWall: { x: 556, y: 408, w: 8, h: 64 },
+
+  torches: [
+    { x: 500, y: 181 }, { x: 500, y: 259 },
+    { x: 760, y: 181 }, { x: 760, y: 259 },
+    { x: 430, y: 414 }, { x: 430, y: 466 },
   ],
 
-  // The two goal orbs. Deliberately named neutrally (up/down, not
-  // "fake"/"real") — there is no fixed identity here, only whichever
-  // pitch got randomly assigned to each on the current attempt.
-  orbUp: { x: 760, y: 175, r: 26 },
-  orbDown: { x: 760, y: 475, r: 26 },
+  upperOrb: { x: 900, y: 300, r: 26 },
+  lowerOrb: { x: 640, y: 440, r: 26 },
 
-  // Both orbs render with this exact color, always, unconditionally — see
-  // drawGoalOrb() in game.js, called identically for both with no
-  // parameter that could vary by which one is currently high/low.
-  orbHaloColor: "rgba(90, 220, 140, 0.9)",
-
-  // Two full octaves apart (880 / 220 = 4) — unambiguous on purpose.
-  highFreq: 880.0, // A5
-  lowFreq: 220.0,  // A3
+  correctTellColor: "#4fd8e8",
 };

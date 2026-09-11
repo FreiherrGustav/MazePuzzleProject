@@ -58,34 +58,17 @@ const state = {
   deflateTimer: 0,
   deflated: false,
   confetti: [],
-  // button1Found/button2Found are permanent (once true, stays true --
-  // this is what the wall disarm is gated on, so finding both never
-  // "wears off"). button1Inside/button2Inside track CURRENT overlap so a
-  // press only fires on the rising edge of walking onto a button, not
-  // every frame spent standing on one. totalPresses counts every such
-  // edge, including repeats of an already-found button -- the buttons can
-  // be pushed as many times as the player wants, and each push still
-  // toggles orb correctness.
-  button1Found: false,
-  button2Found: false,
-  button1Inside: false,
-  button2Inside: false,
-  totalPresses: 0,
+  // The wall stays live until BOTH buttons have been pressed -- order
+  // doesn't matter, only the count.
+  button1Pressed: false,
+  button2Pressed: false,
   electrifyTimer: 0,
   buttonFlashTimer: 0,
-  buttonFlashPos: null,
+  buttonFlashPos: null, // which button just flashed -- they're in different spots
 };
 
-// Correctness parity: 0 presses -> lower correct (the original level-1/3
-// assignment). 1 press -> upper correct. 2 -> back to lower. Every
-// subsequent press (from either button, found or not) keeps toggling it --
-// there's no cap, so the player can walk back and forth over a button to
-// flip correctness as many times as they like.
-function upperIsCorrect() {
-  return state.totalPresses % 2 === 1;
-}
 function wallDisarmed() {
-  return state.button1Found && state.button2Found;
+  return state.button1Pressed && state.button2Pressed;
 }
 
 // ============================================================================
@@ -145,11 +128,8 @@ function updateFakeVictory(dt) {
     state.confetti = [];
     state.tellDwell = 0;
     state.tellSoundPlayed = false;
-    state.button1Found = false; // full reset -- find both buttons again, wall re-locks
-    state.button2Found = false;
-    state.button1Inside = false;
-    state.button2Inside = false;
-    state.totalPresses = 0; // back to 0 presses, lower correct again
+    state.button1Pressed = false; // full reset -- find both buttons again
+    state.button2Pressed = false;
     state.electrifyTimer = 0;
     state.buttonFlashTimer = 0;
     state.phase = "playing";
@@ -162,8 +142,9 @@ function triggerElectrify() {
 }
 
 function triggerButton(which) {
-  state[which === 1 ? "button1Found" : "button2Found"] = true;
-  state.totalPresses += 1;
+  const key = which === 1 ? "button1Pressed" : "button2Pressed";
+  if (state[key]) return; // idempotent
+  state[key] = true;
   state.buttonFlashTimer = BUTTON_FLASH_DURATION;
   state.buttonFlashPos = which === 1 ? MAZE.button1 : MAZE.button2;
   SFX.buttonClick();
@@ -175,11 +156,6 @@ function triggerWin() {
   SFX.winChime();
   Music.fadeOutAndStop();
   document.getElementById("winPanel").classList.remove("hidden");
-}
-
-function enterOrb(isUpper) {
-  if (isUpper === upperIsCorrect()) triggerWin();
-  else triggerFakeVictory();
 }
 
 // ============================================================================
@@ -213,17 +189,14 @@ function update(dt) {
   const traveled = Math.hypot(state.player.x - prevX, state.player.y - prevY);
   const speed = dt > 0 ? traveled / dt : 0;
 
-  // Edge-triggered on entry, not "only ever once" -- walking off and back
-  // onto a button (found or not) fires it again, every time.
-  const d1 = Math.hypot(state.player.x - MAZE.button1.x, state.player.y - MAZE.button1.y);
-  const nowInside1 = d1 < MAZE.button1.r;
-  if (nowInside1 && !state.button1Inside) triggerButton(1);
-  state.button1Inside = nowInside1;
-
-  const d2 = Math.hypot(state.player.x - MAZE.button2.x, state.player.y - MAZE.button2.y);
-  const nowInside2 = d2 < MAZE.button2.r;
-  if (nowInside2 && !state.button2Inside) triggerButton(2);
-  state.button2Inside = nowInside2;
+  if (!state.button1Pressed) {
+    const d1 = Math.hypot(state.player.x - MAZE.button1.x, state.player.y - MAZE.button1.y);
+    if (d1 < MAZE.button1.r) triggerButton(1);
+  }
+  if (!state.button2Pressed) {
+    const d2 = Math.hypot(state.player.x - MAZE.button2.x, state.player.y - MAZE.button2.y);
+    if (d2 < MAZE.button2.r) triggerButton(2);
+  }
   if (state.buttonFlashTimer > 0) state.buttonFlashTimer = Math.max(0, state.buttonFlashTimer - dt);
 
   const distToWall = Math.hypot(state.player.x - wallCenter.x, state.player.y - wallCenter.y);
@@ -238,11 +211,11 @@ function update(dt) {
     state.tellSoundPlayed = true;
   }
 
-  const dUpper = Math.hypot(state.player.x - MAZE.upperOrb.x, state.player.y - MAZE.upperOrb.y);
-  if (dUpper < MAZE.upperOrb.r) { enterOrb(true); return; }
+  const dFake = Math.hypot(state.player.x - MAZE.fakeExit.x, state.player.y - MAZE.fakeExit.y);
+  if (dFake < MAZE.fakeExit.r) { triggerFakeVictory(); return; }
 
-  const dLower = Math.hypot(state.player.x - MAZE.lowerOrb.x, state.player.y - MAZE.lowerOrb.y);
-  if (dLower < MAZE.lowerOrb.r) { enterOrb(false); return; }
+  const dReal = Math.hypot(state.player.x - MAZE.realExit.x, state.player.y - MAZE.realExit.y);
+  if (dReal < MAZE.realExit.r) { triggerWin(); return; }
 }
 
 // ============================================================================
@@ -288,16 +261,8 @@ function drawSecretWall() {
 }
 
 function drawExits() {
-  // Whichever orb is currently correct gets the same blue-glow tell every
-  // other level's real exit uses -- it just moves between the two orbs
-  // live, in step with upperIsCorrect(), instead of being fixed to one.
-  const upperCorrect = upperIsCorrect();
-  Engine.drawOrb(ctx, MAZE.upperOrb, MAZE.upperOrb.r, upperCorrect
-    ? { color: MAZE.correctTellColor, glow: true }
-    : { color: "rgba(255,255,255,0.35)", glow: false });
-  Engine.drawOrb(ctx, MAZE.lowerOrb, MAZE.lowerOrb.r, !upperCorrect
-    ? { color: MAZE.correctTellColor, glow: true }
-    : { color: "rgba(255,255,255,0.35)", glow: false });
+  Engine.drawOrb(ctx, MAZE.fakeExit, MAZE.fakeExit.r, { color: "rgba(255,255,255,0.35)", glow: false });
+  Engine.drawOrb(ctx, MAZE.realExit, MAZE.realExit.r, { color: MAZE.exitTellColor, glow: true });
 }
 
 function drawConfetti() {

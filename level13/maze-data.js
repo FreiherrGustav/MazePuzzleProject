@@ -1,9 +1,17 @@
-// Level 9 — same room + 10-hidden-room geometry as level 8's redesign,
-// unchanged. This level's new mechanic (the moving wall light) depends on
-// the exact existing layout: the left/right wall torches sit at the room's
-// vertical midpoint, which happens to be exactly where hidden rooms IX
-// (left wall) and IV (right wall) sit too — so each side torch starts out
-// already "over" one specific door. See level9/game.js for how that's used.
+// Level 13 (redesign) — the old two-corridor fork is gone. The entrance
+// corridor now opens into one large room, ringed by X hidden rooms placed
+// with mirror symmetry (left-right AND top-bottom) around it. X is fixed
+// at design time — see the note below — while WHICH hidden room holds the
+// correct button re-randomizes every fresh load.
+//
+// Why X = 10: the room markers are Roman numerals I through X, which caps
+// out at 10 as a single-symbol numeral (XI would need a second symbol,
+// breaking the "I to X" range). 10 also comfortably fits with full mirror
+// symmetry around a rectangular room: 2 hidden rooms on the top wall, 2 on
+// the bottom (both pairs straddling center, clear of the entrance
+// corridor which sits bottom-center), and 3 on each side wall (evenly
+// spaced, centered on the room's vertical midpoint). 2+2+3+3 = 10, and
+// both mirror axes hold exactly.
 "use strict";
 
 // Every hidden branch overlaps the room's wall by 40px (or the entrance
@@ -44,8 +52,7 @@ function hiddenRoomsList() {
   // `side` drives the numeral's reading direction in game.js — top/bottom
   // numerals sit upright, left numerals read bottom-to-top, right
   // numerals read top-to-bottom, so each one visually "faces" its own
-  // door the way a sign would. It's also what level9's game.js uses to
-  // group rooms by wall for the moving-light mechanic.
+  // door the way a sign would.
   // `roomMouth` is a second anchor point, mirroring `button`'s own
   // BUTTON_INSET but from the branch's INNER (room-facing) end instead of
   // its outer dead-end -- this is where a trap room's tiger spawns (see
@@ -143,10 +150,8 @@ const MAZE = {
 
   // Three wall-mounted torches around the room, same warm color as every
   // other level. The fourth (south wall, dead center) sat right at the
-  // entrance corridor's mouth — omitted so the walkway into the room
-  // isn't pre-lit. The left/right entries here are each level9's STARTING
-  // position only — game.js relocates whichever one is in play once the
-  // reveal button is pressed; see torchesForRender() there.
+  // entrance corridor's mouth — removed so the walkway into the room
+  // isn't pre-lit.
   torches: [
     { x: 450, y: ROOM.y + 6 },
     { x: ROOM.x + 6, y: ROOM.y + ROOM.h / 2 },

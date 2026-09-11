@@ -1,54 +1,49 @@
-// Level 10 — same room + 10-hidden-room geometry as level 8/9, unchanged.
-// This level's new mechanic: the correct hidden room (rock-count match)
-// doesn't touch the electrified fence at all — pressing its button is
-// silent and looks like it does nothing. What it actually does is add a
-// hidden corridor to the floor union: a spoke from that ONE room's dead
-// end out to a ring that runs all the way around the OUTSIDE of the room
-// and its branches, then down to the escape orb — entering from below the
-// fence's contact zone, so the electrified fence is bypassed entirely
-// rather than ever becoming passable. See level10/game.js for how the
-// ring/spoke/connector below get stitched together and gated behind that
-// one button.
+// Level 16 — "Atmosphere Factory" (ten-color sequence puzzle). Reuses the
+// room+rocks family's shared base layout verbatim -- `hiddenRoomsList()`,
+// the same ring-of-10 mirror-symmetric branch generator levels 12-14 (and
+// 16) already established, copied here unchanged rather than building new
+// geometry from scratch. This is a genuinely new mechanic within that
+// base, not a variant of the rock-counting/button-role systems those
+// levels use: no rocks, no button roles, no death/falseCollapse/tiger
+// rooms at all. Instead, ten colored floor tiles sit directly in the
+// central room (visible, walkable-over, one color each, no repeats), and
+// the ten hidden rooms are purely informational this time -- each one
+// eventually reveals (via the project's existing dwell-time proximity
+// tell, not a new detection method -- see game.js) which color belongs at
+// that room's own fixed sequence position. Room I's numeral already means
+// "step 1" in this family's existing convention; the new part is the
+// colored mist tint that room reveals, telling you WHICH color step 1
+// actually is. Stepping the ten tiles in that order, in one unbroken run,
+// unlocks the exit -- reusing the family's own electrified-wall/
+// sealed-wall-becomes-passable pattern, its simplest form (a straight
+// toggle, no collapse-timer race, since nothing here is meant to kill you).
 "use strict";
 
+// Identical to level 12's own numbers -- same reasoning documented there
+// for why the room sits shifted up and the entrance corridor runs long
+// (keeping the electrified wall just past FOG_RADIUS from the start).
 const ROOM = { x: 250, y: 125, w: 400, h: 260 }; // x:250-650, y:125-385, center (450,255)
+const ENTRY_VERT = { x: 415, y: 350, w: 70, h: 295 };
 
-const ENTRY_VERT = { x: 415, y: 350, w: 70, h: 295 }; // y:350-645, overlaps room's bottom by 35px
-
-// The visual wall cap (rendered, level-1 style) partway down the entrance
-// corridor. Never actually blocks collision — ENTRY_VERT is one
-// continuous floor rect straight through it — but touching its contact
-// zone electrifies the player (brief comic stun) until wallPassable. In
-// this level wallPassable never becomes true; the fence is a permanent
-// red herring, and the electrify-knockback (see game.js) makes it a real
-// barrier all the same — the only way past is the hidden outer path.
 const WALL_BLOCK = { x: 415, y: 606, w: 70, h: 8 };
-const WALL_CONTACT_ZONE = { x: 403, y: 598, w: 94, h: 24 }; // y:598-622
+const WALL_CONTACT_ZONE = { x: 403, y: 598, w: 94, h: 24 };
 
-// Shared with the hidden-room builder below and with the outer-ring
-// geometry further down — hoisted here so both stay in sync.
-const BRANCH_DEPTH = 110; // outward extension past the room wall
-const OVERLAP = 40;       // overlap back into the room
-const CORRIDOR_W = 70;    // branch/ring width, same convention as every other level's corridors
-const BUTTON_INSET = 24;  // distance from the branch's outer dead-end
+// ============================================================================
+// The room+rocks family's own hidden-branch generator, copied verbatim
+// from level 12 -- one source of truth for the ring-of-10 wall math,
+// reused rather than reinvented. `button` (each room's own dwell-tell
+// anchor here, not a press-button) and `roomMouth` are kept even though
+// this level never spawns a tiger or wires a real button click, purely so
+// this stays a drop-in copy of the shared generator rather than a
+// diverging fork of it.
+// ============================================================================
 
 function hiddenRoomsList() {
-  // `side` drives the numeral's reading direction in game.js — top/bottom
-  // numerals sit upright, left numerals read bottom-to-top, right
-  // numerals read top-to-bottom — and it's also what level10's game.js
-  // uses to pick which of the four spoke shapes to build for the
-  // correct room.
-  // `roomMouth` is a second anchor point, mirroring `button`'s own
-  // BUTTON_INSET but from the branch's INNER (room-facing) end instead of
-  // its outer dead-end -- this is where a trap room's tiger spawns (see
-  // game.js), not at the button itself. Spawning at the button put the
-  // tiger right on top of the player the instant it woke (the player has
-  // to be standing at the button for TIGER_WAKE_DELAY to even elapse),
-  // so the catch and the wake cue landed on the same frame and the
-  // roar/scream never had time to register as separate beats. roomMouth
-  // gives it the branch's full depth to close, so the growl, then (once
-  // the player bolts) the scream, both play out before the catch -- the
-  // wake TIMING itself (TIGER_WAKE_DELAY) is untouched.
+  const BRANCH_DEPTH = 110;
+  const OVERLAP = 40;
+  const CORRIDOR_W = 70;
+  const BUTTON_INSET = 24;
+
   function top(x, numeral) {
     return {
       numeral, side: "top",
@@ -102,6 +97,78 @@ function hiddenRoomsList() {
 
 const HIDDEN_ROOMS = hiddenRoomsList();
 
+// ============================================================================
+// The ten-color mechanic.
+// ============================================================================
+
+// Ten distinct, easily-separable hues. This array's own ORDER never
+// shuffles -- it's the fixed palette-to-tile-grid mapping (see TILES
+// below), so the tiles themselves sit in the same place with the same
+// color every session, staying learnable across replays. Only the
+// REQUIRED STEP ORDER (SOLUTION_ORDER) is randomized.
+const COLOR_PALETTE = [
+  { name: "red", hex: "#e5484d" },
+  { name: "orange", hex: "#f5a623" },
+  { name: "yellow", hex: "#f2d94e" },
+  { name: "green", hex: "#3ecf6c" },
+  { name: "teal", hex: "#22c7c7" },
+  { name: "blue", hex: "#4c8dff" },
+  { name: "violet", hex: "#9b6bf2" },
+  { name: "magenta", hex: "#e964c6" },
+  { name: "brown", hex: "#b5651d" },
+  { name: "white", hex: "#f0f0f0" },
+];
+
+// A plain 2x5 grid embedded in the central room's own floor -- no new
+// floor rects needed (ROOM already covers this whole area), just visual
+// + proximity-trigger circles. 75px column/row spacing is comfortably
+// wider than 2x TILE_R (36px), so adjacent tiles' trigger circles can
+// never touch, and both rows sit clear of the entrance corridor's own
+// mouth (y:350-385) and every wall. Shrunk from the original 26 so the
+// stone images read as tiles set into the floor rather than crowding it.
+const TILE_R = 18;
+function tileGrid() {
+  const cols = [300, 375, 450, 525, 600];
+  const rows = [195, 315];
+  const tiles = [];
+  let i = 0;
+  rows.forEach((y) => {
+    cols.forEach((x) => {
+      tiles.push({ x, y, r: TILE_R, colorIndex: i });
+      i++;
+    });
+  });
+  return tiles;
+}
+const TILES = tileGrid();
+
+// The one thing decided once per session: a random permutation of all 10
+// color indices. SOLUTION_ORDER[k] is the color required at step k+1 --
+// and, since HIDDEN_ROOMS is built in hiddenRoomsList()'s own fixed
+// clockwise I-X order, also the color hidden room k's mist reveals once
+// discovered: room I (step 1) tells you SOLUTION_ORDER[0], room II
+// (step 2) tells you SOLUTION_ORDER[1], and so on. The room's existing
+// numeral is what already means "this is step N" in this family's
+// convention (levels 12-14/16 use it for "the correct room," here it's
+// "the room for this sequence position") -- the new mist tint is what
+// ties it to a specific color.
+function shuffledIndices(n) {
+  const a = [];
+  for (let i = 0; i < n; i++) a.push(i);
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = a[i]; a[i] = a[j]; a[j] = tmp;
+  }
+  return a;
+}
+const SOLUTION_ORDER = shuffledIndices(COLOR_PALETTE.length);
+HIDDEN_ROOMS.forEach((room, i) => { room.requiredColorIndex = SOLUTION_ORDER[i]; });
+
+// floors + hiddenFloorKeys: same convention every level in this project
+// uses -- everything in `floors` is part of the collidable union, but
+// drawFloors() skips whatever key is listed in hiddenFloorKeys, so the 10
+// hidden rooms are fully walkable and never rendered as ordinary lit
+// floor (their own mist tint, once revealed, is drawn separately).
 const FLOORS = { room: ROOM, entryVert: ENTRY_VERT };
 const HIDDEN_FLOOR_KEYS = [];
 HIDDEN_ROOMS.forEach((r, i) => {
@@ -110,61 +177,8 @@ HIDDEN_ROOMS.forEach((r, i) => {
   HIDDEN_FLOOR_KEYS.push(key);
 });
 
-// ============================================================================
-// The outer ring — a rectangular loop running RING_GAP clear of every
-// branch's dead end (not overlapping any of them — see below), plus two
-// mirrored connectors (west AND east of the entrance corridor) dropping
-// from the ring's south side down to the escape orb. None of this is ever
-// added to `floors` above — it's collision-only, appended to game.js's
-// floor list solely once the correct button is pressed, and never
-// rendered (there's nothing to skip-render — it simply isn't part of
-// MAZE.floors until then).
-//
-// RING_GAP is a genuine GAP, not an overlap: the ring's near edge sits
-// RING_GAP past every branch's outward tip, so it never enters a branch's
-// own floor rect. That matters because branches on the same wall share
-// one x (or y) band — if the ring dipped into that band at all, it would
-// pass within trigger range of EVERY button on that wall, not just the
-// correct room's, letting the player accidentally set off a neighboring
-// room's death/false-collapse just by walking the ring past it. Only the
-// one per-session SPOKE (below, in game.js) is allowed to reach in close
-// enough to touch a button — and it's shaped narrow enough (70px, exactly
-// the correct room's own branch width) that it can't reach any neighbor's.
-//
-// Both escape connectors are routed to stay clear of WALL_CONTACT_ZONE
-// (x:403-497, y:598-622) at every point: the west leg sits entirely west
-// of x=403, the east leg entirely east of x=497, and both horizontal jogs
-// into the escape orb sit entirely below y=622 — so walking the hidden
-// path never triggers the fence's zap, unlike approaching from straight
-// down the entrance corridor.
-// ============================================================================
-
-const RING_GAP = 40; // clearance between a branch's outward tip and the ring's near edge
-
-const RING_NEAR_TOP = ROOM.y - BRANCH_DEPTH - RING_GAP;                    // -25
-const RING_OUTER_TOP = RING_NEAR_TOP - CORRIDOR_W;                         // -95
-const RING_NEAR_BOTTOM = ROOM.y + ROOM.h + BRANCH_DEPTH + RING_GAP;        // 535
-const RING_OUTER_BOTTOM = RING_NEAR_BOTTOM + CORRIDOR_W;                   // 605
-const RING_NEAR_LEFT = ROOM.x - BRANCH_DEPTH - RING_GAP;                   // 100
-const RING_OUTER_LEFT = RING_NEAR_LEFT - CORRIDOR_W;                       // 30
-const RING_NEAR_RIGHT = ROOM.x + ROOM.w + BRANCH_DEPTH + RING_GAP;         // 800
-const RING_OUTER_RIGHT = RING_NEAR_RIGHT + CORRIDOR_W;                     // 870
-
-const RING_TOP_RECT = { x: RING_OUTER_LEFT, y: RING_OUTER_TOP, w: RING_OUTER_RIGHT - RING_OUTER_LEFT, h: CORRIDOR_W };
-const RING_BOTTOM_RECT = { x: RING_OUTER_LEFT, y: RING_NEAR_BOTTOM, w: RING_OUTER_RIGHT - RING_OUTER_LEFT, h: CORRIDOR_W };
-const RING_LEFT_RECT = { x: RING_OUTER_LEFT, y: RING_OUTER_TOP, w: CORRIDOR_W, h: RING_OUTER_BOTTOM - RING_OUTER_TOP };
-const RING_RIGHT_RECT = { x: RING_NEAR_RIGHT, y: RING_OUTER_TOP, w: CORRIDOR_W, h: RING_OUTER_BOTTOM - RING_OUTER_TOP };
-
-// West leg: entirely west of the fence's contact zone (x<403 throughout).
-const ESCAPE_CONNECTOR_VERT_WEST = { x: 320, y: RING_NEAR_BOTTOM, w: 70, h: 128 }; // y:535-663, x:320-390
-const ESCAPE_JOG_WEST = { x: 320, y: 623, w: 200, h: 57 };                        // y:623-680, x:320-520
-
-// East leg: mirrors the west one, entirely east of the zone (x>497 throughout).
-const ESCAPE_CONNECTOR_VERT_EAST = { x: 530, y: RING_NEAR_BOTTOM, w: 70, h: 128 }; // y:535-663, x:530-600
-const ESCAPE_JOG_EAST = { x: 380, y: 623, w: 200, h: 57 };                        // y:623-680, x:380-580
-
 const MAZE = {
-  start: { x: 450, y: 465 }, // 80px from the room (visible in fog), 145px from the wall (not visible)
+  start: { x: 450, y: 465 },
   playerR: 13,
 
   floors: FLOORS,
@@ -173,27 +187,14 @@ const MAZE = {
   wallContactZone: WALL_CONTACT_ZONE,
   hiddenRooms: HIDDEN_ROOMS,
 
-  // Outer-path pieces, exposed individually (not just as a list) so
-  // game.js can align each side's spoke against the matching ring
-  // segment's exact coordinates.
-  ringTop: RING_TOP_RECT,
-  ringBottom: RING_BOTTOM_RECT,
-  ringLeft: RING_LEFT_RECT,
-  ringRight: RING_RIGHT_RECT,
-  escapeConnectorVertWest: ESCAPE_CONNECTOR_VERT_WEST,
-  escapeJogWest: ESCAPE_JOG_WEST,
-  escapeConnectorVertEast: ESCAPE_CONNECTOR_VERT_EAST,
-  escapeJogEast: ESCAPE_JOG_EAST,
+  colorPalette: COLOR_PALETTE,
+  tiles: TILES,
+  solutionOrder: SOLUTION_ORDER,
 
   escapeOrb: { x: 450, y: 625, r: 26 },
   objectiveR: 26,
   orbHaloColor: "rgba(90, 220, 140, 0.9)",
 
-  // Three wall-mounted torches around the room, same warm color as every
-  // other level. The fourth (south wall, dead center) sat right at the
-  // entrance corridor's mouth — omitted so the walkway into the room
-  // isn't pre-lit. Unlike level 9, nothing moves these — level 10's twist
-  // is entirely about the hidden path, not the lights.
   torches: [
     { x: 450, y: ROOM.y + 6 },
     { x: ROOM.x + 6, y: ROOM.y + ROOM.h / 2 },

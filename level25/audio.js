@@ -1,25 +1,18 @@
-// Small synth SFX library for level 25. The one new voice here is a
-// persistent "hum" -- a single high-pitched tone (880Hz, "A5," matching
-// level 6's own highFreq/"two octaves apart" convention) whose volume
-// crossfades in on proximity to whichever corridor currently carries it,
-// same gain-bus + StereoPannerNode shape as level 20's own bridgeVoice/
-// setBridgeCue -- just one voice instead of a dual up/down pair, since only
-// the correct path (or, in the Minotaur room, the hidden wall once hinted)
-// ever hums here; everything else stays silent. Tiger/win cues are the
-// same plain synth shapes every other level already uses; portalFallCue is
-// the real "Ah portal fall.mp3" sample level 23 already ships, reused here
-// as a purely audible flavor difference from a floor-collapse trap -- both
-// still end the same way (the ordinary falling-hole death sequence).
+// Small synth SFX library for level 24 -- a superset of level 12's
+// button/collapse/death cues (the Atmosphere Factory's hidden-room ring)
+// and level 20's fall whistle (Paths A/B/C's floor traps), plus two new
+// cues of its own: a calm "safe confirm" for the one hidden-room button
+// that deliberately never starts the collapse timer, and the door's own
+// unlock tone once all three conditions are met. The Minotaur's own
+// vocal cues (hello/phrase/goodbye/escape) are real recorded clips played
+// by shared/minotaur.js, not synthesized here.
 "use strict";
 
 const SFX = (() => {
   let ctx = null;
   let masterGain = null;
-  let humVoice = null;
-
   const SOUND_DIR = "../Sounds/";
-  const PORTAL_FALL_FILE = "Ah portal fall.mp3";
-  let portalFallAudio = null;
+  let exitOrbAudio = null; // "Exit Orb Warp.mp3", preloaded in start()
 
   function ensureContext() {
     if (ctx) return;
@@ -32,46 +25,19 @@ const SFX = (() => {
   function start() {
     ensureContext();
     if (ctx.state === "suspended") ctx.resume();
-    if (!portalFallAudio) {
-      portalFallAudio = new Audio(SOUND_DIR + encodeURIComponent(PORTAL_FALL_FILE));
-      portalFallAudio.preload = "auto";
+    if (!exitOrbAudio) {
+      exitOrbAudio = new Audio(SOUND_DIR + encodeURIComponent("Exit Orb Warp.mp3"));
+      exitOrbAudio.preload = "auto";
     }
-    if (humVoice) return;
-    const bus = ctx.createGain();
-    bus.gain.value = 0;
-    const panner = ctx.createStereoPanner();
-    const osc = ctx.createOscillator();
-    osc.type = "sine";
-    osc.frequency.value = 880.0; // A5 -- "the high pitch"
-    const osc2 = ctx.createOscillator(); // quiet detuned shimmer for presence
-    osc2.type = "sine";
-    osc2.frequency.value = 880.0 * 1.006;
-    const osc2Gain = ctx.createGain();
-    osc2Gain.gain.value = 0.35;
-    osc.connect(bus);
-    osc2.connect(osc2Gain);
-    osc2Gain.connect(bus);
-    bus.connect(panner);
-    panner.connect(masterGain);
-    osc.start();
-    osc2.start();
-    humVoice = { bus, panner };
   }
 
-  // `closeness` 0 (out of range / no cue active) -> 1 (dead on the
-  // corridor's centerline). `pan` -1 (left) -> 1 (right).
-  function setHumCue(closeness, pan) {
-    if (!ctx || !humVoice) return;
-    const v = Math.max(0, Math.min(1, closeness));
-    humVoice.bus.gain.setTargetAtTime(v * 0.18, ctx.currentTime, 0.1);
-    humVoice.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), ctx.currentTime, 0.1);
-  }
-
-  function tone(freq, dur, type, peak, now) {
+  function tone(freq, dur, type, peak, now, opts) {
+    opts = opts || {};
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = type || "sine";
     osc.frequency.setValueAtTime(freq, now);
+    if (opts.slideTo) osc.frequency.exponentialRampToValueAtTime(opts.slideTo, now + dur);
     gain.gain.setValueAtTime(0.0001, now);
     gain.gain.exponentialRampToValueAtTime(peak, now + Math.min(0.02, dur * 0.2));
     gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
@@ -81,7 +47,67 @@ const SFX = (() => {
     osc.stop(now + dur + 0.02);
   }
 
-  // Classic cartoon "falling" slide-whistle -- floor-collapse wrong turns.
+  function buttonClick() {
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    tone(180, 0.09, "square", 0.22, now);
+    tone(90, 0.14, "sine", 0.18, now + 0.05);
+  }
+
+  function deathZap() {
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(500, now);
+    osc.frequency.exponentialRampToValueAtTime(1400, now + 0.1);
+    osc.frequency.exponentialRampToValueAtTime(60, now + 0.5);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.32, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.52);
+    osc.connect(gain);
+    gain.connect(masterGain);
+    osc.start(now);
+    osc.stop(now + 0.54);
+  }
+
+  function collapseAlarm() {
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    for (let i = 0; i < 3; i++) {
+      const t = now + i * 0.3;
+      const osc = ctx.createOscillator();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(220, t);
+      osc.frequency.exponentialRampToValueAtTime(660, t + 0.2);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(0.25, t + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+      osc.connect(gain);
+      gain.connect(masterGain);
+      osc.start(t);
+      osc.stop(t + 0.26);
+    }
+  }
+
+  function squishThud() {
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(180, now);
+    osc.frequency.exponentialRampToValueAtTime(40, now + 0.4);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.35, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
+    osc.connect(gain);
+    gain.connect(masterGain);
+    osc.start(now);
+    osc.stop(now + 0.47);
+  }
+
   function fallWhistle() {
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -98,20 +124,46 @@ const SFX = (() => {
     osc.stop(now + 0.78);
   }
 
-  // Portal wrong turns -- same falling-hole death sequence as a floor trap,
-  // just an audibly different cue so it reads as "a portal," not a collapse.
-  function portalFallCue() {
-    if (!portalFallAudio) return;
-    const node = portalFallAudio.cloneNode();
-    node.volume = 1.0;
+  // Paths A/B's dwell-tell reveal (the color mist / the Roman numeral) --
+  // same soft two-note twinkle level 15 uses for its own dwell-tells.
+  function reveal() {
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    tone(880, 0.12, "sine", 0.16, now);
+    tone(1318.5, 0.18, "sine", 0.14, now + 0.09);
+  }
+
+  // The one hidden-room button that's actually correct, in the Atmosphere
+  // Factory -- deliberately calm and reassuring, the opposite of
+  // collapseAlarm, since this press is the one that's never in danger.
+  function safeConfirm() {
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    tone(523.25, 0.16, "sine", 0.2, now);
+    tone(659.25, 0.22, "sine", 0.18, now + 0.1);
+  }
+
+  // The electrified door disarming once all three conditions are met.
+  function doorUnlock() {
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    tone(523.25, 0.22, "sine", 0.24, now);
+    tone(783.99, 0.32, "sine", 0.22, now + 0.14);
+  }
+
+  // Real sample -- "Exit Orb Warp.mp3" -- in place of the old synthesized
+  // four-note chime. Plays whenever the player actually reaches the exit
+  // orb; the separate Music-module victory theme (Music.fadeOutAndStop()
+  // elsewhere, a new track picked up on the next level) is untouched.
+  function winChime() {
+    if (!exitOrbAudio) return;
+    const node = exitOrbAudio.cloneNode();
+    node.volume = 0.7;
     node.play().catch(() => {});
   }
 
-  function winChime() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    [523.25, 659.25, 784.0, 1046.5].forEach((f, i) => tone(f, 0.5, "sine", 0.25, now + i * 0.09));
-  }
-
-  return { start, setHumCue, fallWhistle, portalFallCue, winChime };
+  return {
+    start, buttonClick, deathZap, collapseAlarm, squishThud, fallWhistle,
+    reveal, safeConfirm, doorUnlock, winChime,
+  };
 })();

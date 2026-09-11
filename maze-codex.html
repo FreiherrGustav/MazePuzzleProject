@@ -1,0 +1,707 @@
+<title>Maze Puzzle Codex</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400;1,6..72,500&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+
+<style>
+  :root {
+    --bg: #0b0b0f;
+    --surface: #131319;
+    --surface-2: #191922;
+    --border: #26262f;
+    --border-soft: #1c1c24;
+    --text: #eae7e1;
+    --text-dim: #a5a1ae;
+    --text-faint: #6c6878;
+    --accent: #ff8c46;
+    --accent-soft: #ff8c4626;
+    --accent-2: #55c2c0;
+    --accent-2-soft: #55c2c026;
+    --danger: #e0566a;
+
+    --font-display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+    --font-body: "Newsreader", Georgia, "Times New Roman", serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  }
+
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="light"]) {
+      --bg: #f3f2ee;
+      --surface: #ffffff;
+      --surface-2: #ebe9e3;
+      --border: #ddd9d0;
+      --border-soft: #e6e3db;
+      --text: #201e1a;
+      --text-dim: #635e56;
+      --text-faint: #928c80;
+      --accent: #d9691f;
+      --accent-soft: #d9691f1a;
+      --accent-2: #1f8a89;
+      --accent-2-soft: #1f8a891a;
+      --danger: #b13347;
+    }
+  }
+  :root[data-theme="light"] {
+    --bg: #f3f2ee;
+    --surface: #ffffff;
+    --surface-2: #ebe9e3;
+    --border: #ddd9d0;
+    --border-soft: #e6e3db;
+    --text: #201e1a;
+    --text-dim: #635e56;
+    --text-faint: #928c80;
+    --accent: #d9691f;
+    --accent-soft: #d9691f1a;
+    --accent-2: #1f8a89;
+    --accent-2-soft: #1f8a891a;
+    --danger: #b13347;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-body);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  a { color: inherit; }
+
+  .page {
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 5rem 1.5rem 8rem;
+  }
+
+  /* ---------- Header ---------- */
+
+  header.masthead {
+    margin-bottom: 3.5rem;
+  }
+
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--accent);
+    display: flex;
+    align-items: center;
+    gap: 0.6em;
+  }
+  .eyebrow::before {
+    content: "";
+    width: 1.6em;
+    height: 1px;
+    background: var(--accent);
+    opacity: 0.6;
+  }
+
+  h1 {
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: clamp(2.2rem, 6vw, 3.4rem);
+    letter-spacing: -0.01em;
+    line-height: 1.02;
+    margin: 0.5rem 0 0.9rem;
+    text-wrap: balance;
+  }
+
+  .dek {
+    font-size: 1.05rem;
+    color: var(--text-dim);
+    max-width: 46ch;
+    margin: 0;
+  }
+  .dek em {
+    color: var(--text);
+    font-style: normal;
+    border-bottom: 1px solid var(--accent-soft);
+  }
+
+  /* ---------- Section nav ---------- */
+
+  nav.toc {
+    margin-top: 2.6rem;
+    padding-top: 1.6rem;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem 0.5rem;
+  }
+  nav.toc a {
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    letter-spacing: 0.02em;
+    text-decoration: none;
+    color: var(--text-dim);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    padding: 0.34em 0.7em;
+    transition: color 0.15s, border-color 0.15s, background 0.15s;
+  }
+  nav.toc a:hover {
+    color: var(--accent);
+    border-color: var(--accent-soft);
+    background: var(--accent-soft);
+  }
+
+  /* ---------- Sections ---------- */
+
+  section.chapter {
+    margin-top: 4rem;
+    scroll-margin-top: 2rem;
+  }
+
+  .chapter-head {
+    display: flex;
+    align-items: baseline;
+    gap: 0.9rem;
+    margin-bottom: 0.35rem;
+  }
+  .chapter-num {
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    color: var(--accent-2);
+    letter-spacing: 0.04em;
+  }
+  h2.chapter-title {
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 1.5rem;
+    margin: 0;
+    letter-spacing: -0.005em;
+  }
+  .chapter-span {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    color: var(--text-faint);
+    margin-left: auto;
+    white-space: nowrap;
+  }
+  .chapter-note {
+    color: var(--text-dim);
+    font-size: 0.94rem;
+    max-width: 58ch;
+    margin: 0.5rem 0 1.6rem;
+  }
+
+  /* ---------- Level entries ---------- */
+
+  .level {
+    padding: 1.35rem 0;
+    border-top: 1px solid var(--border-soft);
+    scroll-margin-top: 2rem;
+  }
+  .level:last-child { padding-bottom: 0; }
+
+  .level-head {
+    display: grid;
+    grid-template-columns: 3.4rem 1fr;
+    column-gap: 0.9rem;
+    align-items: baseline;
+  }
+
+  .level-num {
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    color: var(--text-faint);
+    padding-top: 0.2rem;
+  }
+
+  h3.level-title {
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 1.15rem;
+    margin: 0;
+    color: var(--text);
+  }
+
+  .level-body {
+    grid-column: 2;
+    margin-top: 0.45rem;
+  }
+
+  /* single-step solution */
+  p.solution-single {
+    margin: 0;
+    color: var(--text-dim);
+    font-size: 1rem;
+  }
+  p.solution-single::before {
+    content: "→ ";
+    color: var(--accent);
+    font-family: var(--font-mono);
+  }
+
+  /* multi-step solution */
+  ol.solution-steps {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: step;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+  ol.solution-steps li {
+    counter-increment: step;
+    display: grid;
+    grid-template-columns: 1.6rem 1fr;
+    column-gap: 0.5rem;
+    color: var(--text-dim);
+    font-size: 0.99rem;
+  }
+  ol.solution-steps li::before {
+    content: counter(step);
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
+    color: var(--accent-2);
+    background: var(--accent-2-soft);
+    width: 1.35rem;
+    height: 1.35rem;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-top: 0.08rem;
+  }
+  ol.solution-steps li strong {
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  /* ---------- Footer ---------- */
+
+  footer {
+    margin-top: 5rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--border);
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    color: var(--text-faint);
+    letter-spacing: 0.02em;
+  }
+
+  @media (max-width: 520px) {
+    .level-head { grid-template-columns: 2.6rem 1fr; }
+    .level-body { grid-column: 2; }
+    .chapter-span { display: none; }
+  }
+</style>
+
+<div class="page">
+
+  <header class="masthead">
+    <div class="eyebrow">Single Fork Prototype · Solutions</div>
+    <h1>The Maze Puzzle Codex</h1>
+    <p class="dek">Every level, every exit. A working solution for all <em>31 numbered chambers</em>, plus one hidden bonus — the fewest moves that get you to the orb, nothing more.</p>
+
+    <nav class="toc" aria-label="Jump to chapter">
+      <a href="#ch1">1 · The Fork</a>
+      <a href="#ch2">2 · Sound &amp; Switches</a>
+      <a href="#ch3">3 · Room &amp; Rocks</a>
+      <a href="#ch4">4 · Room-Chain Wars</a>
+      <a href="#ch5">5 · Minotaur Saga</a>
+      <a href="#ch6">6 · Dials &amp; Prisms</a>
+      <a href="#ch7">7 · The Statues</a>
+    </nav>
+  </header>
+
+  <!-- ============================================================ -->
+  <section class="chapter" id="ch1">
+    <div class="chapter-head">
+      <span class="chapter-num">CH.1</span>
+      <h2 class="chapter-title">The Fork</h2>
+      <span class="chapter-span">Level 1</span>
+    </div>
+    <p class="chapter-note">The whole game starts here: two visible routes, an honest barrier, and a sequence to walk — nothing hidden anywhere.</p>
+
+    <div class="level">
+      <div class="level-head">
+        <span class="level-num">01</span>
+        <h3 class="level-title">The Fork</h3>
+      </div>
+      <div class="level-body">
+        <ol class="solution-steps">
+          <li><span>Take Route A first, into the <strong>amber upper portal</strong> — it warps you back to the entrance and drops the glowing barrier on Route B.</span></li>
+          <li><span>Head back down Route B — the barrier is gone, and the bottom portal now glows cyan.</span></li>
+          <li><span>Step into the bottom portal to win.</span></li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ -->
+  <section class="chapter" id="ch2">
+    <div class="chapter-head">
+      <span class="chapter-num">CH.2</span>
+      <h2 class="chapter-title">Sound &amp; Switches</h2>
+      <span class="chapter-span">Levels 2–12</span>
+    </div>
+    <p class="chapter-note">Before there was light, there was pitch. This run teaches buttons, tone-guessing, and rooms that lie about which door is real.</p>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">02</span><h3 class="level-title">The Deceptive Turn</h3></div>
+      <div class="level-body">
+        <ol class="solution-steps">
+          <li><span>Ignore the fake exit — it's a reset trap in disguise.</span></li>
+          <li><span>Find the <strong>hidden button</strong> down the unmarked side branch.</span></li>
+          <li><span>Return and cross the now-disarmed wall to the real exit.</span></li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">03</span><h3 class="level-title">The Back Door</h3></div>
+      <div class="level-body"><p class="solution-single">Find the hidden button — it opens a secret shortcut floor around the wall, not the wall itself.</p></div>
+    </div>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">04</span><h3 class="level-title">Two Switches</h3></div>
+      <div class="level-body"><p class="solution-single">Press both hidden buttons, either order, then cross the disarmed wall.</p></div>
+    </div>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">05</span><h3 class="level-title">Switching Sides</h3></div>
+      <div class="level-body">
+        <ol class="solution-steps">
+          <li><span><strong>Fast route:</strong> press one button — the upper orb goes live, walk to it.</span></li>
+          <li><span><strong>Full route:</strong> press both — wall opens, lower orb is correct again.</span></li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">06</span><h3 class="level-title">Three Strikes</h3></div>
+      <div class="level-body"><p class="solution-single">Buttons are decoys — walk into the electrified wall three separate times to unlock it.</p></div>
+    </div>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">07</span><h3 class="level-title">Second Guessing</h3></div>
+      <div class="level-body"><p class="solution-single">Listen for pitch — take the low-pitched corridor three times in a row.</p></div>
+    </div>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">08</span><h3 class="level-title">Second Guessing, Again</h3></div>
+      <div class="level-body">
+        <ol class="solution-steps">
+          <li><span>Pick either fork (pitch is a red herring this time) into the next room.</span></li>
+          <li><span>Turn around and walk back out the way you came.</span></li>
+          <li><span>The orb appears at your <strong>original spawn point</strong>.</span></li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">09</span><h3 class="level-title">The Hidden Button</h3></div>
+      <div class="level-body"><p class="solution-single">Find the hidden button off the upper corridor — it arms the orb in whichever room you enter next.</p></div>
+    </div>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">10</span><h3 class="level-title">Three-Note Sequence</h3></div>
+      <div class="level-body">
+        <ol class="solution-steps">
+          <li><span>Room 1: pick a high or low fork — this sets the sequence.</span></li>
+          <li><span>Room 2: pick the medium-pitch fork.</span></li>
+          <li><span>Room 3: pick the <strong>opposite</strong> of your first pick.</span></li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">11</span><h3 class="level-title">The Real Exit</h3></div>
+      <div class="level-body">
+        <ol class="solution-steps">
+          <li><span>Ignore the forks — they're locked off after room 1.</span></li>
+          <li><span>Find the hidden west-branch button (same spot as Level 9) and press it.</span></li>
+          <li><span>Follow the newly-opened hidden east corridor out.</span></li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">12</span><h3 class="level-title">Don't Press It</h3></div>
+      <div class="level-body">
+        <ol class="solution-steps">
+          <li><span>Solve the 3-stage pitch sequence normally via the visible forks.</span></li>
+          <li><span><strong>Do not</strong> press the hidden button — it locks the exit shut.</span></li>
+          <li><span>Walk the hidden east corridor straight out.</span></li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ -->
+  <section class="chapter" id="ch3">
+    <div class="chapter-head">
+      <span class="chapter-num">CH.3</span>
+      <h2 class="chapter-title">Room &amp; Rocks</h2>
+      <span class="chapter-span">Levels 13–17</span>
+    </div>
+    <p class="chapter-note">One big room, ten numbered doors, and a collapsing floor. Same bones, five different locks.</p>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">13</span><h3 class="level-title">Count the Stones</h3></div>
+      <div class="level-body">
+        <ol class="solution-steps">
+          <li><span>Count the rocks scattered on the floor (1–10).</span></li>
+          <li><span>Enter the matching numbered room, press its button.</span></li>
+          <li><span>Race the 4-second collapse to the escape orb.</span></li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">14</span><h3 class="level-title">Chase the Light</h3></div>
+      <div class="level-body">
+        <ol class="solution-steps">
+          <li><span>Count rocks, press the matching (safe) numbered button.</span></li>
+          <li><span>Watch where it relocates a torch — that door hides the true button.</span></li>
+          <li><span>Press it and race the collapse to the orb.</span></li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">15</span><h3 class="level-title">Ten Doors, One Truth</h3></div>
+      <div class="level-body">
+        <ol class="solution-steps">
+          <li><span>Read the room's riddle — the wording, not a rock count, is the clue.</span></li>
+          <li><span>Find the door it actually describes (it may be the unmarked Invisible Door).</span></li>
+          <li><span>Press its button, race the collapse to the orb.</span></li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">16</span><h3 class="level-title">Atmosphere Factory</h3></div>
+      <div class="level-body">
+        <ol class="solution-steps">
+          <li><span>Dwell near each of the 10 hidden rooms to learn its color.</span></li>
+          <li><span>Step all 10 floor tiles in that exact color order.</span></li>
+          <li><span>The wall disarms — walk through to the orb.</span></li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">17</span><h3 class="level-title">The Long Way Around</h3></div>
+      <div class="level-body">
+        <ol class="solution-steps">
+          <li><span>Count rocks, press the matching room's (silent) button.</span></li>
+          <li><span>It opens a hidden corridor ringing the <strong>outside</strong> of the level.</span></li>
+          <li><span>Follow the outer ring around to the orb.</span></li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ -->
+  <section class="chapter" id="ch4">
+    <div class="chapter-head">
+      <span class="chapter-num">CH.4</span>
+      <h2 class="chapter-title">The Room-Chain Wars</h2>
+      <span class="chapter-span">Levels 18–24</span>
+    </div>
+    <p class="chapter-note">Torches stop decorating and start talking. Learn to read them — or don't, and meet the tiger.</p>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">18</span><h3 class="level-title">No Left Turns</h3></div>
+      <div class="level-body"><p class="solution-single">Always take the clockwise-most turn relative to how you entered, every room, to the end.</p></div>
+    </div>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">19</span><h3 class="level-title">Follow the Light</h3></div>
+      <div class="level-body">
+        <ol class="solution-steps">
+          <li><span>At each room, take the exit flanked by two torches.</span></li>
+          <li><span>In the final room, run without stopping — hesitation is what lets the tiger catch you.</span></li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">20</span><h3 class="level-title">Against the Light</h3></div>
+      <div class="level-body">
+        <ol class="solution-steps">
+          <li><span>Take the exit <strong>opposite</strong> the lit side, not the lit side itself.</span></li>
+          <li><span>If the light points straight ahead, that's the trap — backtrack out, then take the door the light never showed.</span></li>
+          <li><span>Run without stopping through the final room.</span></li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">21</span><h3 class="level-title">Four Corners</h3></div>
+      <div class="level-body">
+        <ol class="solution-steps">
+          <li><span>Count lit corners: 1 = west, 2 = north, 3 = east, 4 = south.</span></li>
+          <li><span>In the black void room, walk the hidden diagonal between its two torches.</span></li>
+          <li><span>Run without stopping through the final room.</span></li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">22</span><h3 class="level-title">Sneak Past the Tiger</h3></div>
+      <div class="level-body">
+        <ol class="solution-steps">
+          <li><span>Wander freely — 3 cumulative right turns marks the next new room as the tiger's.</span></li>
+          <li><span>Cross it in short taps only — <strong>never</strong> hold a direction, or it wakes.</span></li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">23</span><h3 class="level-title">Hold Still, Then Run</h3></div>
+      <div class="level-body">
+        <ol class="solution-steps">
+          <li><span>One branch off the 4th room generated is secretly locked.</span></li>
+          <li><span>Stand fully motionless there for 5 seconds to unlock it.</span></li>
+          <li><span>Beyond it: keep moving <strong>continuously</strong> past the sleeping tiger to the orb.</span></li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">24</span><h3 class="level-title">Portal Progression</h3></div>
+      <div class="level-body">
+        <ol class="solution-steps">
+          <li><span>Fall through any portal freely — nothing's wrong yet.</span></li>
+          <li><span>Each guided stage: read the lit corner-count (1=W, 2=N, 3=E, 4=S), go that direction.</span></li>
+          <li><span>Chain 4 correct directions in a row to reach the orb.</span></li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ -->
+  <section class="chapter" id="ch5">
+    <div class="chapter-head">
+      <span class="chapter-num">CH.5</span>
+      <h2 class="chapter-title">The Minotaur Saga</h2>
+      <span class="chapter-span">Levels 25–27</span>
+    </div>
+    <p class="chapter-note">Three chambers, one recurring beast — first a maze he's hidden in, then a wall he breaks, then a route only he knows.</p>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">25</span><h3 class="level-title">The Minotaur's Maze</h3></div>
+      <div class="level-body">
+        <ol class="solution-steps">
+          <li><span><strong>Path A:</strong> follow the light-count rule, dwell at the dead end for a color.</span></li>
+          <li><span><strong>Path B:</strong> follow torches to the correct exit, dwell at the dead end for a numeral.</span></li>
+          <li><span><strong>Path C:</strong> follow the inverted-torch rule, let the Minotaur notice you.</span></li>
+          <li><span><strong>Path D:</strong> any exit works — find the hidden route into the Factory.</span></li>
+          <li><span><strong>Factory:</strong> step the color's tile, press the numeral's room button, door unlocks — cross to the orb.</span></li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">26</span><h3 class="level-title">The Minotaur's Charge</h3></div>
+      <div class="level-body">
+        <ol class="solution-steps">
+          <li><span>Follow the guiding hum through 3 rooms — other exits are trap mazes.</span></li>
+          <li><span>In the Minotaur's room, bump it repeatedly until a charge breaks the one real wall.</span></li>
+          <li><span>Walk through the break to the escape orb.</span></li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">27</span><h3 class="level-title">The Minotaur's Escape</h3></div>
+      <div class="level-body">
+        <ol class="solution-steps">
+          <li><span>Pick any one of 3 tones at the first fork, then take that <strong>same</strong> tone 2 more times in a row — on the room where that streak hits 3, take the newly-<strong>silent</strong> door instead of the tone.</span></li>
+          <li><span>In the Minotaur's room, its other 3 walls are all guaranteed hazards — bump it 3 times while standing between it and the wall you just entered through, so it charges back out that entry wall instead.</span></li>
+          <li><span>It starts walking a blind 3-room chain — stay close and follow its exact route to the final orb.</span></li>
+        </ol>
+        <p class="solution-single" style="margin-top:0.5rem;">Any trap or wrong turn, in either stage, restarts the <strong>whole level</strong> from a freshly-reshuffled tone lock — there's no partial credit for reaching the Minotaur's room once.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ -->
+  <section class="chapter" id="ch6">
+    <div class="chapter-head">
+      <span class="chapter-num">CH.6</span>
+      <h2 class="chapter-title">Dials &amp; Prisms</h2>
+      <span class="chapter-span">Levels 28–31</span>
+    </div>
+    <p class="chapter-note">The maze steps back and hands you instruments instead — dials to tune, mirrors to aim.</p>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">28</span><h3 class="level-title">Hot and Cold</h3></div>
+      <div class="level-body">
+        <ol class="solution-steps">
+          <li><span>Watch each dial's ghost symbol brighten as it nears its hidden target.</span></li>
+          <li><span>Turn both pedestals toward maximum brightness (avoid leaving both on the skull — that's fatal).</span></li>
+          <li><span>Both matched → orb appears — collect it.</span></li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">29</span><h3 class="level-title">The Polar Grid</h3></div>
+      <div class="level-body">
+        <ol class="solution-steps">
+          <li><span>Dwell at Room 1's two hidden clue spots for a target symbol + turn direction, each dial.</span></li>
+          <li><span>In the Dials room, turn inner and outer pedestals to match.</span></li>
+          <li><span>In Three Paths, take the one path whose doors open for your dial values, then reach the orb.</span></li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">30</span><h3 class="level-title">The Atmosphere Plant Lock</h3></div>
+      <div class="level-body">
+        <ol class="solution-steps">
+          <li><span>Aim Prism A right, tune Prism R so the beam lights the right crystal (stays lit).</span></li>
+          <li><span>Re-aim Prism A left, tune Prism L so the beam lights the left crystal.</span></li>
+          <li><span>Aim Prism A north (straight through) — both crystals lit + live beam opens the vault.</span></li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">31</span><h3 class="level-title">The Long Relay</h3></div>
+      <div class="level-body">
+        <ol class="solution-steps">
+          <li><span>Six prisms (A–F), each in its own room, chain one beam from the entry emitter to the receiver — none of the six sit next to each other, so trace the real corridors, not the fastest-looking path.</span></li>
+          <li><span>Ignore the decoy prisms in side rooms — rotating them can never redirect the real beam, they're dead branches.</span></li>
+          <li><span>Two decoys are death traps: once the live beam touches one it pulses red and stays armed — bump it again and it kills you, resetting the whole six-prism sequence. Leave any already-glowing prism alone.</span></li>
+          <li><span>Get all six aimed correctly at once — the full chain goes white, the vault opens, walk through to the escape orb.</span></li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ -->
+  <section class="chapter" id="ch7">
+    <div class="chapter-head">
+      <span class="chapter-num">CH.7</span>
+      <h2 class="chapter-title">The Statues</h2>
+      <span class="chapter-span">Level 32 · hidden / bonus</span>
+    </div>
+    <p class="chapter-note">Stripped of mazes entirely: two stone liars, and the questions that corner them. Not part of the numbered 1–31 progression — no link on the hub, no "Next Level" leads here — but fully built and playable straight from its own URL.</p>
+
+    <div class="level">
+      <div class="level-head"><span class="level-num">32</span><h3 class="level-title">Ask the Other Statue <span style="font-family:var(--font-mono); font-size:0.68rem; color:var(--text-faint); font-weight:400;">(hidden/bonus)</span></h3></div>
+      <div class="level-body">
+        <ol class="solution-steps">
+          <li><span><strong>Room 1:</strong> carry both tokens to the altar, read the answer, cross the door (try twice if bounced).</span></li>
+          <li><span><strong>Room 2:</strong> use the "Other" token — ask a statue about the <strong>other</strong> one's opinion — take the door it names.</span></li>
+          <li><span><strong>Room 3:</strong> query with "Other" only; its answer always points at the trap — commit to the <strong>opposite</strong> door.</span></li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    single-fork-prototype · level1 → level31, plus hidden bonus level32 · compiled from DESIGN.md and each level's own source
+  </footer>
+
+</div>

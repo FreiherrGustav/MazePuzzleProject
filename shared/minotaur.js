@@ -58,12 +58,32 @@ const Minotaur = (() => {
   // engine-core.js's own convention for why: encodeURIComponent + an exact
   // copy is what actually loads, "fixing" the typo 404s).
   const HELLO_FILE = "Minotaur hello..mp3";
+  // Levels 25/26 (opts.returningEncounter): the player has already met this
+  // same Minotaur in level 24, so its first line on noticing them again is
+  // this instead of HELLO_FILE -- see update()'s notice branch.
+  const RETURNING_HELLO_FILE = "Minotaur - Its you again.mp3";
   const GOODBYE_FILE = "Minotaur goodbye.mp3";
   const ESCAPE_CUE_FILE = "Minotaur escape cue.mp3";
   const PHRASE_FILES = [
     "Minoatur phrase 1.mp3",
     "Minotaur phrase 2.mp3",
     "MInotuar phrase 3.mp3",
+  ];
+  // Levels 25/26's own periodic chatter pool, in place of PHRASE_FILES --
+  // matches the "it's you again" greeting's harsher, more familiar tone.
+  const INSULT_FILES = [
+    "Minotaur - Insult 1.mp3",
+    "Minotaur - Insult 2.mp3",
+    "Minotaur - Insult 3.mp3",
+  ];
+  // Levels 25/26 only, and only once opts.playerStuck is true (the level's
+  // own call -- this module has no notion of "progress" on its own) --
+  // substituted in place of an INSULT_FILES pick at that same periodic
+  // cadence, not on any separate timer of its own.
+  const PROGRESS_FILES = [
+    "Minotaur - Player not making progress 1.mp3",
+    "Minotaur - Player not making progress 2.mp3",
+    "MInotaur - Player not making progress 3.mp3",
   ];
   const ANNOYED_FILES = [
     "Minotaur annoyed 1.mp3",
@@ -76,21 +96,74 @@ const Minotaur = (() => {
   const VOLUME = 1.0; // plain <audio> elements cap at 1.0 -- already at the ceiling
 
   let image = null;
-  let helloAudio = null, goodbyeAudio = null, escapeAudio = null;
-  let phraseAudios = null, annoyedAudios = null;
+  let helloAudio = null, returningHelloAudio = null, goodbyeAudio = null, escapeAudio = null;
+  let phraseAudios = null, insultAudios = null, progressAudios = null, annoyedAudios = null;
 
   function preload() {
     if (image) return;
     image = new Image();
     image.src = IMAGE_PATH;
     helloAudio = new Audio(SOUND_DIR + encodeURIComponent(HELLO_FILE));
+    returningHelloAudio = new Audio(SOUND_DIR + encodeURIComponent(RETURNING_HELLO_FILE));
     goodbyeAudio = new Audio(SOUND_DIR + encodeURIComponent(GOODBYE_FILE));
     escapeAudio = new Audio(SOUND_DIR + encodeURIComponent(ESCAPE_CUE_FILE));
     phraseAudios = PHRASE_FILES.map((n) => new Audio(SOUND_DIR + encodeURIComponent(n)));
+    insultAudios = INSULT_FILES.map((n) => new Audio(SOUND_DIR + encodeURIComponent(n)));
+    progressAudios = PROGRESS_FILES.map((n) => new Audio(SOUND_DIR + encodeURIComponent(n)));
     annoyedAudios = ANNOYED_FILES.map((n) => new Audio(SOUND_DIR + encodeURIComponent(n)));
-    [helloAudio, goodbyeAudio, escapeAudio, ...phraseAudios, ...annoyedAudios].forEach((a) => { a.preload = "auto"; });
+    [helloAudio, returningHelloAudio, goodbyeAudio, escapeAudio, ...phraseAudios, ...insultAudios, ...progressAudios, ...annoyedAudios]
+      .forEach((a) => { a.preload = "auto"; });
   }
 
+  // ==========================================================================
+  // Voice playback -- at most one line audible at a time PER Minotaur
+  // instance (tracked via m.activeVoice), so bumping it mid-sentence can't
+  // stack two lines on top of each other. Ordinary lines (greeting/chatter)
+  // simply don't fire while busy -- the next scheduled opportunity picks it
+  // back up once the current one has finished, same as waiting your turn.
+  // The "annoyed" bump reaction is the one exception: speakInterrupt() cuts
+  // the current line off immediately so the reaction always lands the
+  // instant it's provoked, rather than getting silently dropped by the
+  // "don't overlap" rule the way a wrong-place-wrong-time chatter line would.
+  // ==========================================================================
+
+  function isBusy(m) {
+    return !!(m.activeVoice && !m.activeVoice.paused && !m.activeVoice.ended);
+  }
+  function speak(m, audio) {
+    if (!audio || isBusy(m)) return false;
+    const node = audio.cloneNode();
+    node.volume = VOLUME;
+    node.play().catch(() => {});
+    m.activeVoice = node;
+    m.lastSpokenLine = audio;
+    return true;
+  }
+  function speakInterrupt(m, audio) {
+    if (!audio) return false;
+    if (m.activeVoice && !m.activeVoice.paused && !m.activeVoice.ended) m.activeVoice.pause();
+    const node = audio.cloneNode();
+    node.volume = VOLUME;
+    node.play().catch(() => {});
+    m.activeVoice = node;
+    m.lastSpokenLine = audio;
+    return true;
+  }
+  // Picks a random clip from `pool`, avoiding an immediate repeat of
+  // `lastLine` regardless of which pool that came from (an insult followed
+  // by a progress line, or vice versa, is never treated as "the same line
+  // twice" -- only literally repeating the exact same clip back to back is).
+  function pickDifferent(pool, lastLine) {
+    if (pool.length <= 1) return pool[0];
+    let choice;
+    do { choice = pool[Math.floor(Math.random() * pool.length)]; } while (choice === lastLine);
+    return choice;
+  }
+
+  // These three remain module-level one-shots (no per-instance busy-check)
+  // -- goodbye/escape-cue are rare, single narrative beats a level fires
+  // directly, not part of the patrol/chatter loop that actually caused the
+  // overlap this was fixed for.
   function playClip(audio) {
     if (!audio) return;
     const node = audio.cloneNode();
@@ -193,7 +266,8 @@ const Minotaur = (() => {
       moving: false,
       noticed: false,
       noticeTimer: 0,
-      lastPhraseIdx: -1,
+      lastSpokenLine: null,   // last clip object actually played -- see pickDifferent()
+      activeVoice: null,      // the currently-playing clone, if any -- see isBusy()
       phraseTimer: randomInterval(), // periodic while noticed -- see update()
       bumpCount: 0,
       touchingPlayer: false,
@@ -221,7 +295,9 @@ const Minotaur = (() => {
     m.moving = false;
     m.noticed = false;
     m.noticeTimer = 0;
-    m.lastPhraseIdx = -1;
+    m.lastSpokenLine = null;
+    if (m.activeVoice) { m.activeVoice.pause(); }
+    m.activeVoice = null;
     m.phraseTimer = randomInterval();
     m.bumpCount = 0;
     m.touchingPlayer = false;
@@ -385,25 +461,31 @@ const Minotaur = (() => {
       m.moving = true;
     }
 
+    // opts.returningEncounter (levels 25/26): "It's you again" instead of
+    // the level-24 hello, and INSULT_FILES/PROGRESS_FILES instead of
+    // PHRASE_FILES for the periodic chatter -- see the constants' own
+    // comments. opts.playerStuck (levels 25/26 only, computed by the level
+    // itself -- this module has no notion of "progress" on its own) swaps
+    // that periodic line for a "not making progress" one instead of an
+    // insult, at that same cadence rather than any timer of its own.
     if (opts.playerPresent) {
       if (!m.noticed) {
         m.noticeTimer += dt;
         if (m.noticeTimer >= (opts.noticeDelay || 3)) {
           m.noticed = true;
-          playHello();
+          speak(m, opts.returningEncounter ? returningHelloAudio : helloAudio);
         }
       } else {
         m.phraseTimer -= dt;
         if (m.phraseTimer <= 0) {
-          // Any phrase, repeats allowed across the whole visit -- just
-          // never the exact same one twice in a row, so back-to-back
-          // lines still feel varied.
-          let idx = Math.floor(Math.random() * phraseAudios.length);
-          if (phraseAudios.length > 1 && idx === m.lastPhraseIdx) {
-            idx = (idx + 1) % phraseAudios.length;
-          }
-          m.lastPhraseIdx = idx;
-          playClip(phraseAudios[idx]);
+          const pool = opts.returningEncounter
+            ? (opts.playerStuck ? progressAudios : insultAudios)
+            : phraseAudios;
+          const line = pickDifferent(pool, m.lastSpokenLine);
+          // A busy voice just skips this cycle rather than queuing -- the
+          // timer still rerolls, so the next opportunity comes at the same
+          // natural cadence instead of retrying every frame.
+          speak(m, line);
           m.phraseTimer = randomInterval();
         }
       }
@@ -446,7 +528,11 @@ const Minotaur = (() => {
         m.mode = "pause";
         m.modeTimer = 0;
       } else if (m.bumpCount > 1) {
-        playClip(annoyedAudios[Math.floor(Math.random() * annoyedAudios.length)]);
+        // Interrupts whatever line is currently playing (a greeting, an
+        // insult, a "not making progress" line) rather than skipping the
+        // reaction or letting it stack on top -- the annoyed line always
+        // lands the instant it's provoked.
+        speakInterrupt(m, annoyedAudios[Math.floor(Math.random() * annoyedAudios.length)]);
       }
     }
     m.touchingPlayer = touching;
@@ -509,8 +595,36 @@ const Minotaur = (() => {
     ctx.restore();
   }
 
+  // A soft, flattened ellipse at the Minotaur's true ground point --
+  // deliberately anchored at m.y, NOT m.y + bob, so the shadow stays
+  // planted on the floor while the body bounces above it rather than
+  // floating up and down in lockstep with it. Drawn before the walk-cycle
+  // translate/rotate below, in plain world space, so it's unaffected by
+  // the body's own lean/facing.
+  //
+  // FEET_DROP is where the sprite's own feet actually land relative to the
+  // draw() translate origin (m.x, m.y+bob) -- derived from the same
+  // constants draw()'s leg-split uses: the art is drawn from
+  // drawY=-size*0.62 down through legBaseY=drawY+size*LEG_ROW_FRACTION to
+  // the bottom of the legs at legBaseY+size*(1-LEG_ROW_FRACTION), which
+  // simplifies to size*0.38 below the translate origin, and size is
+  // m.r*3.6 -- so 0.38*3.6 =~ 1.37*m.r below (m.x, m.y). Anchoring the
+  // shadow at m.y itself (no offset) would sit up around waist height,
+  // visibly detached from the feet it's supposed to ground.
+  const FEET_DROP = 1.37;
+  function drawShadow(ctx, m) {
+    ctx.save();
+    ctx.fillStyle = "rgba(0,0,0,0.35)";
+    ctx.beginPath();
+    ctx.ellipse(m.x, m.y + m.r * FEET_DROP, m.r * 0.85, m.r * 0.32, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
   function draw(ctx, m) {
     if (m.mode === "falling" || m.mode === "gettingUp") { drawFallen(ctx, m); return; }
+
+    drawShadow(ctx, m);
 
     const size = m.r * 3.6; // the source art has generous internal padding
     const chargeLean = m.mode === "charging" ? 0.16 : 0.05; // charging leans in harder

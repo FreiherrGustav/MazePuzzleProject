@@ -7,51 +7,64 @@
 const CANVAS_W = 1000, CANVAS_H = 650;
 const PLAYER_R = MAZE.playerR;
 const MAX_SPEED = 230;
-const FOG_RADIUS = 130;
+const FOG_RADIUS = 130; // fixed, simple — no shrinking, no memory, no decay
+
+const TELL_RANGE = 55;        // px from the secret wall's center
+const TELL_DWELL_SEC = 0.6;   // must stay near AND near-stationary this long
+const TELL_STATIONARY_SPEED = 20; // px/s — "near-stationary" threshold
 
 const DEFLATE_TROMBONE_AT = 0.45;
 const DEFLATE_RESET_AT = 1.7;
 
-const ELECTRIFY_DURATION = 0.45;
-// Generous margin around the visual secret-wall rect, same as level 1 —
-// this is now a PERMANENT blocker (see update()), not a disarmable one.
+const ELECTRIFY_DURATION = 0.45; // brief stun/comic-beat, matches other fail-beat timings in this project family
+// Generous margin around the visual secret-wall rect (x556-564,y408-472) so
+// a fast, continuous approach reliably registers contact in a single frame.
 const SECRET_WALL_BLOCK = { x: 546, y: 402, w: 28, h: 76 };
-const BUTTON_FLASH_DURATION = 0.5;
+const BUTTON_FLASH_DURATION = 0.5; // the "clue" — a brief flash, since the button itself is never visible
 
-const FLOOR_LIT = "#2c3049"; // every visible floor, uniform -- see level1's fix note
+const FLOOR_LIT = "#2c3049"; // every visible floor -- entry, hub, and both corridors, equally, no tell
 const TORCH_COLOR = { r: 255, g: 140, b: 60 };
+// Kept clear of any cyan/blue hues — MAZE.exitTellColor is the real exit's
+// exclusive signal, and confetti shouldn't echo anything close to it even
+// transiently.
 const CONFETTI_COLORS = ["#ff6b6b", "#ffd166", "#ff9e4a", "#8affc1", "#c792ff"];
 
-const BASE_FLOOR_LIST = Object.values(MAZE.floors);
+const FLOOR_LIST = Object.values(MAZE.floors);
+// Every visible floor rect gets the same lit color, including entry and
+// hub — deliberately symmetric between the two routes (previously Route A
+// only, back when its brighter floor and torches were themselves part of
+// the "this looks like the intended path" fake-out) AND between the
+// pre-fork area and the corridors: entry/hub used to be drawn in a darker
+// neutral shade, but every corridor floor rect overlapping into the hub
+// (aVert, bVert -- both needed for pinch-point-free collision, see
+// maze-data.js's overlap note) painted its lit color on top of part of it
+// anyway, leaving a blotchy patchwork of both colors rather than a clean
+// single-color room. One color for the whole walkable area (below) is
+// what actually made the seams disappear. Hidden floors (phantomDrop/
+// phantomBack) are untouched — they're skipped entirely by drawFloors().
+// Torches only ever sit on the long horizontal stretches (aHoriz, bHoriz),
+// never on the vertical connector segments — same restriction level 1
+// always had, just no longer confined to one route.
 const RANDOM_SCUFF_RECT_KEYS = ["aVert", "aHoriz", "aVert2", "bVert", "bHoriz", "bHoriz2"];
+
+// Regenerated fresh at boot — replaces the old fixed 4-point array. Route B
+// gets its own random scatter now too, matching Route A instead of being
+// left bare.
 MAZE.scuffs = RANDOM_SCUFF_RECT_KEYS.flatMap((key) => Engine.randomScuffsForRect(MAZE.floors[key]));
 
-// ============================================================================
-// State
-// ============================================================================
-
-const state = {
-  phase: "playing", // playing -> fakeVictory -> playing (full reset) | playing -> won
-  player: { x: MAZE.start.x, y: MAZE.start.y },
-  deflateTimer: 0,
-  deflated: false,
-  confetti: [],
-  // The wall is permanently live in this level -- pressing the button
-  // doesn't disarm it, it opens shortcutFloor instead (see maze-data.js).
-  shortcutOpen: false,
-  electrifyTimer: 0,
-  buttonFlashTimer: 0,
-};
-
-function floorList() {
-  return state.shortcutOpen ? [...BASE_FLOOR_LIST, MAZE.shortcutFloor] : BASE_FLOOR_LIST;
-}
+const wallCenter = { x: MAZE.secretWall.x + MAZE.secretWall.w / 2, y: MAZE.secretWall.y + MAZE.secretWall.h / 2 };
 
 // ============================================================================
-// Collision — the secret wall's push-out block, same technique as level 1,
-// just unconditional here (never disarmed).
+// Collision — floor-rect union. The whole walkable area is the union of
+// MAZE.floors; staying inside it is the only rule. The secret wall is
+// rendered but deliberately absent from this list, so it never blocks
+// movement — bHoriz and bHoriz2 already form one continuous floor strip
+// straight through where it's drawn.
 // ============================================================================
 
+// Circle-vs-rect push-out, used only for the secret wall's pre-reveal solid
+// state (see SECRET_WALL_BLOCK). Everything else in this maze uses the
+// floor-union model above; this is a one-off exception for one rect.
 function pushOutOfBlock(px, py, r, rect) {
   const closestX = Math.max(rect.x, Math.min(px, rect.x + rect.w));
   const closestY = Math.max(rect.y, Math.min(py, rect.y + rect.h));
@@ -65,7 +78,28 @@ function pushOutOfBlock(px, py, r, rect) {
 }
 
 // ============================================================================
-// Input
+// State
+// ============================================================================
+
+const state = {
+  phase: "playing", // playing -> fakeVictory -> playing (full reset) | playing -> won
+  player: { x: MAZE.start.x, y: MAZE.start.y },
+  tellDwell: 0,
+  tellSoundPlayed: false,
+  deflateTimer: 0,
+  deflated: false,
+  confetti: [],
+  // The secret wall electrifies on EVERY contact until the hidden button
+  // (at the end of the phantomBack branch) is pressed — there is no
+  // "learns after one bump" grace anymore. Once pressed, the wall is
+  // permanently passable, same as the original design.
+  buttonPressed: false,
+  electrifyTimer: 0,
+  buttonFlashTimer: 0, // the "clue" that the button was pressed — see triggerButton()
+};
+
+// ============================================================================
+// Input — shared with every level, see shared/engine-core.js.
 // ============================================================================
 
 const input = Engine.initInput();
@@ -77,7 +111,7 @@ window.addEventListener("keydown", unlockAudio, { once: true });
 Engine.wireWinButtons();
 
 // ============================================================================
-// Outcomes
+// Fake exit: premature-victory-that-deflates, then a FULL reset to entrance.
 // ============================================================================
 
 function triggerFakeVictory() {
@@ -116,10 +150,13 @@ function updateFakeVictory(dt) {
   }
 
   if (state.deflateTimer >= DEFLATE_RESET_AT) {
+    // Full reset — this is a real cost, not an in-place retry.
     state.player.x = MAZE.start.x;
     state.player.y = MAZE.start.y;
     state.confetti = [];
-    state.shortcutOpen = false; // full reset -- find the button again
+    state.tellDwell = 0;
+    state.tellSoundPlayed = false;
+    state.buttonPressed = false; // a full reset means a genuinely fresh run — find the button again
     state.electrifyTimer = 0;
     state.buttonFlashTimer = 0;
     state.phase = "playing";
@@ -132,8 +169,8 @@ function triggerElectrify() {
 }
 
 function triggerButton() {
-  if (state.shortcutOpen) return; // idempotent
-  state.shortcutOpen = true;
+  if (state.buttonPressed) return; // idempotent — walking back over it again does nothing further
+  state.buttonPressed = true;
   state.buttonFlashTimer = BUTTON_FLASH_DURATION;
   SFX.buttonClick();
 }
@@ -156,32 +193,55 @@ function update(dt) {
 
   if (state.electrifyTimer > 0) {
     state.electrifyTimer = Math.max(0, state.electrifyTimer - dt);
-    return;
+    return; // brief stun — no movement/other checks while the shock plays out
   }
 
   const useVec = input.getMoveVec();
   let desiredX = state.player.x + useVec.x * MAX_SPEED * dt;
   let desiredY = state.player.y + useVec.y * MAX_SPEED * dt;
 
-  // ---- Secret wall: PERMANENTLY solid + electrified in this level -- no
-  // button ever disarms it, unlike level 1. Route B is a dead end forever;
-  // the button's real job is the shortcut below.
-  const blocked = pushOutOfBlock(desiredX, desiredY, PLAYER_R, SECRET_WALL_BLOCK);
-  if (blocked.hit) {
-    desiredX = blocked.x; desiredY = blocked.y;
-    triggerElectrify();
+  // ---- Secret wall: solid + electrifies on EVERY contact until the -----
+  // hidden button is pressed. Only pressing the button (see below) flips
+  // it to permanently passable — bumping the wall itself never does,
+  // no matter how many times.
+  if (!state.buttonPressed) {
+    const blocked = pushOutOfBlock(desiredX, desiredY, PLAYER_R, SECRET_WALL_BLOCK);
+    if (blocked.hit) {
+      desiredX = blocked.x; desiredY = blocked.y;
+      triggerElectrify();
+    }
   }
 
-  const resolved = Engine.resolveFloor(desiredX, desiredY, floorList(), PLAYER_R);
+  const prevX = state.player.x, prevY = state.player.y;
+  const resolved = Engine.resolveFloor(desiredX, desiredY, FLOOR_LIST, PLAYER_R);
   state.player.x = resolved.x; state.player.y = resolved.y;
+  const traveled = Math.hypot(state.player.x - prevX, state.player.y - prevY);
+  const speed = dt > 0 ? traveled / dt : 0;
 
-  // ---- Hidden button: same spot as level 1, opens the shortcut instead
-  // of disarming the wall.
-  if (!state.shortcutOpen) {
+  // ---- Hidden button: at the dead end of phantomBack. Simple proximity —
+  // "walking into it" — same pattern as the exit triggers below.
+  if (!state.buttonPressed) {
     const dButton = Math.hypot(state.player.x - MAZE.button.x, state.player.y - MAZE.button.y);
     if (dButton < MAZE.button.r) triggerButton();
   }
   if (state.buttonFlashTimer > 0) state.buttonFlashTimer = Math.max(0, state.buttonFlashTimer - dt);
+
+  // ---- Secret-wall tell: proximity AND dwell, not just proximity. -------
+  // Only counts up while the player is both within TELL_RANGE of the wall
+  // and moving slower than TELL_STATIONARY_SPEED; resets the instant either
+  // condition breaks. This is what keeps it invisible/inaudible at a normal
+  // walking pace or from a distance, and only perceptible when lingering.
+  const distToWall = Math.hypot(state.player.x - wallCenter.x, state.player.y - wallCenter.y);
+  if (distToWall < TELL_RANGE && speed < TELL_STATIONARY_SPEED) {
+    state.tellDwell += dt;
+  } else {
+    state.tellDwell = 0;
+    state.tellSoundPlayed = false;
+  }
+  if (state.tellDwell >= TELL_DWELL_SEC && !state.tellSoundPlayed) {
+    SFX.draft();
+    state.tellSoundPlayed = true;
+  }
 
   const dFake = Math.hypot(state.player.x - MAZE.fakeExit.x, state.player.y - MAZE.fakeExit.y);
   if (dFake < MAZE.fakeExit.r) { triggerFakeVictory(); return; }
@@ -202,13 +262,10 @@ function drawFloors() {
     hiddenKeys: MAZE.hiddenFloorKeys || [],
     litColor: FLOOR_LIT,
   });
-  // The shortcut stays hidden (pure black, undrawn) even after it's
-  // opened -- same "invisible but walkable" convention as phantomDrop/
-  // phantomBack. Opening it only changes collision (see floorList()); the
-  // button flash is the only visible acknowledgment that it happened.
 }
 
 function drawDecor() {
+  // Every visible corridor, both routes equally — torches + floor scuffs.
   Engine.drawDecor(ctx, MAZE.scuffs, MAZE.torches, { color: TORCH_COLOR });
 }
 
@@ -219,6 +276,22 @@ function drawSecretWall() {
   ctx.lineWidth = 2;
   ctx.fillRect(w.x, w.y, w.w, w.h);
   ctx.strokeRect(w.x, w.y, w.w, w.h);
+
+  const tellProgress = Math.min(1, state.tellDwell / TELL_DWELL_SEC);
+  if (tellProgress >= 1) {
+    // Hairline crack — subtle, only drawn once the dwell threshold is met.
+    ctx.save();
+    ctx.strokeStyle = "rgba(210,210,225,0.55)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(w.x + 2, w.y + 10);
+    ctx.lineTo(w.x + 5, w.y + 24);
+    ctx.lineTo(w.x + 2, w.y + 33);
+    ctx.lineTo(w.x + 6, w.y + 48);
+    ctx.lineTo(w.x + 3, w.y + 58);
+    ctx.stroke();
+    ctx.restore();
+  }
 }
 
 function drawExits() {
@@ -232,17 +305,17 @@ function drawConfetti() {
     ctx.globalAlpha = Math.max(0, p.life);
     ctx.translate(p.x, p.y);
     ctx.rotate(p.rot);
-    ctx.fillStyle = state.deflateTimer > DEFLATE_TROMBONE_AT ? "#888a92" : p.color;
+    ctx.fillStyle = state.deflateTimer > DEFLATE_TROMBONE_AT ? "#888a92" : p.color; // desaturate once it deflates
     ctx.fillRect(-3, -3, 6, 6);
     ctx.restore();
   }
 }
 
 function drawPlayer() {
-  let sy = 1, sx = 1, jx = 0, jy = 0, fillColor = "#eee", ringColor = "rgba(220,220,230,0.9)";
+  let sy = 1, sx = 1, alpha = 1, jx = 0, jy = 0, fillColor = "#eee", ringColor = "rgba(220,220,230,0.9)";
   if (state.phase === "fakeVictory" && state.deflateTimer > DEFLATE_TROMBONE_AT) {
     const p = Math.min(1, (state.deflateTimer - DEFLATE_TROMBONE_AT) / (DEFLATE_RESET_AT - DEFLATE_TROMBONE_AT));
-    sy = 1 - p * 0.35;
+    sy = 1 - p * 0.35; // a small comic slump
   }
   if (state.electrifyTimer > 0) {
     jx = (Math.random() - 0.5) * 6;
@@ -278,7 +351,9 @@ function drawElectrify() {
 
 function drawButtonFlash() {
   if (state.buttonFlashTimer <= 0) return;
-  const p = 1 - state.buttonFlashTimer / BUTTON_FLASH_DURATION;
+  // The button and its corridor are never otherwise visible — this pulse is
+  // the ONLY moment anything renders there, and only once, on press.
+  const p = 1 - state.buttonFlashTimer / BUTTON_FLASH_DURATION; // 0 -> 1
   const alpha = 1 - p;
   const radius = 10 + p * 34;
   ctx.save();
@@ -302,6 +377,9 @@ function render() {
     drawElectrify();
   });
 
+  // The victory-text overlays are deliberately OUTSIDE the fog clip —
+  // Engine.renderWithFog already restored the clip and drew the fog ring
+  // by the time control returns here.
   if (state.phase === "fakeVictory" && state.deflateTimer < DEFLATE_TROMBONE_AT) {
     ctx.save();
     ctx.font = "bold 28px system-ui, sans-serif";

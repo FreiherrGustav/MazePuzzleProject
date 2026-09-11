@@ -1,29 +1,51 @@
-// Level 14 — same one-large-room + 10-hidden-door geometry as level 13,
-// plus one 11th door that gets no numeral at all: the Invisible Door,
-// tucked into the one wall slot level 13's symmetric layout leaves empty
-// (dead center of the top wall — level 13 only ever uses x=320/580 up
-// there). The room displays a single riddle phrase at its center, freshly
-// rolled by game.js every time the puzzle is (re)entered; decoding it is
-// the only way to know which of the 11 doors is actually safe this round.
+// Level 14 — same room + 10-hidden-room geometry as level 8's redesign,
+// unchanged. This level's new mechanic (the moving wall light) depends on
+// the exact existing layout: the left/right wall torches sit at the room's
+// vertical midpoint, which happens to be exactly where hidden rooms IX
+// (left wall) and IV (right wall) sit too — so each side torch starts out
+// already "over" one specific door. See level10/game.js for how that's used.
 "use strict";
 
-// Identical footprint to level 13 — same reasoning: hidden branches
-// overlap the wall by 40px (past playerR=13's 26px pinch-point minimum),
-// room sits close enough to spawn to read at a glance but the electrified
-// wall lands outside FOG_RADIUS (130) until it's found.
+// Every hidden branch overlaps the room's wall by 40px (or the entrance
+// corridor's own overlap of 35px) — comfortably past playerR=13's 26px
+// minimum, avoiding the pinch-point issue documented since level 1.
+//
+// The room sits shifted up from its original position, and the entrance
+// corridor runs much longer than it looks like it needs to — both so the
+// electrified wall lands outside FOG_RADIUS (130, set in game.js) from
+// the start position. The wall used to be only 35px from start (visible
+// immediately, defeating the point of hiding it); it's now 145px away,
+// comfortably past the fog edge, while the room itself is still only 80px
+// from start — close enough to read as the level 2 lesson intends (the
+// room should be visible from boot, just not what's beyond the wall).
 const ROOM = { x: 250, y: 125, w: 400, h: 260 }; // x:250-650, y:125-385, center (450,255)
 
 const ENTRY_VERT = { x: 415, y: 350, w: 70, h: 295 }; // y:350-645, overlaps room's bottom by 35px
 
+// The visual wall cap (rendered, level-1 style) partway down the entrance
+// corridor. Never actually blocks collision — ENTRY_VERT is one
+// continuous floor rect straight through it — but touching its contact
+// zone electrifies the player (brief comic stun) until the correct
+// button has been found. The escape orb sits just past it, invisible and
+// uncollectable until solved.
 const WALL_BLOCK = { x: 415, y: 606, w: 70, h: 8 };
-const WALL_CONTACT_ZONE = { x: 403, y: 598, w: 94, h: 24 };
+const WALL_CONTACT_ZONE = { x: 403, y: 598, w: 94, h: 24 }; // generous margin around WALL_BLOCK for reliable single-frame contact
 
 function hiddenRoomsList() {
-  const BRANCH_DEPTH = 110;
-  const OVERLAP = 40;
-  const CORRIDOR_W = 70;
-  const BUTTON_INSET = 24;
+  // Defined as a function (not a static array) so the 10 entries can be
+  // built from a compact per-wall spec — one source of truth for the
+  // room-wall math, rather than 10 hand-typed rects that could drift out
+  // of sync with each other.
+  const BRANCH_DEPTH = 110; // outward extension past the room wall
+  const OVERLAP = 40;       // overlap back into the room
+  const CORRIDOR_W = 70;    // branch width, same convention as every other level's corridors
+  const BUTTON_INSET = 24;  // distance from the branch's outer dead-end
 
+  // `side` drives the numeral's reading direction in game.js — top/bottom
+  // numerals sit upright, left numerals read bottom-to-top, right
+  // numerals read top-to-bottom, so each one visually "faces" its own
+  // door the way a sign would. It's also what level9's game.js uses to
+  // group rooms by wall for the moving-light mechanic.
   // `roomMouth` is a second anchor point, mirroring `button`'s own
   // BUTTON_INSET but from the branch's INNER (room-facing) end instead of
   // its outer dead-end -- this is where a trap room's tiger spawns (see
@@ -72,10 +94,10 @@ function hiddenRoomsList() {
     };
   }
 
-  // Same clockwise I-X layout as level 13, plus one extra top-center
-  // branch (x=450) that gets no numeral — level 13's own layout never
-  // uses that slot, so it reads as part of the plain wall to anyone who
-  // hasn't specifically gone looking for an eleventh door.
+  // Clockwise from top-left, matching the numerals I through X. Left/right
+  // y-positions are scaled to the room's shorter height (260, was 350) —
+  // same ±100px spread from center instead of ±125, keeping all three
+  // comfortably inside the room's margin-shrunk bounds.
   return [
     top(320, "I"),
     top(580, "II"),
@@ -87,13 +109,16 @@ function hiddenRoomsList() {
     left(355, "VIII"),
     left(255, "IX"),
     left(155, "X"),
-    top(450, null), // the Invisible Door
   ];
 }
 
 const HIDDEN_ROOMS = hiddenRoomsList();
-const EXTRA_ROOM_INDEX = HIDDEN_ROOMS.length - 1; // the unnumbered 11th door
 
+// floors + hiddenFloorKeys follow the exact same convention every other
+// level uses: everything in `floors` is part of the collidable union,
+// but drawFloors() skips whatever key is listed in hiddenFloorKeys — so
+// the 10 hidden rooms are fully walkable and never rendered, same
+// technique as level 1's phantom branches and levels 4-7's hidden exits.
 const FLOORS = { room: ROOM, entryVert: ENTRY_VERT };
 const HIDDEN_FLOOR_KEYS = [];
 HIDDEN_ROOMS.forEach((r, i) => {
@@ -102,33 +127,8 @@ HIDDEN_ROOMS.forEach((r, i) => {
   HIDDEN_FLOOR_KEYS.push(key);
 });
 
-// The 11 possible center-room riddle phrases, one fixed to each of the 11
-// doors (the ten numerals plus the Invisible Door). `target` is the door
-// THIS phrase actually opens — always the phrase's own numeral, never
-// whatever number the phrase's wording happens to name (most of them
-// name a different door on purpose, as a deliberate red herring: seeing
-// "Door Nine" does NOT mean IX is safe, it means I is, because "Door
-// Nine" is I's own fixed phrase). The pairing itself never changes
-// between attempts -- only which one of the 11 gets displayed is
-// re-rolled (see game.js's rollPuzzle()) -- so it's a fixed lookup a
-// player can eventually learn through repeated attempts, not a cipher to
-// decode from the wording itself.
-const PUZZLE_PHRASES = [
-  { target: "I", text: "Door Nine" },
-  { target: "II", text: "Door Two" },
-  { target: "III", text: "Door Indiscernible" },
-  { target: "IV", text: "Door Five" },
-  { target: "V", text: "Door Seven" },
-  { target: "VI", text: "Door Veiled" },
-  { target: "VII", text: "Very Important, Indeed", italic: true },
-  { target: "VIII", text: "Very Interesting, Isn't It", italic: true },
-  { target: "IX", text: "Door Six" },
-  { target: "X", text: "Extra Door" },
-  { target: "EXTRA", text: "Invisible Door" },
-];
-
 const MAZE = {
-  start: { x: 450, y: 465 },
+  start: { x: 450, y: 465 }, // 80px from the room (visible in fog), 145px from the wall (not visible)
   playerR: 13,
 
   floors: FLOORS,
@@ -136,15 +136,17 @@ const MAZE = {
   wallBlock: WALL_BLOCK,
   wallContactZone: WALL_CONTACT_ZONE,
   hiddenRooms: HIDDEN_ROOMS,
-  extraRoomIndex: EXTRA_ROOM_INDEX,
-  puzzlePhrases: PUZZLE_PHRASES,
 
   escapeOrb: { x: 450, y: 625, r: 26 },
   objectiveR: 26,
   orbHaloColor: "rgba(90, 220, 140, 0.9)",
 
-  // Same three wall torches as level 13 — south wall dead center is left
-  // dark so the entrance corridor's mouth isn't pre-lit.
+  // Three wall-mounted torches around the room, same warm color as every
+  // other level. The fourth (south wall, dead center) sat right at the
+  // entrance corridor's mouth — omitted so the walkway into the room
+  // isn't pre-lit. The left/right entries here are each level9's STARTING
+  // position only — game.js relocates whichever one is in play once the
+  // reveal button is pressed; see torchesForRender() there.
   torches: [
     { x: 450, y: ROOM.y + 6 },
     { x: ROOM.x + 6, y: ROOM.y + ROOM.h / 2 },

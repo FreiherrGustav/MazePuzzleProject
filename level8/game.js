@@ -10,30 +10,24 @@ const MAX_SPEED = 230;
 const FOG_RADIUS = 130;
 
 // Same lit-corridor / neutral-junction floor scheme as level 1, applied
-// symmetrically to both fork corridors. The hidden button branch is
-// untouched by any of this — see hiddenFloorKeys below.
+// symmetrically to both fork corridors.
 const FLOOR_NEUTRAL = "#1f2130"; // entry + hub
 const FLOOR_LIT = "#2c3049";     // every visible corridor, both sides equally
 const TORCH_COLOR = { r: 255, g: 140, b: 60 };
 const CORRIDOR_FLOOR_KEYS = ["upVert", "upHoriz", "downVert", "downHoriz"];
 
-const BUTTON_FLASH_DURATION = 0.4;
-
-// The orb sits this far right of the spawn point rather than exactly on
-// it — landing exactly on top of it meant the win triggered before the
-// player had any visible moment to register finding it.
-const OBJECTIVE_X_OFFSET = 40;
-
 // ============================================================================
 // Rooms — room 0 uses MAZE.floorsStart (short entrance, no backward wrap
 // possible), every room after that uses MAZE.floorsRoom (entrance extended
 // to the left edge, so walking backward out of it wraps to the previous
-// room). Geometry is otherwise identical between the two, including the
-// hidden button branch.
+// room). Geometry is otherwise identical between the two.
 // ============================================================================
 
 function currentFloors() {
   return state.roomIndex === 0 ? MAZE.floorsStart : MAZE.floorsRoom;
+}
+function floorList() {
+  return Object.values(currentFloors());
 }
 
 // Torches only sit on the long horizontal stretches — fixed once, since
@@ -43,24 +37,27 @@ const MAZE_TORCHES = [...Engine.torchesForHorizCorridor(MAZE.floorsRoom.upHoriz)
 
 // Scuffs, unlike torches, cover every visible corridor segment (including
 // the vertical connectors) and are re-rolled fresh on every room
-// transition — never the hidden branch, only CORRIDOR_FLOOR_KEYS.
+// transition, not just once at boot — so no two rooms ever look identical.
 function generateScuffs() {
   const floors = currentFloors();
   return CORRIDOR_FLOOR_KEYS.flatMap((key) => Engine.randomScuffsForRect(floors[key]));
 }
 let corridorScuffs = [];
-function floorList() {
-  return Object.values(currentFloors());
-}
 
 // The single objective always sits exactly where the player spawned into
 // the current room — MAZE.start for room 0, the forward-landing spot for
-// every room after that. Same rule as level 3.
+// every room after that. Reaching it means walking all the way back
+// through the room you backed into, not continuing down a fork.
 function objectivePos() {
-  if (state.roomIndex === 0) return { x: MAZE.start.x + OBJECTIVE_X_OFFSET, y: MAZE.start.y };
+  if (state.roomIndex === 0) return { x: MAZE.start.x, y: MAZE.start.y };
   const entry = MAZE.floorsRoom.entry;
-  return { x: MAZE.forwardLandingX + OBJECTIVE_X_OFFSET, y: entry.y + entry.h / 2 };
+  return { x: MAZE.forwardLandingX, y: entry.y + entry.h / 2 };
 }
+
+// ============================================================================
+// Collision — identical floor-rect-union approach as level 1/2, just now
+// reading whichever room's floor set is currently active.
+// ============================================================================
 
 // ============================================================================
 // State
@@ -69,6 +66,7 @@ function objectivePos() {
 const state = {
   phase: "playing", // playing -> won
   player: { x: MAZE.start.x, y: MAZE.start.y },
+  upIsHigh: false,
 
   // Room-chain state. roomIndex 0 is the room the player actually starts
   // in. enterStack records, for each room >= 1 currently "open" above room
@@ -78,52 +76,45 @@ const state = {
   roomIndex: 0,
   enterStack: [],
 
-  // The objective is only real — drawn, collidable — in a room that was
-  // armed by pressing the hidden button in the PREVIOUS room. Consumed
-  // the instant a transition happens: only the very next room entered
-  // gets it, regardless of direction.
+  // The objective is only real — drawn, collidable — in a room the player
+  // has backed INTO. Rooms entered by walking forward have no objective:
+  // the corridors just run out to the edge and wrap you onward.
   objectiveVisible: false,
-  buttonArmed: false,
-
-  // Edge-detected so holding still on the button doesn't re-fire every
-  // frame — only the transition from not-touching to touching counts.
-  touchingButton: false,
-  buttonFlashTimer: 0,
-
-  // The button's pitch — a pure audio false flag, no functional meaning.
-  // Re-rolled on every room transition, streak-dampened via
-  // Engine.dampenedFlip so it doesn't produce long same-result runs that
-  // read as broken.
-  buttonIsHigh: false,
 };
 
-const buttonPitchStreak = {};
+// A coin flip on every room transition — forward or backward, new room or
+// revisited — but not a pure one: see Engine.dampenedFlip in
+// shared/engine-core.js for why (long same-result streaks read as broken
+// rather than unlucky). forkStreak is this call site's own bookkeeping
+// object; state.upIsHigh is kept in sync with its .value after each call.
+const forkStreak = {};
 
-function randomizeButtonPitch() {
-  state.buttonIsHigh = Engine.dampenedFlip(buttonPitchStreak);
-  SFX.setFrequency(state.buttonIsHigh ? MAZE.highFreq : MAZE.lowFreq);
+function randomizeFork() {
+  state.upIsHigh = Engine.dampenedFlip(forkStreak);
+  const upFreq = state.upIsHigh ? MAZE.highFreq : MAZE.lowFreq;
+  const downFreq = state.upIsHigh ? MAZE.lowFreq : MAZE.highFreq;
+  SFX.setUpFrequency(upFreq);
+  SFX.setDownFrequency(downFreq);
 }
 
 // Player crossed the right edge via the up or down fork corridor: advance
-// into a brand new room, entered forward. The objective there is real
-// only if the button in the room just left was pressed.
+// into a brand new room, entered forward — no objective there yet.
 function doForwardTransition(via) {
   state.enterStack.push(via);
   state.roomIndex += 1;
   const entry = MAZE.floorsRoom.entry;
   state.player.x = MAZE.forwardLandingX;
   state.player.y = entry.y + entry.h / 2;
-  state.objectiveVisible = state.buttonArmed;
-  state.buttonArmed = false;
-  state.touchingButton = false;
-  randomizeButtonPitch();
+  state.objectiveVisible = false;
+  randomizeFork();
   corridorScuffs = generateScuffs();
 }
 
 // Player walked backward out of the current room's entrance corridor and
 // crossed the left edge: return to the room they just came from, landing
 // at the mirror point of whichever corridor originally brought them
-// forward into the room they're now leaving.
+// forward into the room they're now leaving. That previous room's
+// objective becomes real.
 function doBackwardTransition() {
   if (state.roomIndex === 0 || state.enterStack.length === 0) return;
   const via = state.enterStack.pop();
@@ -132,23 +123,21 @@ function doBackwardTransition() {
   const targetFloor = via === "up" ? floors.upHoriz : floors.downHoriz;
   state.player.x = targetFloor.x + targetFloor.w - MAZE.backwardLandingXOffset;
   state.player.y = targetFloor.y + targetFloor.h / 2;
-  state.objectiveVisible = state.buttonArmed;
-  state.buttonArmed = false;
-  state.touchingButton = false;
-  randomizeButtonPitch();
+  state.objectiveVisible = true;
+  randomizeFork();
   corridorScuffs = generateScuffs();
 }
 
-randomizeButtonPitch(); // initial pitch assignment at boot
+randomizeFork(); // initial fork assignment at boot
 corridorScuffs = generateScuffs(); // initial scuff scatter at boot
 
 // ============================================================================
-// Input — shared with every level, see shared/engine-core.js.
+// Input — identical pattern to level 1/2.
 // ============================================================================
 
 const input = Engine.initInput();
 
-function unlockAudio() { SFX.start(); Music.start(); Engine.initIdleVoice("../Sounds/"); randomizeButtonPitch(); }
+function unlockAudio() { SFX.start(); Music.start(); Engine.initIdleVoice("../Sounds/"); randomizeFork(); }
 window.addEventListener("pointerdown", unlockAudio, { once: true });
 window.addEventListener("keydown", unlockAudio, { once: true });
 
@@ -160,7 +149,8 @@ Engine.wireWinButtons();
 
 function triggerWin() {
   state.phase = "won";
-  SFX.setVolume(0);
+  SFX.setUpVolume(0);
+  SFX.setDownVolume(0);
   SFX.winChime();
   Music.fadeOutAndStop();
   document.getElementById("winPanel").classList.remove("hidden");
@@ -170,9 +160,20 @@ function triggerWin() {
 // Update
 // ============================================================================
 
-function update(dt) {
-  if (state.buttonFlashTimer > 0) state.buttonFlashTimer = Math.max(0, state.buttonFlashTimer - dt);
+// Which fork corridor (if any) the player currently occupies, and how far
+// along it they've progressed — 0 right at the hub, 1 at the canvas edge.
+// Drives the false-flag pitch cue: pure audio, no gameplay consequence.
+function corridorProgress() {
+  const floors = currentFloors();
+  const inUp = Engine.isInsideRect(state.player.x, state.player.y, floors.upVert, 0) || Engine.isInsideRect(state.player.x, state.player.y, floors.upHoriz, 0);
+  const inDown = Engine.isInsideRect(state.player.x, state.player.y, floors.downVert, 0) || Engine.isInsideRect(state.player.x, state.player.y, floors.downHoriz, 0);
+  const t = Math.max(0, Math.min(1, (state.player.x - MAZE.corridorRampStartX) / (CANVAS_W - MAZE.corridorRampStartX)));
+  if (inUp) return { side: "up", t };
+  if (inDown) return { side: "down", t };
+  return null;
+}
 
+function update(dt) {
   if (state.phase === "won") return;
 
   const useVec = input.getMoveVec();
@@ -181,21 +182,13 @@ function update(dt) {
   const resolved = Engine.resolveFloor(desiredX, desiredY, floorList(), PLAYER_R);
   state.player.x = resolved.x; state.player.y = resolved.y;
 
-  // Button proximity pitch — the only audio in this level, and the only
-  // way the hidden button is findable at all.
-  const dButton = Math.hypot(state.player.x - MAZE.buttonPos.x, state.player.y - MAZE.buttonPos.y);
-  SFX.setVolume(Math.max(0, 1 - dButton / MAZE.buttonAudibleRange));
+  // False-flag pitch — tied to the corridor itself, always audible while
+  // walking either fork, regardless of whether the objective exists here.
+  const cp = corridorProgress();
+  SFX.setUpVolume(cp && cp.side === "up" ? cp.t : 0);
+  SFX.setDownVolume(cp && cp.side === "down" ? cp.t : 0);
 
-  const isTouchingButton = dButton < MAZE.buttonPos.r;
-  if (isTouchingButton && !state.touchingButton) {
-    state.buttonArmed = true;
-    state.buttonFlashTimer = BUTTON_FLASH_DURATION;
-    SFX.buttonClick();
-  }
-  state.touchingButton = isTouchingButton;
-
-  // The real objective, only live in a room armed by the previous room's
-  // button press.
+  // The real objective, only live once backed into this room.
   if (state.objectiveVisible) {
     const obj = objectivePos();
     const d = Math.hypot(state.player.x - obj.x, state.player.y - obj.y);
@@ -222,7 +215,7 @@ const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
 
 function drawFloors() {
-  Engine.drawFloors(ctx, currentFloors(), { hiddenKeys: MAZE.hiddenFloorKeys, litKeys: CORRIDOR_FLOOR_KEYS, litColor: FLOOR_LIT, neutralColor: FLOOR_NEUTRAL });
+  Engine.drawFloors(ctx, currentFloors(), { litKeys: CORRIDOR_FLOOR_KEYS, litColor: FLOOR_LIT, neutralColor: FLOOR_NEUTRAL });
 }
 
 function drawDecor() {
@@ -238,27 +231,11 @@ function drawObjective() {
   drawGoalOrb(objectivePos(), MAZE.objectiveR);
 }
 
-// The button itself is never drawn — it's genuinely invisible, found only
-// by ear. This flash is the only visual acknowledgment it exists, and
-// only fires for BUTTON_FLASH_DURATION right after it's pressed.
-function drawButtonFlash() {
-  if (state.buttonFlashTimer <= 0) return;
-  const p = state.buttonFlashTimer / BUTTON_FLASH_DURATION;
-  ctx.save();
-  ctx.globalAlpha = p;
-  ctx.strokeStyle = "rgba(220,220,255,0.9)";
-  ctx.lineWidth = 3;
-  const r = MAZE.buttonPos.r + (1 - p) * 30;
-  ctx.beginPath(); ctx.arc(MAZE.buttonPos.x, MAZE.buttonPos.y, r, 0, Math.PI * 2); ctx.stroke();
-  ctx.restore();
-}
-
 function render() {
   Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, state.player, FOG_RADIUS, () => {
     drawFloors();
     drawDecor();
     drawObjective();
-    drawButtonFlash();
     Engine.drawPlayer(ctx, state.player, PLAYER_R);
   });
 }

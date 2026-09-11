@@ -1,14 +1,16 @@
-// Level 6 — same room-chain / 3-stage pitch-sequence design as level 5
-// (including level 4's hidden west branch and button, kept as an even
-// deeper red herring here). New: once the player has ever reached the
-// second room, BOTH visible fork corridors are permanently locked — they
-// still exist, still carry pitches, still resolve the stage sequence when
-// walked to their end, but no longer actually let the player leave the
-// room that way. The only real way out is a second hidden branch, forking
-// off the existing hidden corridor's east wall at the room's vertical
-// center (y=325, level with the hub/entry — "the middle of the right-hand
-// wall"), running all the way to the canvas edge. It's locked by default;
-// walking into the button opens it.
+// Level 10 — same room-chain single-fork design as level 3, plus level 4's
+// hidden branch-and-button (identical geometry, same exact position off
+// the upper corridor's midpoint) — but here the button is a pure red
+// herring: pressing it still gives the click/flash "clue" feedback, but
+// arms nothing. Anyone who played level 4 will go looking for it and get
+// nowhere, which is the point.
+//
+// The real puzzle is a 3-stage pitch sequence spanning consecutive rooms.
+// Each room's two fork corridors carry a pitch (high/medium/low) — see
+// game.js's assignRoomPitches() for exactly which pitches appear at each
+// stage. Walking the correct sequence (high-medium-low, or low-medium-
+// high) across three rooms arms the room entered immediately after
+// completing it; any wrong pick along the way resets back to stage 1.
 "use strict";
 
 const MAZE = {
@@ -22,15 +24,9 @@ const MAZE = {
     upHoriz: { x: 305, y: 140, w: 595, h: 85 },
     downVert: { x: 305, y: 290, w: 70, h: 185 },
     downHoriz: { x: 305, y: 425, w: 595, h: 85 },
-    // Level 4/5's hidden branch — unchanged.
+    // Level 4's hidden branch, unchanged — red herring here, see above.
     hiddenDrop: { x: 570, y: 185, w: 64, h: 220 },
     hiddenBack: { x: 375, y: 230, w: 259, h: 64 },
-    // New: forks off hiddenDrop's east wall, centered on y=325 (the
-    // room's own vertical midpoint — same height as the hub/entry, "the
-    // middle of the right-hand wall"). Starts at hiddenDrop's WEST edge
-    // (570) for full-width overlap, same technique as hiddenBack, and
-    // runs all the way to the canvas edge (900).
-    hiddenExit: { x: 570, y: 293, w: 330, h: 64 },
   },
 
   floorsRoom: {
@@ -42,38 +38,28 @@ const MAZE = {
     downHoriz: { x: 305, y: 425, w: 595, h: 85 },
     hiddenDrop: { x: 570, y: 185, w: 64, h: 220 },
     hiddenBack: { x: 375, y: 230, w: 259, h: 64 },
-    hiddenExit: { x: 570, y: 293, w: 330, h: 64 },
   },
 
-  hiddenFloorKeys: ["hiddenDrop", "hiddenBack", "hiddenExit"],
+  hiddenFloorKeys: ["hiddenDrop", "hiddenBack"],
 
-  // The hidden button — same position as level 4/5, still silent (no
-  // proximity tone), still gives a click + flash when pressed. Here it
-  // actually does something again: opens hiddenExit.
+  // The hidden button — same position as level 4, functionally inert here.
   buttonPos: { x: 400, y: 262, r: 24 },
+  buttonAudibleRange: 220,
 
   // The single win objective. Its position is computed per-room in
   // game.js (objectivePos()) — always the exact point the player spawned
-  // into the current room. Same rule as level 3/4/5.
+  // into the current room. Same rule as level 3/4.
   objectiveR: 26,
   orbHaloColor: "rgba(90, 220, 140, 0.9)",
 
-  // Three pitches for the (now largely decorative) stage puzzle — same as
-  // level 5.
+  // Three pitches, evenly spaced by ear: 220/440/880 are exactly A3/A4/A5
+  // — each a full octave apart, so "medium" reads as unambiguously between
+  // the other two rather than closer to one side.
   lowFreq: 220.0,
   mediumFreq: 440.0,
   highFreq: 880.0,
 
-  // hiddenExit's own distinct pitch — a full octave above the puzzle's
-  // "high," so it's unmistakably a different signal, not just another
-  // guess in the high/medium/low sequence.
-  hiddenExitFreq: 1760.0,
-  hiddenExitAudibleRange: 260,
-  // Reference point for the proximity fade — near the far (true-exit) end
-  // of the corridor, so the tone is loudest right where it matters.
-  hiddenExitTonePos: { x: 870, y: 325 },
-
-  // Edge-wrap trigger thresholds and landing points — identical to level 3/4/5.
+  // Edge-wrap trigger thresholds and landing points — identical to level 3/4.
   edgeRightTriggerX: 860,
   edgeLeftTriggerX: 40,
   forwardLandingX: 80,

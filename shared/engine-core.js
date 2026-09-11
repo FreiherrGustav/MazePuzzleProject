@@ -820,15 +820,29 @@ const Engine = (() => {
   }
 
   // Torches — soft radial glow + a bright core dot, at whatever positions
-  // torchesForHorizCorridor (or a level's own placement) generated.
+  // torchesForHorizCorridor (or a level's own placement) generated. The
+  // glow radius gets a subtle flame-flicker modulation -- three sine waves
+  // at slow, unrelated, non-integer-ratio frequencies summed together
+  // (rather than one clean sine) so it never reads as a single uniform
+  // "breathing" pulse the way one wave at one rate does; each wave's own
+  // weight keeps the combined swing small (~1px total). Each torch's own
+  // position seeds every wave's phase (a cheap 2D hash, not Math.random --
+  // has to stay a pure function of (x,y) so it doesn't reroll every call)
+  // so a room's torches flicker independently rather than in unison.
   function drawTorches(ctx, torches, opts) {
     const c = (opts && opts.color) || DEFAULT_TORCH_COLOR;
+    const now = performance.now() / 1000;
     for (const t of torches) {
-      const grad = ctx.createRadialGradient(t.x, t.y, 0, t.x, t.y, 22);
+      const seed = ((t.x * 12.9898 + t.y * 78.233) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+      const flicker = Math.sin(now * 0.7 + seed) * 0.55
+                     + Math.sin(now * 1.6 + seed * 1.7) * 0.3
+                     + Math.sin(now * 0.35 + seed * 0.4) * 0.2;
+      const r = 22 + flicker;
+      const grad = ctx.createRadialGradient(t.x, t.y, 0, t.x, t.y, r);
       grad.addColorStop(0, `rgba(${c.r},${c.g},${c.b},0.55)`);
       grad.addColorStop(1, `rgba(${c.r},${c.g},${c.b},0)`);
       ctx.fillStyle = grad;
-      ctx.beginPath(); ctx.arc(t.x, t.y, 22, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(t.x, t.y, r, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = `rgb(${c.r},${c.g},${c.b})`;
       ctx.beginPath(); ctx.arc(t.x, t.y, 4, 0, Math.PI * 2); ctx.fill();
     }
@@ -882,9 +896,14 @@ const Engine = (() => {
   // level -> "../levels.html" (loops back to the hub instead of a dead
   // link). LAST_LEVEL is the one number that has to be bumped by hand
   // whenever a new level is appended at the end of the sequence.
+  //
+  // level32 exists on disk (a work-in-progress level, directly playable via
+  // its own URL) but is deliberately NOT part of this chain and not listed
+  // in levels.html -- LAST_LEVEL stays 31 so level31's own Next Level
+  // button loops back to the hub instead of surfacing the hidden level.
   // ==========================================================================
 
-  const LAST_LEVEL = 30;
+  const LAST_LEVEL = 31;
 
   function nextLevelHref() {
     const m = location.pathname.match(/\/level(\d+)\//);
@@ -962,13 +981,13 @@ const Engine = (() => {
 
     // Same "root level vs. /levelN/ subfolder" path convention every other
     // shared asset lookup in this file already uses (see initIdleVoice,
-    // nextLevelHref). The victory clip lives at the project ROOT (a
-    // sibling of Sounds/, not inside it -- confirmed by directory listing
-    // when this was added), so it gets its own prefix rather than reusing
-    // soundsPath.
+    // nextLevelHref). The victory clip now lives in Music/ (moved there
+    // alongside the game's other produced tracks -- see shared/music.js),
+    // a sibling of Sounds/, not inside it.
     const inSubfolder = /\/level\d+\//.test(location.pathname);
     const soundsPath = inSubfolder ? "../Sounds/" : "Sounds/";
-    const victoryClipPath = (inSubfolder ? "../" : "") + encodeURIComponent("maze puzzle victory 1 .mp3");
+    const musicPath = (inSubfolder ? "../" : "") + "Music/";
+    const victoryClipPath = musicPath + encodeURIComponent("maze puzzle victory 1 .mp3");
 
     // --------------------------------------------------------------------
     // Shared styles — one injected <style>, only when enabled. Everything

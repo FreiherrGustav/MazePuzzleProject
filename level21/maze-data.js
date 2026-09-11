@@ -1,34 +1,35 @@
-// Level 19 — "Sneak Past the Tiger". A genuinely different architecture
-// from every level before it in this family: levels 15-18 all pre-build
-// their ENTIRE room graph in one buildMaze() call, because they need to
-// know the whole thing upfront (a correct path to light up, trap-type
-// rolls gated by distance, etc). This level has no correct path at all —
-// the corner lights every room shows (1-4, same visual language as level
-// 18's cornerLights()) are purely decorative, meaning nothing, and the
-// only thing that actually matters is a runtime counter game.js keeps of
-// how many RIGHT turns the player has made (cumulative, not consecutive)
-// while wandering. Since which room the player is standing in when that
-// counter hits 3 depends entirely on which doors they happened to choose,
-// there's no way to decide in advance which node of a pre-built tree
-// should become the special no-lights encounter room — so instead this
-// file generates the maze LAZILY, one room at a time, exactly when the
-// player is about to step into it for the first time (see MAZE.ensureRoom
-// below, called from game.js's checkExits()). A branching-heavy random
-// tree that could rival a pre-built one in size would be computationally
-// enormous if built all at once (even a modest branching factor compounds
-// fast over many levels of depth); generating on demand means only the
-// sliver the player actually explores ever gets built.
+// Level 21 — "Four Corners" (level 17's room-chain architecture, with the
+// torch mechanic replaced entirely). There is no inversion trick and no
+// false-detour backtrack here -- the lights simply tell the truth, but via
+// a code instead of a direction: each correct-path room's hub shows some
+// number of the four corner lights, lit clockwise starting from the upper
+// left (1 = upper-left only, 2 = + upper-right, 3 = + lower-right, 4 = all
+// four), and the COUNT (not the position) is what encodes the exit:
+// 1 = west, 2 = north, 3 = east, 4 = south. Every wrong room and room0's
+// own blind first choice keep the plain diagonal (NW+SE) placement every
+// other level in this family already uses for "no hint."
 //
-// Every room the player can reach independently rolls 1-4 ambient corner
-// lights (ambientLights()) with zero correlation to whether that room is
-// a dead end or a through-room — deliberately, so light presence/absence
-// never becomes an accidental tell despite the fiction that they mean
-// nothing. Each non-entry side of a normal room independently has a 78%
-// chance of continuing into a fresh (also-lazy) room and a 22% chance of
-// being a short, small, unlit-relative-to-nothing (still gets the normal
-// ambient roll) dead-end alcove — biased hard toward "keep branching," so
-// most junctions really are real 4-way intersections, matching the
-// request that almost every path lead to another one.
+// New hazard, unrelated to the light code: corridor2 (the second-to-last
+// room, a single straight pass-through same as level 17's) has its entire
+// 100x100 hub square rendered as pure black void -- stepping off a narrow,
+// completely invisible "bridge" strip crossing it is instant death, same
+// comic fall sequence as the wrong-room floor-collapse trap. The bridge's
+// lateral position rerolls every life along with the rest of the maze, so
+// it can never be memorized by screen position across retries.
+//
+// Everything else -- wrong-room trap-type rolls (tiger/floor/empty), the
+// two straight final corridors, the far-room escape orb, the race-tiger
+// finale, reroll-on-death, no-fog-of-war in the final room -- is close to
+// level 17's, with one deliberate departure: level 17 gates traps behind
+// TRAP_MIN_DISTANCE (only reachable after 3 correct choices in a row)
+// because its early junctions are where the player has to learn the
+// inverted-torch rule safely. Level 18 has no such rule to learn --
+// reading the light code is direct and truthful from room 1 onward -- so
+// there's no equivalent reason to withhold traps from early wrong turns,
+// and doing so anyway (an earlier version copied level 17's gate as-is)
+// meant every trap in the maze sat behind room3/4/5, unreachable without
+// already having solved 3 junctions correctly in a row, which combined
+// with reroll-on-death made them effectively undiscoverable in practice.
 "use strict";
 
 const CANVAS_W = 900, CANVAS_H = 650;
@@ -36,22 +37,19 @@ const CORR_W = 70;
 const OVERLAP = 35;
 const EDGE_MARGIN = 30;
 const TRIGGER_INSET = 40;
-const SPAWN_INSET = 65;
+const SPAWN_INSET = 65; // must stay > TRIGGER_INSET -- see level11's DESIGN.md note on why
 
 const MAIN_HUB_SIZE = 100;
-const DEAD_HUB_SIZE = 92;
+const WRONG_HUB_SIZE = 92;
 
 const FLOOR_LIT_MAIN = "#2c3049";
-const FLOOR_LIT_DEAD = "#24273a";
+const FLOOR_LIT_WRONG = "#24273a";
 
-const BRANCH_CONTINUE_CHANCE = 0.78;
-
-// The very first room generated off the starting room (room0 itself is
-// generation #1) never rolls a real trap on any of its own dead ends --
-// room0's OWN dead ends are unaffected by this (that's "the starting
-// room," not "off" it), only the one the player reaches on their first
-// step out of it.
-const FIRST_ROOM_OFF_START_INDEX = 2;
+// Half-width of the diagonal bridge band, measured perpendicular to its
+// own centerline -- full width 60px, noticeably more generous than the
+// old axis-aligned version's 32px, since finding and holding a diagonal
+// line by feel alone is harder than holding a straight lateral lane.
+const BRIDGE_HALF_WIDTH = 30;
 
 function makeHub(size) {
   const half = size / 2;
@@ -87,266 +85,296 @@ function spawnFor(side, hub, length) {
   return { x: hub.x - length + SPAWN_INSET, y: 325 }; // W
 }
 
+// Diagonal (uninformative) torch placement -- level 11/12/17's default,
+// reused here for the blind first room and every wrong room.
+function diagonalTorches(hub) {
+  const inset = 6;
+  return [
+    { x: hub.x + inset, y: hub.y + inset },
+    { x: hub.x + hub.w - inset, y: hub.y + hub.h - inset },
+  ];
+}
+
+// The four corner-light positions, clockwise from the upper left. Reused
+// both for the light-code display below and, indirectly, in game.js's
+// documentation of the mapping.
+function cornerPositions(hub) {
+  const inset = 6;
+  return [
+    { x: hub.x + inset, y: hub.y + inset },                       // upper-left
+    { x: hub.x + hub.w - inset, y: hub.y + inset },                // upper-right
+    { x: hub.x + hub.w - inset, y: hub.y + hub.h - inset },        // lower-right
+    { x: hub.x + inset, y: hub.y + hub.h - inset },                // lower-left
+  ];
+}
+
+// The light CODE, not a pointer: `count` of the four corners light up (in
+// clockwise order starting upper-left), and the count itself -- not which
+// corners -- is what a player has to read. See DIRECTION_FOR_LIGHT_COUNT.
+function cornerLights(hub, count) {
+  return cornerPositions(hub).slice(0, count);
+}
+
 const SIDES = ["N", "E", "S", "W"];
 const OPPOSITE = { N: "S", S: "N", E: "W", W: "E" };
+
+// The fixed code: 1 light = west, 2 = north, 3 = east, 4 = south. Exposed
+// on the maze object so game.js/DESIGN.md never have to duplicate it.
+const DIRECTION_FOR_LIGHT_COUNT = { 1: "W", 2: "N", 3: "E", 4: "S" };
+const LIGHT_COUNT_FOR_DIRECTION = { W: 1, N: 2, E: 3, S: 4 };
 
 function randChoice(arr) {
   return arr[Math.floor(Math.random() * arr.length)];
 }
-function shuffledSides(sides) {
-  const a = sides.slice();
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const tmp = a[i]; a[i] = a[j]; a[j] = tmp;
-  }
-  return a;
-}
-
-// Corner positions clockwise from upper-left -- same shape as level 18's
-// cornerPositions(), reused here purely for decoration (see ambientLights).
-function cornerPositions(hub) {
-  const inset = 6;
-  return [
-    { x: hub.x + inset, y: hub.y + inset },
-    { x: hub.x + hub.w - inset, y: hub.y + inset },
-    { x: hub.x + hub.w - inset, y: hub.y + hub.h - inset },
-    { x: hub.x + inset, y: hub.y + hub.h - inset },
-  ];
-}
-// 1-4 lights, meaningless -- unlike level 18, the count/position encodes
-// nothing at all. Every room gets this roll (dead ends included), so
-// light presence can never accidentally become a tell for room type.
-function ambientLights(hub) {
-  const count = 1 + Math.floor(Math.random() * 4);
-  return cornerPositions(hub).slice(0, count);
-}
 
 // ============================================================================
-// Lazy maze state — createMazeState() returns a fresh, empty-but-for-room0
-// object with an ensureRoom() method game.js calls the moment the player is
-// about to cross into a room that hasn't been generated yet. Rebuilt from
-// scratch (via buildMaze()) on every death, exactly like every other level
-// in this family reroll their whole graph -- here that just means throwing
-// away everything generated so far and starting over at a fresh room0.
+// Room graph — wrapped in buildMaze() so game.js can reroll a fresh random
+// topology (and fresh trap-type/bridge assignments) on every death, not
+// just once per page load. Same contract as level 17's.
 // ============================================================================
 
 function buildMaze() {
   const rooms = {};
-  let roomCounter = 0;
-  let roomsGeneratedCount = 0; // counts hub rooms only (generateRoom calls), not dead-end alcoves -- see FIRST_ROOM_OFF_START_INDEX
-  let bossPlaced = false; // true once the special no-lights/tiger room has been generated -- only ever one per life
 
-  function newId() {
-    roomCounter += 1;
-    return "r" + roomCounter;
+  function makeRoom(id, hubSize) {
+    const hub = makeHub(hubSize);
+    const r = {
+      id, hub,
+      isWrong: hubSize < MAIN_HUB_SIZE,
+      floors: { hub },
+      exits: [],
+      torches: diagonalTorches(hub), // default; correct-path rooms overwrite this below
+    };
+    rooms[id] = r;
+    return r;
   }
 
-  // A short, dead-end alcove off `parentRoom`'s `side` -- fully generated
-  // immediately (never lazy, since it has nowhere further to go). Gets the
-  // same ambient light roll as every other room and the smaller/darker
-  // "off the main path" tint every level in this family already uses,
-  // purely as a spatial read (small + dim = you've hit the end), which
-  // never leaks any information about whether ambient lights meant
-  // anything (they never do, everywhere, including here).
-  //
-  // Unless `noTrap` is set (used only for the boss room's own two dead
-  // ends, which the level's own design keeps unconditionally safe) OR
-  // this is the very first room generated off the starting room
-  // (`FIRST_ROOM_OFF_START_INDEX` -- forced to "empty" unconditionally,
-  // so the player's first step out of room0 is never an ambush), each
-  // dead end rolls the same even three-way split every other level's
-  // wrong/dead rooms use: 1/3 tiger, 1/3 floor-collapse, 1/3 genuinely
-  // empty. Only `trapType` is set here -- matching this project's
-  // established split (maze-data.js decides roles, game.js is the one
-  // that actually calls `Tiger.spawn`) -- game.js creates and wakes the
-  // dormant Tiger instance the moment the player first stands in a
-  // `tiger`-role room, same "ambush" convention as levels 12/16-18's
-  // dead-end tiger traps, and unrelated to the boss room's own
-  // sneak-past-a-sleeping-tiger mechanic.
-  function attachDeadEnd(parentRoom, side, noTrap) {
-    const len = branchLength(side, parentRoom.hub);
-    parentRoom.floors["b_" + side] = branchRect(side, len, parentRoom.hub);
-    const trigger = triggerFor(side, parentRoom.hub, len);
+  function connect(idA, sideA, idB, sideB) {
+    const A = rooms[idA], B = rooms[idB];
+    const lenA = branchLength(sideA, A.hub);
+    const lenB = branchLength(sideB, B.hub);
+    A.floors["b_" + sideA] = branchRect(sideA, lenA, A.hub);
+    B.floors["b_" + sideB] = branchRect(sideB, lenB, B.hub);
+    const spawnA = spawnFor(sideA, A.hub, lenA);
+    const spawnB = spawnFor(sideB, B.hub, lenB);
+    A.exits.push({ side: sideA, trigger: triggerFor(sideA, A.hub, lenA), toRoom: idB, toSpawn: spawnB, toSide: sideB });
+    B.exits.push({ side: sideB, trigger: triggerFor(sideB, B.hub, lenB), toRoom: idA, toSpawn: spawnA, toSide: sideA });
+  }
 
-    const id = newId();
-    const hub = makeHub(DEAD_HUB_SIZE);
-    const backSide = OPPOSITE[side];
-    const backLen = branchLength(backSide, hub);
-    const deadRoom = {
-      id, hub, floors: { hub }, exits: [], isDeadEnd: true,
-      torches: ambientLights(hub),
-    };
-    if (!noTrap) {
-      if (roomsGeneratedCount === FIRST_ROOM_OFF_START_INDEX) {
-        deadRoom.trapType = "empty";
-      } else {
-        const roll = Math.random();
-        deadRoom.trapType = roll < 1 / 3 ? "tiger" : roll < 2 / 3 ? "floor" : "empty";
-      }
+  let wrongCounter = 0;
+  // `distance` (how many correct choices from room0 this wrong branch's
+  // PARENT sits at) is still threaded through for parity with level 17's
+  // signature, but level 18 doesn't gate traps by it -- unlike level 17,
+  // there's no inverted rule the player needs a trap-free window to learn
+  // safely, so withholding traps from early wrong turns just meant every
+  // trap in the maze sat behind room3/4/5, unreachable without already
+  // solving 3 junctions correctly in a row (undiscoverable in practice,
+  // especially combined with reroll-on-death). TRAP_MIN_DISTANCE stays at
+  // 0 so every wrong-turn leaf, from room0's onward, is trap-eligible.
+  const TRAP_MIN_DISTANCE = 0;
+
+  // How many rooms deep a wrong-turn "little maze" can branch before
+  // every remaining thread is forced to terminate -- kept small (2) so it
+  // can never rival the main path's own length, just enough to actually
+  // get a little lost in.
+  const MAX_WRONG_DEPTH = 2;
+
+  function shuffledSides(sides) {
+    const a = sides.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = a[i]; a[i] = a[j]; a[j] = tmp;
     }
-    deadRoom.floors["b_" + backSide] = branchRect(backSide, backLen, hub);
-    const backTrigger = triggerFor(backSide, hub, backLen);
-    const backSpawn = spawnFor(side, parentRoom.hub, len);
-    deadRoom.exits.push({ side: backSide, trigger: backTrigger, toRoom: parentRoom.id, toSpawn: backSpawn, toSide: side });
-    rooms[id] = deadRoom;
-
-    const toSpawn = spawnFor(backSide, hub, backLen);
-    parentRoom.exits.push({ side, trigger, toRoom: id, toSpawn, toSide: backSide });
+    return a;
   }
 
-  // A branch that continues the maze but isn't generated yet -- `toRoom`
-  // stays null until game.js's checkExits() actually needs it (the player
-  // has crossed the trigger). Since every eventually-generated continuing
-  // room uses the same fixed MAIN_HUB_SIZE hub, the far end's spawn point
-  // can be computed right now without knowing the child's identity yet --
-  // hub geometry is identical for any room of a given size, only WHICH
-  // room it becomes (and what's further inside it) is still undecided.
-  function attachPending(parentRoom, side) {
-    const len = branchLength(side, parentRoom.hub);
-    parentRoom.floors["b_" + side] = branchRect(side, len, parentRoom.hub);
-    const trigger = triggerFor(side, parentRoom.hub, len);
-    const backSide = OPPOSITE[side];
-    const farHub = makeHub(MAIN_HUB_SIZE);
-    const toSpawn = spawnFor(backSide, farHub, branchLength(backSide, farHub));
-    parentRoom.exits.push({ side, trigger, toRoom: null, toSpawn, toSide: backSide, pending: true });
+  // How many of a continuing room's open (non-entry) sides become real,
+  // walkable branches -- biased toward genuine forks (2-3 open ways)
+  // rather than a single hallway forward, so a wrong turn presents an
+  // actual intersection, not just an extended corridor.
+  function rollBranchCount() {
+    const r = Math.random();
+    if (r < 0.25) return 1;
+    if (r < 0.65) return 2;
+    return 3;
   }
 
-  // The tiger room: a single straight-through corridor (entry on one side,
-  // a real exit on the opposite side, matching every other level's
-  // "corridor" rooms) with a sleeping tiger at its hub center. Unlike an
-  // ordinary finalRoom, the escape orb does NOT sit in this room's own far
-  // branch -- it's one room further, in a dedicated room just past the
-  // tiger (attachFinalRoom below), so reaching the goal takes actually
-  // leaving the tiger's own square behind, not just walking to its far
-  // wall.
-  function attachTigerRoom(bossRoom, side) {
-    const len = branchLength(side, bossRoom.hub);
-    bossRoom.floors["b_" + side] = branchRect(side, len, bossRoom.hub);
-    const trigger = triggerFor(side, bossRoom.hub, len);
+  // Immediate (depth-0) dead ends are heavily trap-weighted -- "some
+  // wrong turns should certainly dead-end right away, and those should
+  // almost always punish you" -- while a deeper subtree's leaves keep the
+  // original even three-way split.
+  function rollTrapType(boostedOdds) {
+    const roll = Math.random();
+    if (boostedOdds) return roll < 0.45 ? "tiger" : roll < 0.9 ? "floor" : "empty";
+    return roll < 1 / 3 ? "tiger" : roll < 2 / 3 ? "floor" : "empty";
+  }
 
-    const id = newId();
-    const hub = makeHub(MAIN_HUB_SIZE);
+  // Builds a wrong-turn "little maze" off (parentId, side) -- unlike a
+  // single corridor to one dead end, a wrong turn can open into a real
+  // intersection (2-3 further branches), each of which can itself branch
+  // again once before every remaining thread is forced to terminate
+  // (MAX_WRONG_DEPTH) -- so backtracking to the last real junction and
+  // "trying another way" is no longer obviously the right move the
+  // instant you step through a wrong door. Only true dead ends (leaves)
+  // ever get a trapType (and only if `distance` clears
+  // TRAP_MIN_DISTANCE) -- every junction/pass-through room inside the
+  // subtree stays permanently safe -- and every room in it keeps the
+  // plain diagonal "no hint" torches makeRoom() already defaults to.
+  function makeWrongRoom(parentId, side, distance, depth) {
+    depth = depth || 0;
+    wrongCounter += 1;
+    const id = "w" + wrongCounter;
+    makeRoom(id, WRONG_HUB_SIZE);
+    connect(parentId, side, id, OPPOSITE[side]);
+
     const entrySide = OPPOSITE[side];
-    const farSide = OPPOSITE[entrySide]; // straight through, same direction of travel
-    const entryLen = branchLength(entrySide, hub);
-    const room = {
-      id, hub, floors: { hub }, exits: [], isTigerRoom: true, entrySide,
-      torches: ambientLights(hub), // the tiger's own square still has the normal ambient lights
-    };
-    room.floors["b_" + entrySide] = branchRect(entrySide, entryLen, hub);
-    const entryTrigger = triggerFor(entrySide, hub, entryLen);
-    const backSpawn = spawnFor(side, bossRoom.hub, len);
-    room.exits.push({ side: entrySide, trigger: entryTrigger, toRoom: bossRoom.id, toSpawn: backSpawn, toSide: side });
+    const openSides = SIDES.filter((s) => s !== entrySide);
+    const deadEndChance = depth >= MAX_WRONG_DEPTH ? 1 : depth === 0 ? 0.3 : 0.55;
+    if (Math.random() < deadEndChance) {
+      rooms[id].trapType = distance >= TRAP_MIN_DISTANCE ? rollTrapType(depth === 0) : "empty";
+      return id;
+    }
 
-    rooms[id] = room;
-    const toSpawn = spawnFor(entrySide, hub, entryLen);
-    bossRoom.exits.push({ side, trigger, toRoom: id, toSpawn, toSide: entrySide });
-
-    attachFinalRoom(room, farSide);
+    const branchCount = Math.min(openSides.length, rollBranchCount());
+    shuffledSides(openSides).slice(0, branchCount).forEach((s) => makeWrongRoom(id, s, distance, depth + 1));
+    return id;
   }
 
-  // The escape orb's own room, connected straight through the tiger
-  // room's far wall -- this level's actual finalRoom equivalent. A simple
-  // entry-plus-orb-branch room, same shape every other level in this
-  // family already uses for its own finalRoom, just one hop further out
-  // than usual (past the tiger, not at its own far wall).
-  function attachFinalRoom(tigerRoom, side) {
-    const len = branchLength(side, tigerRoom.hub);
-    tigerRoom.floors["b_" + side] = branchRect(side, len, tigerRoom.hub);
-    const trigger = triggerFor(side, tigerRoom.hub, len);
+  // --- Room 0: blind first choice, all four sides open ---------------------
+  makeRoom("room0", MAIN_HUB_SIZE);
+  rooms.room0.spawnPoint = { x: 450, y: 325 };
+  const correct0 = randChoice(SIDES);
+  SIDES.filter((s) => s !== correct0).forEach((s) => makeWrongRoom("room0", s, 0));
 
-    const id = newId();
-    const hub = makeHub(MAIN_HUB_SIZE);
-    const entrySide = OPPOSITE[side];
-    const farSide = OPPOSITE[entrySide];
-    const entryLen = branchLength(entrySide, hub);
-    const room = {
-      id, hub, floors: { hub }, exits: [], isFinalRoom: true,
-      torches: ambientLights(hub),
+  // --- Rooms 1-5: each shows its own correct exit via the light code -------
+  let prevId = "room0", prevSide = correct0;
+  for (let i = 1; i <= 5; i++) {
+    const id = "room" + i;
+    const entrySide = OPPOSITE[prevSide];
+    makeRoom(id, MAIN_HUB_SIZE);
+    connect(prevId, prevSide, id, entrySide);
+
+    const remaining = SIDES.filter((s) => s !== entrySide);
+    const correctSide = randChoice(remaining);
+    rooms[id].correctSide = correctSide;
+    rooms[id].torches = cornerLights(rooms[id].hub, LIGHT_COUNT_FOR_DIRECTION[correctSide]);
+    remaining.filter((s) => s !== correctSide).forEach((s) => makeWrongRoom(id, s, i));
+
+    prevId = id;
+    prevSide = correctSide;
+  }
+
+  // --- Two straight corridors, then the final room --------------------------
+  const corridorDir = prevSide; // keep traveling the same compass direction
+  const finalEntrySide = OPPOSITE[corridorDir];
+
+  makeRoom("corridor1", MAIN_HUB_SIZE);
+  connect(prevId, prevSide, "corridor1", finalEntrySide);
+
+  makeRoom("corridor2", MAIN_HUB_SIZE);
+  connect("corridor1", corridorDir, "corridor2", finalEntrySide);
+
+  makeRoom("finalRoom", MAIN_HUB_SIZE);
+  connect("corridor2", corridorDir, "finalRoom", finalEntrySide);
+
+  // --- corridor2's void: the whole hub reads as pure black, crossable only
+  // via a narrow (and completely invisible) bridge strip. `floors.hub` AND
+  // `floors.b_*` stay exactly as connect() built them -- full 35px overlap,
+  // identical to every other room in the game -- so collision never has a
+  // seam to fall into. (An earlier version trimmed the branch rects back to
+  // stop exactly at the hub's edge for a cleaner-looking void; that broke
+  // movement, since it opened up a real dead zone: for player-radius margin
+  // at the trimmed boundary, neither the shortened branch nor the hub
+  // satisfied `isInsideAnyFloor`'s margin check for a ~2*playerR-wide band
+  // straddling the seam, so `resolveFloor` kept snapping the player back to
+  // whichever rect's clamped edge was nearest instead of letting them walk
+  // through -- reported as "can't fall in, can't cross the bridge," which
+  // was really "can't even get near either one.") The clean-void look is
+  // achieved purely on the RENDER side instead -- see `room.voidDrawRects`
+  // below and game.js's drawFloors, which draws those pre-cropped rects in
+  // place of the room's real (overlapping) b_* floors for corridor2 only,
+  // and skips `hub` entirely, same convention every hiddenFloorKeys level
+  // already uses. This only affects how corridor2 is DRAWN -- the
+  // `floors` object collision resolveFloor() actually reads from is
+  // untouched.
+  {
+    const room = rooms.corridor2;
+    room.isVoid = true;
+    // room.torches is left at its makeRoom() default (diagonalTorches --
+    // the same NW+SE placement every wrong room and room0 already use for
+    // "no hint") rather than overridden -- the two lights double as the
+    // bridge's own visible endpoints (see room.bridge below), so the
+    // corners the player already knows to look for ARE where the safe
+    // crossing actually is.
+
+    function croppedToEdge(side) {
+      const r = room.floors["b_" + side];
+      const copy = { x: r.x, y: r.y, w: r.w, h: r.h };
+      if (side === "N") { copy.h -= OVERLAP; }
+      else if (side === "S") { copy.y += OVERLAP; copy.h -= OVERLAP; }
+      else if (side === "E") { copy.x += OVERLAP; copy.w -= OVERLAP; }
+      else { copy.w -= OVERLAP; } // W
+      return copy;
+    }
+    room.voidDrawRects = {
+      ["b_" + finalEntrySide]: croppedToEdge(finalEntrySide),
+      ["b_" + corridorDir]: croppedToEdge(corridorDir),
     };
-    room.floors["b_" + entrySide] = branchRect(entrySide, entryLen, hub);
-    const entryTrigger = triggerFor(entrySide, hub, entryLen);
-    const backSpawn = spawnFor(side, tigerRoom.hub, len);
-    room.exits.push({ side: entrySide, trigger: entryTrigger, toRoom: tigerRoom.id, toSpawn: backSpawn, toSide: side });
 
-    const farLen = branchLength(farSide, hub);
-    room.floors["b_" + farSide] = branchRect(farSide, farLen, hub);
-    const orbSpawn = spawnFor(farSide, hub, farLen);
+    // The bridge itself: a straight diagonal band running corner-to-corner
+    // between the room's own two lights (NW and SE, same points
+    // diagonalTorches() places) -- stored as a line SEGMENT plus a half-
+    // width rather than an axis-aligned rect, since this engine's
+    // collision system (Engine.resolveFloor/isInsideRect) only knows
+    // plain rects and a rotated one isn't expressible that way. game.js's
+    // fall check instead measures point-to-segment distance each frame
+    // (see distToSegment/sideOfSegment there) -- movement itself is never
+    // blocked either way, since `floors.hub` still covers the entire
+    // square, exactly like the rest of this room's floors.
+    const corners = cornerPositions(room.hub); // [NW, NE, SE, SW]
+    room.bridge = {
+      x1: corners[0].x, y1: corners[0].y,
+      x2: corners[2].x, y2: corners[2].y,
+      halfWidth: BRIDGE_HALF_WIDTH,
+    };
+  }
+
+  // finalRoom's far branch is walkable floor leading to the orb -- not a
+  // room-transition exit (reaching the orb ends the game directly).
+  {
+    const room = rooms.finalRoom;
+    const farLen = branchLength(corridorDir, room.hub);
+    room.floors["b_" + corridorDir] = branchRect(corridorDir, farLen, room.hub);
+    const orbSpawn = spawnFor(corridorDir, room.hub, farLen);
     room.escapeOrb = { x: orbSpawn.x, y: orbSpawn.y, r: 26 };
 
-    rooms[id] = room;
-    const toSpawn = spawnFor(entrySide, hub, entryLen);
-    tigerRoom.exits.push({ side, trigger, toRoom: id, toSpawn, toSide: entrySide });
+    const enterLen = branchLength(finalEntrySide, room.hub);
+    const enterSpawn = spawnFor(finalEntrySide, room.hub, enterLen);
+    room.tigerSpawnPoint = enterSpawn; // "behind" the player = back at the entrance
+    room.chaseTravelSide = corridorDir; // which side crossedTrigger()-style checks measure progress along
+    const midX = (enterSpawn.x + orbSpawn.x) / 2, midY = (enterSpawn.y + orbSpawn.y) / 2;
+    room.midTrigger = corridorDir === "N" || corridorDir === "S" ? midY : midX;
   }
-
-  // Fully generates the room reached by crossing `entrySide` into it
-  // (i.e. entrySide is the side of the NEW room the player is entering
-  // FROM -- the wall they just walked through). `forceBoss` is set by
-  // game.js the moment its own right-turn counter clears the threshold
-  // and no boss room has been placed yet this life.
-  function generateRoom(entrySide, forceBoss) {
-    roomsGeneratedCount += 1;
-    const id = newId();
-    const isBoss = !!forceBoss;
-    const hub = makeHub(MAIN_HUB_SIZE);
-    const room = { id, hub, floors: { hub }, exits: [], entrySide: entrySide || null, isBoss };
-
-    if (entrySide) {
-      const len = branchLength(entrySide, hub);
-      room.floors["b_" + entrySide] = branchRect(entrySide, len, hub);
-    }
-
-    rooms[id] = room;
-
-    if (isBoss) {
-      bossPlaced = true;
-      room.torches = []; // the one lightless room in the whole level
-      const openSides = SIDES.filter((s) => s !== entrySide);
-      const [dead1, dead2, tigerSide] = shuffledSides(openSides);
-      attachDeadEnd(room, dead1, true); // noTrap -- the boss room's own two dead ends stay unconditionally safe
-      attachDeadEnd(room, dead2, true);
-      attachTigerRoom(room, tigerSide);
-    } else {
-      room.torches = ambientLights(hub);
-      const openSides = entrySide ? SIDES.filter((s) => s !== entrySide) : SIDES;
-      openSides.forEach((s) => {
-        if (Math.random() < BRANCH_CONTINUE_CHANCE) attachPending(room, s);
-        else attachDeadEnd(room, s);
-      });
-    }
-    return room;
-  }
-
-  // Room 0: the start, a full 4-way hub (no entry side to exclude), always
-  // an ordinary room (the boss room can never BE room0 -- you can't have
-  // made 3 right turns before making any turns at all).
-  generateRoom(null, false);
 
   return {
-    rooms,
-    startRoomId: "r1",
-    start: { x: 450, y: 325 },
+    start: rooms.room0.spawnPoint,
     playerR: 13,
+    startRoomId: "room0",
 
-    floorLitMain: FLOOR_LIT_MAIN,
-    floorLitDead: FLOOR_LIT_DEAD,
+    rooms,
+    hiddenFloorKeys: [],
+
     orbHaloColor: "rgba(120, 170, 255, 0.9)",
 
-    // Called by game.js's checkExits() the instant the player crosses a
-    // `pending` exit's trigger -- generates the room on the other side of
-    // that specific door right now (never earlier, never for doors not
-    // actually walked through), wiring the exit's `toRoom` in place so
-    // future crossings of the same door are instant. `wantsBoss` is
-    // game.js's own call (rightTurnCount >= 3 and no boss room yet).
-    ensureRoom(exit, wantsBoss) {
-      if (exit.toRoom) return rooms[exit.toRoom];
-      const forceBoss = wantsBoss && !bossPlaced;
-      const room = generateRoom(exit.toSide, forceBoss);
-      exit.toRoom = room.id;
-      exit.pending = false;
-      return room;
-    },
+    floorLitMain: FLOOR_LIT_MAIN,
+    floorLitWrong: FLOOR_LIT_WRONG,
+
+    tigerSpeedMult: 1.4, // trap tigers (guaranteed catch via exit-blocking)
+    finalTigerSpeedMult: 1.4, // finale tiger (beatable -- see game.js, no exit-blocking here)
   };
 }
 
+// Reassigned by game.js's resetAfterDeath() on every death -- topology,
+// trap-type assignments, and the void bridge's position all reroll each
+// time (same as level 17).
 let MAZE = buildMaze();

@@ -9,29 +9,47 @@ const PLAYER_R = MAZE.playerR;
 const MAX_SPEED = 230;
 const FOG_RADIUS = 130;
 
-const TELL_RANGE = 55;
-const TELL_DWELL_SEC = 0.6;
-const TELL_STATIONARY_SPEED = 20;
-
 const DEFLATE_TROMBONE_AT = 0.45;
 const DEFLATE_RESET_AT = 1.7;
 
 const ELECTRIFY_DURATION = 0.45;
+// Generous margin around the visual secret-wall rect, same as level 1 —
+// this is now a PERMANENT blocker (see update()), not a disarmable one.
 const SECRET_WALL_BLOCK = { x: 546, y: 402, w: 28, h: 76 };
 const BUTTON_FLASH_DURATION = 0.5;
 
-const FLOOR_LIT = "#2c3049";
+const FLOOR_LIT = "#2c3049"; // every visible floor, uniform -- see level1's fix note
 const TORCH_COLOR = { r: 255, g: 140, b: 60 };
 const CONFETTI_COLORS = ["#ff6b6b", "#ffd166", "#ff9e4a", "#8affc1", "#c792ff"];
 
-const FLOOR_LIST = Object.values(MAZE.floors);
+const BASE_FLOOR_LIST = Object.values(MAZE.floors);
 const RANDOM_SCUFF_RECT_KEYS = ["aVert", "aHoriz", "aVert2", "bVert", "bHoriz", "bHoriz2"];
 MAZE.scuffs = RANDOM_SCUFF_RECT_KEYS.flatMap((key) => Engine.randomScuffsForRect(MAZE.floors[key]));
 
-const wallCenter = { x: MAZE.secretWall.x + MAZE.secretWall.w / 2, y: MAZE.secretWall.y + MAZE.secretWall.h / 2 };
+// ============================================================================
+// State
+// ============================================================================
+
+const state = {
+  phase: "playing", // playing -> fakeVictory -> playing (full reset) | playing -> won
+  player: { x: MAZE.start.x, y: MAZE.start.y },
+  deflateTimer: 0,
+  deflated: false,
+  confetti: [],
+  // The wall is permanently live in this level -- pressing the button
+  // doesn't disarm it, it opens shortcutFloor instead (see maze-data.js).
+  shortcutOpen: false,
+  electrifyTimer: 0,
+  buttonFlashTimer: 0,
+};
+
+function floorList() {
+  return state.shortcutOpen ? [...BASE_FLOOR_LIST, MAZE.shortcutFloor] : BASE_FLOOR_LIST;
+}
 
 // ============================================================================
-// Collision
+// Collision — the secret wall's push-out block, same technique as level 1,
+// just unconditional here (never disarmed).
 // ============================================================================
 
 function pushOutOfBlock(px, py, r, rect) {
@@ -44,31 +62,6 @@ function pushOutOfBlock(px, py, r, rect) {
   if (dist === 0) { dx = 0; dy = -1; dist = 1; }
   const overlap = r - dist;
   return { hit: true, x: px + (dx / dist) * overlap, y: py + (dy / dist) * overlap };
-}
-
-// ============================================================================
-// State
-// ============================================================================
-
-const state = {
-  phase: "playing",
-  player: { x: MAZE.start.x, y: MAZE.start.y },
-  tellDwell: 0,
-  tellSoundPlayed: false,
-  deflateTimer: 0,
-  deflated: false,
-  confetti: [],
-  // The wall stays live until BOTH buttons have been pressed -- order
-  // doesn't matter, only the count.
-  button1Pressed: false,
-  button2Pressed: false,
-  electrifyTimer: 0,
-  buttonFlashTimer: 0,
-  buttonFlashPos: null, // which button just flashed -- they're in different spots
-};
-
-function wallDisarmed() {
-  return state.button1Pressed && state.button2Pressed;
 }
 
 // ============================================================================
@@ -126,10 +119,7 @@ function updateFakeVictory(dt) {
     state.player.x = MAZE.start.x;
     state.player.y = MAZE.start.y;
     state.confetti = [];
-    state.tellDwell = 0;
-    state.tellSoundPlayed = false;
-    state.button1Pressed = false; // full reset -- find both buttons again
-    state.button2Pressed = false;
+    state.shortcutOpen = false; // full reset -- find the button again
     state.electrifyTimer = 0;
     state.buttonFlashTimer = 0;
     state.phase = "playing";
@@ -141,12 +131,10 @@ function triggerElectrify() {
   Engine.playElectrifyClip();
 }
 
-function triggerButton(which) {
-  const key = which === 1 ? "button1Pressed" : "button2Pressed";
-  if (state[key]) return; // idempotent
-  state[key] = true;
+function triggerButton() {
+  if (state.shortcutOpen) return; // idempotent
+  state.shortcutOpen = true;
   state.buttonFlashTimer = BUTTON_FLASH_DURATION;
-  state.buttonFlashPos = which === 1 ? MAZE.button1 : MAZE.button2;
   SFX.buttonClick();
 }
 
@@ -175,41 +163,25 @@ function update(dt) {
   let desiredX = state.player.x + useVec.x * MAX_SPEED * dt;
   let desiredY = state.player.y + useVec.y * MAX_SPEED * dt;
 
-  if (!wallDisarmed()) {
-    const blocked = pushOutOfBlock(desiredX, desiredY, PLAYER_R, SECRET_WALL_BLOCK);
-    if (blocked.hit) {
-      desiredX = blocked.x; desiredY = blocked.y;
-      triggerElectrify();
-    }
+  // ---- Secret wall: PERMANENTLY solid + electrified in this level -- no
+  // button ever disarms it, unlike level 1. Route B is a dead end forever;
+  // the button's real job is the shortcut below.
+  const blocked = pushOutOfBlock(desiredX, desiredY, PLAYER_R, SECRET_WALL_BLOCK);
+  if (blocked.hit) {
+    desiredX = blocked.x; desiredY = blocked.y;
+    triggerElectrify();
   }
 
-  const prevX = state.player.x, prevY = state.player.y;
-  const resolved = Engine.resolveFloor(desiredX, desiredY, FLOOR_LIST, PLAYER_R);
+  const resolved = Engine.resolveFloor(desiredX, desiredY, floorList(), PLAYER_R);
   state.player.x = resolved.x; state.player.y = resolved.y;
-  const traveled = Math.hypot(state.player.x - prevX, state.player.y - prevY);
-  const speed = dt > 0 ? traveled / dt : 0;
 
-  if (!state.button1Pressed) {
-    const d1 = Math.hypot(state.player.x - MAZE.button1.x, state.player.y - MAZE.button1.y);
-    if (d1 < MAZE.button1.r) triggerButton(1);
-  }
-  if (!state.button2Pressed) {
-    const d2 = Math.hypot(state.player.x - MAZE.button2.x, state.player.y - MAZE.button2.y);
-    if (d2 < MAZE.button2.r) triggerButton(2);
+  // ---- Hidden button: same spot as level 1, opens the shortcut instead
+  // of disarming the wall.
+  if (!state.shortcutOpen) {
+    const dButton = Math.hypot(state.player.x - MAZE.button.x, state.player.y - MAZE.button.y);
+    if (dButton < MAZE.button.r) triggerButton();
   }
   if (state.buttonFlashTimer > 0) state.buttonFlashTimer = Math.max(0, state.buttonFlashTimer - dt);
-
-  const distToWall = Math.hypot(state.player.x - wallCenter.x, state.player.y - wallCenter.y);
-  if (distToWall < TELL_RANGE && speed < TELL_STATIONARY_SPEED) {
-    state.tellDwell += dt;
-  } else {
-    state.tellDwell = 0;
-    state.tellSoundPlayed = false;
-  }
-  if (state.tellDwell >= TELL_DWELL_SEC && !state.tellSoundPlayed) {
-    SFX.draft();
-    state.tellSoundPlayed = true;
-  }
 
   const dFake = Math.hypot(state.player.x - MAZE.fakeExit.x, state.player.y - MAZE.fakeExit.y);
   if (dFake < MAZE.fakeExit.r) { triggerFakeVictory(); return; }
@@ -230,6 +202,10 @@ function drawFloors() {
     hiddenKeys: MAZE.hiddenFloorKeys || [],
     litColor: FLOOR_LIT,
   });
+  // The shortcut stays hidden (pure black, undrawn) even after it's
+  // opened -- same "invisible but walkable" convention as phantomDrop/
+  // phantomBack. Opening it only changes collision (see floorList()); the
+  // button flash is the only visible acknowledgment that it happened.
 }
 
 function drawDecor() {
@@ -243,21 +219,6 @@ function drawSecretWall() {
   ctx.lineWidth = 2;
   ctx.fillRect(w.x, w.y, w.w, w.h);
   ctx.strokeRect(w.x, w.y, w.w, w.h);
-
-  const tellProgress = Math.min(1, state.tellDwell / TELL_DWELL_SEC);
-  if (tellProgress >= 1) {
-    ctx.save();
-    ctx.strokeStyle = "rgba(210,210,225,0.55)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(w.x + 2, w.y + 10);
-    ctx.lineTo(w.x + 5, w.y + 24);
-    ctx.lineTo(w.x + 2, w.y + 33);
-    ctx.lineTo(w.x + 6, w.y + 48);
-    ctx.lineTo(w.x + 3, w.y + 58);
-    ctx.stroke();
-    ctx.restore();
-  }
 }
 
 function drawExits() {
@@ -316,7 +277,7 @@ function drawElectrify() {
 }
 
 function drawButtonFlash() {
-  if (state.buttonFlashTimer <= 0 || !state.buttonFlashPos) return;
+  if (state.buttonFlashTimer <= 0) return;
   const p = 1 - state.buttonFlashTimer / BUTTON_FLASH_DURATION;
   const alpha = 1 - p;
   const radius = 10 + p * 34;
@@ -324,7 +285,7 @@ function drawButtonFlash() {
   ctx.strokeStyle = `rgba(255,255,255,${alpha * 0.9})`;
   ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.arc(state.buttonFlashPos.x, state.buttonFlashPos.y, radius, 0, Math.PI * 2);
+  ctx.arc(MAZE.button.x, MAZE.button.y, radius, 0, Math.PI * 2);
   ctx.stroke();
   ctx.restore();
 }

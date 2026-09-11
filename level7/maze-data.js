@@ -1,65 +1,63 @@
-// Level 3 — "Second Guessing" extended into a chain of rooms. Same single
-// fork / two-corridor template as level 2, but both fork corridors now run
-// all the way to the right edge of the canvas instead of ending in an orb
-// chamber. Crossing that edge teleports the player to a freshly-generated
-// "next room" — same template, entered from its own entrance corridor.
+// Level 7 — "Second Guessing". Two-corridor geometry reused verbatim from
+// the earlier chime/drone design (same coordinates, still perfectly
+// mirror-symmetric — see the ratio note below), but the content at each
+// end is now this build's actual mechanic: a goal orb that plays a high
+// or low pitch on approach. Which corridor carries which pitch is
+// re-randomized every time the player is reset — see randomizeFork() in
+// game.js.
 //
-// Room 0 (the room the player actually starts in) keeps its entrance
-// corridor short, exactly as in level 2 — there's no "previous room" to
-// wrap back into from the very start. Every room after that (room index
-// >= 1) uses floorsRoom instead, whose entrance corridor is ALSO extended
-// all the way to the left edge, so walking backward out of it wraps the
-// player back into the room they just came from.
-//
-// The high/low pitch is now a property of the CORRIDOR, not an object —
-// it plays as the player walks down either fork, growing louder with
-// progress, and means nothing functionally. It's a deliberate false flag,
-// echoing level 2's danger cue, in a level where no corridor is dangerous.
-// The actual objective is a single orb that only exists once a room has
-// been backed INTO, sitting at the exact spot the player originally
-// spawned into that room — so reaching it means retracing your steps all
-// the way back through the room instead of continuing down either fork.
+// Path lengths (centerline, verified before — exact mirror symmetry):
+//   Up corridor (start -> orbUp):     720px  (150 entry + 570 divergent)
+//   Down corridor (start -> orbDown): 720px  (150 entry + 570 divergent)
+//   Ratio: exactly 1.00.
 "use strict";
 
 const MAZE = {
+  // Moved closer to the hub than a straight "150px in" placement would put
+  // it: with FOG_RADIUS=130 and the hub center 150px away, the fork was
+  // sitting just OUTSIDE the fog circle at boot — meaning the level looked
+  // like a single corridor until the player had already walked most of the
+  // way there. At x=250 the hub is 90px away, comfortably inside the fog
+  // radius, so the split is visible from the very first frame.
   start: { x: 250, y: 325 },
   playerR: 13,
 
-  floorsStart: {
+  // Every floor rect uses the identical width (70px) and the up/down
+  // branches are exact mirror images of each other across the hub's
+  // vertical center (y=325) — no length, width, or decoration tell.
+  // Overlaps at every turn are >=35px (comfortably past playerR=13's
+  // 26px minimum) to avoid the pinch-point issue documented in level 1's
+  // build notes.
+  floors: {
     entry: { x: 150, y: 290, w: 200, h: 70 },
     hub: { x: 305, y: 290, w: 70, h: 70 },
-    upVert: { x: 305, y: 175, w: 70, h: 185 },
-    upHoriz: { x: 305, y: 140, w: 595, h: 85 },   // reaches x=900, the canvas edge
-    downVert: { x: 305, y: 290, w: 70, h: 185 },
-    downHoriz: { x: 305, y: 425, w: 595, h: 85 }, // mirrors upHoriz exactly
+    upVert: { x: 305, y: 175, w: 70, h: 185 },     // reaches down through the hub's full height
+    upHoriz: { x: 305, y: 140, w: 495, h: 85 },
+    downVert: { x: 305, y: 290, w: 70, h: 185 },   // mirrors upVert exactly
+    downHoriz: { x: 305, y: 425, w: 495, h: 85 },  // mirrors upHoriz exactly
   },
 
-  floorsRoom: {
-    entry: { x: 0, y: 290, w: 350, h: 70 },       // reaches x=0, the canvas edge
-    hub: { x: 305, y: 290, w: 70, h: 70 },
-    upVert: { x: 305, y: 175, w: 70, h: 185 },
-    upHoriz: { x: 305, y: 140, w: 595, h: 85 },
-    downVert: { x: 305, y: 290, w: 70, h: 185 },
-    downHoriz: { x: 305, y: 425, w: 595, h: 85 },
-  },
+  // Diegetic progress markers (not a numeric HUD) — small sconces near the
+  // start position that light up as cumulative low-pitch successes
+  // accumulate. Placed where the player already stands after every reset.
+  sconces: [
+    { x: 150, y: 305 },
+    { x: 190, y: 305 },
+    { x: 230, y: 305 },
+  ],
 
-  // The single win objective. Its position is computed per-room in
-  // game.js (objectivePos()) — always the exact point the player spawned
-  // into the current room, not a fixed maze coordinate.
-  objectiveR: 26,
+  // The two goal orbs. Deliberately named neutrally (up/down, not
+  // "fake"/"real") — there is no fixed identity here, only whichever
+  // pitch got randomly assigned to each on the current attempt.
+  orbUp: { x: 760, y: 175, r: 26 },
+  orbDown: { x: 760, y: 475, r: 26 },
+
+  // Both orbs render with this exact color, always, unconditionally — see
+  // drawGoalOrb() in game.js, called identically for both with no
+  // parameter that could vary by which one is currently high/low.
   orbHaloColor: "rgba(90, 220, 140, 0.9)",
 
+  // Two full octaves apart (880 / 220 = 4) — unambiguous on purpose.
   highFreq: 880.0, // A5
   lowFreq: 220.0,  // A3
-
-  // Edge-wrap trigger thresholds and landing points — see game.js's
-  // doForwardTransition/doBackwardTransition.
-  edgeRightTriggerX: 860,
-  edgeLeftTriggerX: 40,
-  forwardLandingX: 80,        // must stay clear of edgeLeftTriggerX or landing re-triggers a backward wrap next frame
-  backwardLandingXOffset: 60, // landing x = corridor's right edge minus this
-
-  // Where the false-flag corridor pitch starts ramping in — just past the
-  // hub, so it builds for the full length of either fork.
-  corridorRampStartX: 375,
 };

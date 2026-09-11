@@ -1,10 +1,10 @@
 """
-Generates level15's ten colored-stone tile images from the source
+Generates level16's ten colored-stone tile images from the source
 'color stone.jpg' (a gray stone tile with a cyan glowing rune pattern).
 
 Isolates the glow (high-saturation, cyan-hued pixels) via an HSV mask,
 leaving the gray stone frame untouched, then recolors the glow region
-to each of level15's ten palette colors -- producing a "lit" (vivid,
+to each of level16's ten palette colors -- producing a "lit" (vivid,
 full-brightness glow, used once a tile has been stepped on) and a
 "dull" (muted, low-saturation, unstepped) variant per color, so the
 color is always identifiable at a glance but visibly brightens on
@@ -20,7 +20,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "color stone.jpg"
-OUT_DIR = ROOT / "level15" / "stones"
+OUT_DIR = ROOT / "level16" / "stones"
 OUT_SIZE = 128  # square render target; canvas scales down at draw time
 
 COLORS = [

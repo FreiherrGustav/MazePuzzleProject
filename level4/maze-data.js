@@ -1,12 +1,10 @@
-// Level 4 — "Switching Sides". Same geometry as level 3 (two hidden
-// buttons, wall stays live until both are pressed), plus one more twist:
-// each button press also swaps which of the two orbs is currently the
-// real escape. Starting state (0 presses) matches level 1/3's original
-// assignment: the lower orb (behind the wall) is correct, the upper orb
-// (always freely reachable via Route A) is not. Pressing either button
-// swaps that; pressing both swaps it AGAIN (back to the original lower-
-// correct assignment) and disarms the wall in the same instant -- see
-// level4/game.js for the parity logic.
+// Level 4 — "Two Switches". Same geometry and wall-disarm mechanic as
+// level 1, except it now takes TWO hidden buttons, not one: the original
+// one at the end of phantomBack, plus a second one at the bottom of
+// phantomDrop (the vertical stretch of the hidden path, below where
+// phantomBack forks off it) -- both already-collidable space, no new
+// floor rects needed. The wall stays live until BOTH have been pressed,
+// in either order (see level4/game.js).
 "use strict";
 
 const MAZE = {
@@ -28,7 +26,11 @@ const MAZE = {
 
   hiddenFloorKeys: ["phantomDrop", "phantomBack"],
 
+  // Button 1: same spot as level 1, at the end of phantomBack.
   button1: { x: 410, y: 300, r: 24 },
+  // Button 2: the bottom of phantomDrop, below where phantomBack forks off
+  // it (y334) -- already inside phantomDrop's collidable span (y225-408),
+  // just further down than button1's branch.
   button2: { x: 630, y: 385, r: 24 },
 
   secretWall: { x: 556, y: 408, w: 8, h: 64 },
@@ -39,12 +41,8 @@ const MAZE = {
     { x: 430, y: 414 }, { x: 430, y: 466 },
   ],
 
-  // Neither orb is intrinsically "fake" or "real" here -- correctness is
-  // state-driven (see level4/game.js). upperOrb sits where level 1's
-  // fakeExit did (Route A, always reachable); lowerOrb sits where its
-  // realExit did (Route B, gated by the wall).
-  upperOrb: { x: 900, y: 300, r: 26 },
-  lowerOrb: { x: 640, y: 440, r: 26 },
+  fakeExit: { x: 900, y: 300, r: 26 },
+  realExit: { x: 640, y: 440, r: 26 },
 
-  correctTellColor: "#4fd8e8",
+  exitTellColor: "#4fd8e8",
 };

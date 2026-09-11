@@ -9,102 +9,114 @@ const PLAYER_R = MAZE.playerR;
 const MAX_SPEED = 230;
 const FOG_RADIUS = 130;
 
+// Same lit-corridor color as every other level — the room is what used to
+// be "the corridor," just enlarged, so it keeps the same treatment.
 const FLOOR_LIT = "#2c3049";
 const TORCH_COLOR = { r: 255, g: 140, b: 60 };
 
-const ELECTRIFY_DURATION = 0.45;
-const DEATH_DURATION = 0.6;
-const SQUISH_DURATION = 0.6;
-// Time from pressing a collapse-triggering button (correct OR falseCollapse)
-// to being crushed if you haven't reached the escape orb -- same duration
-// levels 12/13/15 use.
+const ELECTRIFY_DURATION = 0.45; // brief comic stun, same duration level 1 uses
+const DEATH_DURATION = 0.6;      // wrong-button comic zap-death
+const SQUISH_DURATION = 0.6;     // failed-escape comic squish
+// Time from pressing a collapse-triggering button (correct OR false) to
+// being crushed if you haven't reached the escape orb.
 const COLLAPSE_DURATION = 4.0;
 
-const TIGER_WAKE_DELAY = 2.0;
-const EATEN_DURATION = 1.6;
+const TIGER_WAKE_DELAY = 2.0;  // seconds standing in a tiger room before it emerges and gives chase
+const EATEN_DURATION = 1.6;    // matches level 15/16/17's tiger-catch comic sequence
 
-// The Invisible Door's own branch floor key -- excluded from collision
-// entirely (not just left undrawn, like every other hidden branch) unless
-// it's actually this round's correct answer. Every other room's floor is
-// always walkable/discoverable; this is the one exception, since the
-// whole point is that it shouldn't exist at all except on the rounds
-// where it's the truth.
-const EXTRA_FLOOR_KEY = MAZE.hiddenFloorKeys[MAZE.extraRoomIndex];
-
-function currentFloorList() {
-  const list = [];
-  for (const key in MAZE.floors) {
-    if (key === EXTRA_FLOOR_KEY && puzzle.target !== "EXTRA") continue;
-    list.push(MAZE.floors[key]);
-  }
-  return list;
-}
+const FLOOR_LIST = Object.values(MAZE.floors);
+const ROOM_CENTER_X = MAZE.floors.room.x + MAZE.floors.room.w / 2;
 
 // ============================================================================
-// Puzzle roll — re-rolled fresh every time the puzzle is entered (initial
-// load AND every retry after a trap fires), so no attempt can be solved
-// from memory of a previous one; only decoding the phrase works.
+// Rocks — same rock-count clue as level 8.
 // ============================================================================
 
-function rollPuzzle() {
-  const phrase = MAZE.puzzlePhrases[Math.floor(Math.random() * MAZE.puzzlePhrases.length)];
-  const target = phrase.target; // one of "I".."X" or "EXTRA"
-
-  const roles = new Array(MAZE.hiddenRooms.length).fill(null);
-  const trapIndices = [];
-  for (let i = 0; i < MAZE.hiddenRooms.length; i++) {
-    if (i === MAZE.extraRoomIndex) continue; // handled separately below
-    const numeral = MAZE.hiddenRooms[i].numeral;
-    if (target !== "EXTRA" && numeral === target) roles[i] = "correct";
-    else trapIndices.push(i);
+function generateRocks(count) {
+  const marginX = 40, marginY = 40;
+  const rocks = [];
+  for (let i = 0; i < count; i++) {
+    rocks.push({
+      x: MAZE.floors.room.x + marginX + Math.random() * (MAZE.floors.room.w - marginX * 2),
+      y: MAZE.floors.room.y + marginY + Math.random() * (MAZE.floors.room.h - marginY * 2),
+      r: 7 + Math.random() * 5,
+    });
   }
-  roles[MAZE.extraRoomIndex] = target === "EXTRA" ? "correct" : "safe";
-
-  // Every non-correct numbered door is a real trap -- no safe decoys among
-  // the ten. Same fixed counts levels 12/13/15 use: 1 tiger, 2 death, the
-  // rest falseCollapse (7 when a numbered door is correct and 9 trap slots
-  // remain, 8 when the Invisible Door is correct and all 10 numbered doors
-  // are up for grabs).
-  for (let i = trapIndices.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const tmp = trapIndices[i]; trapIndices[i] = trapIndices[j]; trapIndices[j] = tmp;
-  }
-  trapIndices.forEach((idx, k) => {
-    if (k === 0) roles[idx] = "tiger";
-    else if (k < 3) roles[idx] = "death";
-    else roles[idx] = "falseCollapse";
-  });
-
-  return { phrase, target, roles };
+  return rocks;
 }
-
-function buildTigers(roles) {
-  const t = {};
-  roles.forEach((role, i) => {
-    if (role === "tiger") t[i] = Tiger.spawn(MAZE.hiddenRooms[i].roomMouth);
-  });
-  return t;
-}
-
-let puzzle = rollPuzzle();
-let tigers = buildTigers(puzzle.roles);
 
 // ============================================================================
 // State
 // ============================================================================
 
+const rockCount = 1 + Math.floor(Math.random() * 10); // 1-10, fixed for the session
+
+// Room 1 — the rock-count match — is now a SAFE "reveal" button, not the
+// real exit. Pressing it relocates one of the two side-wall torches (the
+// one on the wall NOT adjacent to room 1 — the "far" wall you can't see
+// from inside it) onto a second door: the real correct room. Which wall
+// moves depends purely on which half of the room room 1 sits in.
+const room1Index = rockCount - 1;
+const room1 = MAZE.hiddenRooms[room1Index];
+const movingSide = room1.numeralPos.x < ROOM_CENTER_X ? "right" : "left";
+
+// The two side torches start out already sitting over rooms IV (right)
+// and IX (left) — a coincidence of the room's symmetric geometry, not
+// something authored specifically for this level. Whichever wall is
+// moving, its currently-lit door is excluded from the pool: the second
+// correct room can never be the one already lit.
+const currentlyLitNumeral = movingSide === "right" ? "IV" : "IX";
+const currentlyLitIndex = MAZE.hiddenRooms.findIndex((r) => r.numeral === currentlyLitNumeral);
+const wallCandidates = MAZE.hiddenRooms
+  .map((r, i) => i)
+  .filter((i) => MAZE.hiddenRooms[i].side === movingSide && i !== currentlyLitIndex);
+const room2Index = wallCandidates[Math.floor(Math.random() * wallCandidates.length)];
+
+// Every button falls into one of five roles now: room 1 (rockCount match)
+// is "reveal" — always safe, moves the light, never collapses or kills.
+// Room 2 (the door the light moves to) is "correct" — opens the wall for
+// real. Of the remaining 8, 5 falsely trigger the collapse sequence
+// (alarm, walls closing in, no way through), 2 kill outright, and 1 is a
+// tiger trap (reusing level 15-17's Tiger module, no new sounds). Rolled
+// fresh each session, alongside rockCount.
+const buttonRoles = new Array(MAZE.hiddenRooms.length).fill("death");
+buttonRoles[room1Index] = "reveal";
+buttonRoles[room2Index] = "correct";
+{
+  const remaining = [];
+  for (let i = 0; i < MAZE.hiddenRooms.length; i++) {
+    if (i !== room1Index && i !== room2Index) remaining.push(i);
+  }
+  for (let i = remaining.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = remaining[i]; remaining[i] = remaining[j]; remaining[j] = tmp;
+  }
+  remaining.slice(0, 5).forEach((i) => { buttonRoles[i] = "falseCollapse"; });
+  remaining.slice(5, 7).forEach((i) => { buttonRoles[i] = "death"; }); // (redundant with the fill, kept explicit)
+  buttonRoles[remaining[7]] = "tiger";
+}
+
 const state = {
   // playing -> stunned -> playing (electrify bounce; can happen mid-collapse too)
-  // playing -> dying -> playing (death-role button, respawn + reroll)
+  // playing -> dying -> playing (death-role button, respawn)
   // playing -> squishing -> playing (collapsing (real or false) and time ran out)
-  // playing -> eaten -> playing (tiger catch, respawn + reroll)
   // playing -> won (correct button's collapse, reached escape in time)
   //
-  // The collapse itself is NOT a phase -- it's the independent
+  // The collapse itself is NOT a phase — it's the independent
   // `collapsing`/`collapseTimer` pair below, ticking in the background
-  // regardless of momentary phase, exactly like levels 12/13/15.
+  // regardless of momentary phase, so a stun mid-collapse can't pause or
+  // cancel the countdown (that would let a false-collapse button be
+  // cheesed by just touching the wall).
   phase: "playing",
   player: { x: MAZE.start.x, y: MAZE.start.y },
+
+  rockCount,
+  room1Index,
+  room2Index,
+  movingSide,
+  buttonRoles,
+  rocks: generateRocks(rockCount),
+
+  lightRevealed: false, // room 1 found — the far-wall torch has moved to room 2's door
 
   wallPassable: false,
   touchingButtons: new Array(MAZE.hiddenRooms.length).fill(false),
@@ -115,16 +127,27 @@ const state = {
   squishTimer: 0,
   collapseTimer: 0,
 
+  // Tiger trap: one hidden room's dead end. Standing inside it starts a
+  // 1s warm-up timer (per room, reset the instant the player leaves
+  // before it fires); at 1s the tiger spawns and starts chasing, using
+  // the same Tiger module and cues levels 15-17 do.
   tigerWakeTimers: new Array(MAZE.hiddenRooms.length).fill(0),
+  tigerRoomInside: new Array(MAZE.hiddenRooms.length).fill(false),
   tigerSpawned: new Array(MAZE.hiddenRooms.length).fill(false),
   chasingTiger: null,
   eatenTimer: 0,
 };
 
-function resetToStart() {
-  puzzle = rollPuzzle();
-  tigers = buildTigers(puzzle.roles);
+// One dormant Tiger instance per "tiger"-role room, created up front (not
+// spawned in the sense of waking) so resetToStart() has something to call
+// Tiger.reset() on. buttonRoles itself is fixed for the whole session —
+// only each tiger's own dormant/chasing state resets.
+const tigers = {};
+MAZE.hiddenRooms.forEach((room, i) => {
+  if (state.buttonRoles[i] === "tiger") tigers[i] = Tiger.spawn(room.roomMouth);
+});
 
+function resetToStart() {
   state.player.x = MAZE.start.x;
   state.player.y = MAZE.start.y;
   state.phase = "playing";
@@ -134,9 +157,14 @@ function resetToStart() {
   state.stunTimer = 0;
   state.touchingButtons.fill(false);
   state.tigerWakeTimers.fill(0);
+  state.tigerRoomInside.fill(false);
   state.tigerSpawned.fill(false);
   state.chasingTiger = null;
   state.eatenTimer = 0;
+  Object.values(tigers).forEach(Tiger.reset);
+  Music.setIntense(false);
+  // lightRevealed intentionally NOT reset — same "learned knowledge
+  // persists across a retry" rule buttonRoles/rockCount already follow.
 }
 
 // ============================================================================
@@ -160,12 +188,14 @@ function triggerDeath() {
   state.deathTimer = 0;
   SFX.deathZap();
   Engine.playFallScream();
+  Music.setIntense(true);
 }
 
 function triggerSquish() {
   state.phase = "squishing";
   state.squishTimer = 0;
   SFX.squishThud();
+  Music.setIntense(true);
 }
 
 function triggerWin() {
@@ -182,8 +212,7 @@ function triggerEaten() {
 
 function checkButtons() {
   // Once a collapse (real or false) has started, further button presses
-  // are ignored -- the sequence is already committed, same as levels
-  // 12/13/15.
+  // are ignored — the sequence is already committed, same as before.
   if (state.phase !== "playing" || state.collapsing) return;
   for (let i = 0; i < MAZE.hiddenRooms.length; i++) {
     const b = MAZE.hiddenRooms[i].button;
@@ -191,7 +220,7 @@ function checkButtons() {
     const touching = d < b.r;
     if (touching && !state.touchingButtons[i]) {
       SFX.buttonClick();
-      const role = puzzle.roles[i];
+      const role = state.buttonRoles[i];
       if (role === "correct") {
         state.wallPassable = true;
         state.collapsing = true;
@@ -199,17 +228,21 @@ function checkButtons() {
         SFX.collapseAlarm();
         setTimeout(Engine.playUhOh, 1000); // beat of dread after the alarm, not right on top of it
       } else if (role === "falseCollapse") {
-        // Same alarm, same closing-in visual, same timer -- it just never
+        // Same alarm, same closing-in visual, same timer — it just never
         // makes the wall passable, so there's nothing to actually reach.
         state.collapsing = true;
         state.collapseTimer = 0;
         SFX.collapseAlarm();
-        setTimeout(Engine.playUhOh, 1000);
-      } else if (role === "safe") {
-        // The Invisible Door, found but not this round's answer -- inert.
+        setTimeout(Engine.playUhOh, 1000); // beat of dread after the alarm, not right on top of it
+      } else if (role === "reveal") {
+        // Always safe. Moves the far-wall torch onto room 2's door —
+        // rendering picks this up via currentTorches() below.
+        state.lightRevealed = true;
+        SFX.lightReveal();
       } else if (role === "tiger") {
-        // No effect of its own here -- the ambush is driven by how long
-        // the player lingers in the room, see checkTigerRooms() below.
+        // No effect of its own -- the ambush is driven entirely by how
+        // long the player lingers in the room (see checkTigerRooms()
+        // below), not by reaching the button specifically.
       } else {
         triggerDeath();
       }
@@ -218,13 +251,18 @@ function checkButtons() {
   }
 }
 
+// A tiger room's 1s warm-up only counts while the player is actually
+// standing inside that room's own branch floor -- walking back out before
+// it fires cancels the countdown. Once it elapses, Tiger.update() is
+// called on it for the very first time, which is what fires its wake
+// roar/meow (see shared/tiger-trap.js).
 function checkTigerRooms(dt, floors, playerMoved) {
   if (state.chasingTiger && !state.chasingTiger.caught) {
     const result = Tiger.update(state.chasingTiger, dt, state.player, floors, PLAYER_R, MAX_SPEED, playerMoved);
     if (result.caught) { triggerEaten(); return; }
   }
   for (let i = 0; i < MAZE.hiddenRooms.length; i++) {
-    if (puzzle.roles[i] !== "tiger" || state.tigerSpawned[i]) continue;
+    if (state.buttonRoles[i] !== "tiger" || state.tigerSpawned[i]) continue;
     const inside = Engine.isInsideRect(state.player.x, state.player.y, MAZE.hiddenRooms[i].floor, 0);
     if (inside) {
       state.tigerWakeTimers[i] += dt;
@@ -235,6 +273,7 @@ function checkTigerRooms(dt, floors, playerMoved) {
     } else {
       state.tigerWakeTimers[i] = 0;
     }
+    state.tigerRoomInside[i] = inside;
   }
 }
 
@@ -262,10 +301,10 @@ function update(dt) {
   }
 
   // The collapse timer runs in the background regardless of momentary
-  // phase (stunned or playing) once started -- getting zapped by the wall
+  // phase (stunned or playing) once started — getting zapped by the wall
   // mid-collapse can't pause or cancel the countdown. Checked before the
-  // "stunned" early-return specifically so a falseCollapse button can't be
-  // cheesed by just walking into the wall and waiting it out.
+  // "stunned" early-return specifically so a false-collapse button can't
+  // be cheesed by just walking into the wall and waiting it out.
   if (state.collapsing) {
     state.collapseTimer += dt;
     if (state.collapseTimer >= COLLAPSE_DURATION) { triggerSquish(); return; }
@@ -277,19 +316,28 @@ function update(dt) {
     return;
   }
 
-  const floorList = currentFloorList();
+  // Movement.
   const useVec = input.getMoveVec();
+  const playerMoved = useVec.x !== 0 || useVec.y !== 0;
   const desiredX = state.player.x + useVec.x * MAX_SPEED * dt;
   const desiredY = state.player.y + useVec.y * MAX_SPEED * dt;
-  const resolved = Engine.resolveFloor(desiredX, desiredY, floorList, PLAYER_R);
+  const resolved = Engine.resolveFloor(desiredX, desiredY, FLOOR_LIST, PLAYER_R);
   state.player.x = resolved.x; state.player.y = resolved.y;
-  const playerMoved = useVec.x !== 0 || useVec.y !== 0;
 
+  // The electrified wall — never actually blocks (the floor union is
+  // continuous straight through it), but stuns on every contact until
+  // the correct button has been found (a false-collapse button never
+  // makes it passable, so touching it mid-collapse still zaps — one more
+  // reason a false collapse can't be survived by hiding at the wall).
+  // Knocks the player back clear of the contact zone (toward whichever
+  // side they approached from) so standing still through the stun can't
+  // cause an infinite re-zap loop once movement resumes — without input,
+  // they'd otherwise stay parked inside the zone forever.
   if (!state.wallPassable && Engine.isInsideRect(state.player.x, state.player.y, MAZE.wallContactZone, 0)) {
     const zone = MAZE.wallContactZone;
     const zoneCenterY = zone.y + zone.h / 2;
     const knockedY = state.player.y < zoneCenterY ? zone.y - 15 : zone.y + zone.h + 15;
-    const resolvedKnock = Engine.resolveFloor(state.player.x, knockedY, floorList, PLAYER_R);
+    const resolvedKnock = Engine.resolveFloor(state.player.x, knockedY, FLOOR_LIST, PLAYER_R);
     state.player.x = resolvedKnock.x; state.player.y = resolvedKnock.y;
     state.phase = "stunned";
     state.stunTimer = 0;
@@ -298,8 +346,8 @@ function update(dt) {
   }
 
   checkButtons();
-  checkTigerRooms(dt, floorList, playerMoved);
-  if (state.phase === "eaten") return;
+  checkTigerRooms(dt, FLOOR_LIST, playerMoved);
+  if (state.phase === "eaten") return; // just got caught this frame
 
   if (state.collapsing && state.wallPassable) {
     const d = Math.hypot(state.player.x - MAZE.escapeOrb.x, state.player.y - MAZE.escapeOrb.y);
@@ -327,12 +375,35 @@ function drawWallBlock() {
   ctx.strokeRect(w.x, w.y, w.w, w.h);
 }
 
-function drawTorches() {
-  Engine.drawTorches(ctx, MAZE.torches, { color: TORCH_COLOR });
+function drawRocks() {
+  Engine.drawScuffs(ctx, state.rocks);
 }
 
-// Same small, dark, easy-to-miss treatment as level 13's numerals -- the
-// Invisible Door (numeral === null) simply gets nothing drawn.
+// The left/right torches are no longer fixed — once room 1 (the reveal
+// button) has been found, whichever wall is "moving" relocates its torch
+// from its starting position (over IV or IX) to room 2's door. The other
+// side's torch never moves.
+function currentTorches() {
+  const base = MAZE.torches; // [top, left, right]
+  const leftTorch = { x: base[1].x, y: base[1].y };
+  const rightTorch = { x: base[2].x, y: base[2].y };
+  if (state.lightRevealed) {
+    const target = MAZE.hiddenRooms[state.room2Index].numeralPos;
+    if (state.movingSide === "left") leftTorch.y = target.y;
+    else rightTorch.y = target.y;
+  }
+  return [base[0], leftTorch, rightTorch];
+}
+
+function drawTorches() {
+  Engine.drawTorches(ctx, currentTorches(), { color: TORCH_COLOR });
+}
+
+// Small, dark, and easy to miss at a glance — same tone as the rocks, so
+// reading them as "the clue" takes deliberate attention, not a HUD-style
+// callout. Each numeral is rotated to face its own door: top/bottom stay
+// upright, left reads bottom-to-top, right reads top-to-bottom — like a
+// sign oriented toward someone walking along that wall.
 function drawNumerals() {
   ctx.save();
   ctx.font = "bold 13px Papyrus, Georgia, serif";
@@ -340,7 +411,6 @@ function drawNumerals() {
   ctx.textBaseline = "middle";
   ctx.fillStyle = "rgba(0,0,0,0.32)";
   for (const room of MAZE.hiddenRooms) {
-    if (!room.numeral) continue;
     ctx.save();
     ctx.translate(room.numeralPos.x, room.numeralPos.y);
     if (room.side === "left") ctx.rotate(-Math.PI / 2);
@@ -351,30 +421,12 @@ function drawNumerals() {
   ctx.restore();
 }
 
-// The riddle itself -- rendered plainly at the room's center, in whatever
-// case/style the phrase calls for (two of the ten are italicized). This
-// is the only clue in the level; nothing else hints at which door is safe.
-// Luminari/Papyrus read as "mysterious" without Copperplate's cramped
-// small-caps tracking; the lowered alpha (vs. a solid fill) gives it a
-// faint, ghostly presence rather than a HUD-style label.
-function drawRiddleText() {
-  ctx.save();
-  ctx.font = (puzzle.phrase.italic ? "italic " : "") + "bold 16px Luminari, Papyrus, Georgia, serif";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillStyle = "rgba(230,220,255,0.58)";
-  ctx.shadowColor = "rgba(0,0,0,0.6)";
-  ctx.shadowBlur = 6;
-  ctx.fillText(puzzle.phrase.text, MAZE.floors.room.x + MAZE.floors.room.w / 2, MAZE.floors.room.y + MAZE.floors.room.h / 2);
-  ctx.restore();
-}
-
 function drawGoalOrb(pos, r) {
   Engine.drawOrb(ctx, pos, r, { color: MAZE.orbHaloColor, glow: true });
 }
 
 function drawEscapeOrb() {
-  if (!state.wallPassable) return;
+  if (!state.wallPassable) return; // invisible and uncollectable until solved
   drawGoalOrb(MAZE.escapeOrb, MAZE.escapeOrb.r);
 }
 
@@ -441,7 +493,7 @@ function drawElectrify() {
 
 // Pulse speeds up and deepens as the collapse nears its end -- a slow,
 // heavy heartbeat at the start, a frantic strobe right before the crush --
-// same shape levels 12/13/15 use.
+// instead of a flat linear fade.
 function drawCollapseOverlay() {
   if (!state.collapsing) return;
   const p = Math.min(1, state.collapseTimer / COLLAPSE_DURATION);
@@ -465,8 +517,8 @@ function render() {
     drawFloors();
     drawWallBlock();
     drawTorches();
+    drawRocks();
     drawNumerals();
-    drawRiddleText();
     drawEscapeOrb();
     drawTiger();
     drawPlayer();

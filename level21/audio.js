@@ -1,13 +1,21 @@
-// Small synth SFX library for level 19 -- the win chime and fall whistle
-// (shared shape with every other level's ambient floor-collapse trap)
-// plus a new synthesized purr for the sleeping tiger, since no purr
-// sample exists in Sounds/. The tiger's own wake roar/meow/scream/chomp/
-// burp all come from the shared Tiger module, not from here.
+// Small synth SFX library for level 18 -- level 17's win chime plus the
+// descending "cartoon fall" whistle (reused for both the wrong-room
+// floor-collapse trap and the void bridge's fall), plus one new persistent
+// voice: a soft hum that gets louder and pans toward the bridge as the
+// player nears it in corridor2 -- same "discover a hidden safe path by
+// ear" pattern as level 10's hiddenExitVoice, since an invisible bridge
+// with literally zero cue of any kind isn't findable by a real player, only
+// provably crossable in the abstract. No wall/stun sound needed (no
+// permanent wall) -- the tiger traps' own roar/scream/chomp/burp come from
+// the shared Tiger module, not from here.
 "use strict";
 
 const SFX = (() => {
   let ctx = null;
   let masterGain = null;
+  const SOUND_DIR = "../Sounds/";
+  let exitOrbAudio = null; // "Exit Orb Warp.mp3", preloaded in start()
+  let bridgeVoice = null;
 
   function ensureContext() {
     if (ctx) return;
@@ -20,6 +28,38 @@ const SFX = (() => {
   function start() {
     ensureContext();
     if (ctx.state === "suspended") ctx.resume();
+    if (!exitOrbAudio) {
+      exitOrbAudio = new Audio(SOUND_DIR + encodeURIComponent("Exit Orb Warp.mp3"));
+      exitOrbAudio.preload = "auto";
+    }
+    if (bridgeVoice) return;
+    const bus = ctx.createGain();
+    bus.gain.value = 0;
+    const panner = ctx.createStereoPanner();
+    const osc = ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.value = 220;
+    // A quiet, slightly-detuned second voice gives the hum a felt "presence"
+    // rather than reading as a flat, clinical test tone.
+    const osc2 = ctx.createOscillator();
+    osc2.type = "sine";
+    osc2.frequency.value = 220 * 1.008;
+    osc.connect(bus);
+    osc2.connect(bus);
+    bus.connect(panner);
+    panner.connect(masterGain);
+    osc.start();
+    osc2.start();
+    bridgeVoice = { bus, panner };
+  }
+
+  // `closeness` 0 (out of range) -> 1 (dead on the bridge's centerline).
+  // `pan` -1 (bridge is to the left) -> 1 (bridge is to the right).
+  function setBridgeCue(closeness, pan) {
+    if (!ctx || !bridgeVoice) return;
+    const v = Math.max(0, Math.min(1, closeness));
+    bridgeVoice.bus.gain.setTargetAtTime(v * 0.16, ctx.currentTime, 0.1);
+    bridgeVoice.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), ctx.currentTime, 0.1);
   }
 
   function tone(freq, dur, type, peak, now) {
@@ -36,40 +76,8 @@ const SFX = (() => {
     osc.stop(now + dur + 0.02);
   }
 
-  // A soft, rumbling purr -- a low triangle tone with a fast sine LFO
-  // riding its own frequency (the characteristic rhythmic "buzz" of a
-  // purr, not just a steady drone), fading in, holding briefly, fading
-  // out. Fires once when the player first steps into the tiger's room.
-  function purr() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    osc.type = "triangle";
-    osc.frequency.setValueAtTime(70, now);
-    const lfo = ctx.createOscillator();
-    lfo.type = "sine";
-    lfo.frequency.setValueAtTime(28, now);
-    const lfoGain = ctx.createGain();
-    lfoGain.gain.value = 18;
-    lfo.connect(lfoGain);
-    lfoGain.connect(osc.frequency);
-
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.22, now + 0.15);
-    gain.gain.setValueAtTime(0.22, now + 1.1);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.6);
-
-    osc.connect(gain);
-    gain.connect(masterGain);
-    lfo.start(now);
-    osc.start(now);
-    lfo.stop(now + 1.65);
-    osc.stop(now + 1.65);
-  }
-
-  // Classic cartoon "falling" slide-whistle -- same shape as levels
-  // 17/18's ambient floor-collapse trap.
+  // Classic cartoon "falling" slide-whistle -- a fast descending pitch
+  // sweep, brief and a little silly on purpose.
   function fallWhistle() {
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -86,11 +94,16 @@ const SFX = (() => {
     osc.stop(now + 0.78);
   }
 
+  // Real sample -- "Exit Orb Warp.mp3" -- in place of the old synthesized
+  // four-note chime. Plays whenever the player actually reaches the exit
+  // orb; the separate Music-module victory theme (Music.fadeOutAndStop()
+  // elsewhere, a new track picked up on the next level) is untouched.
   function winChime() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    [523.25, 659.25, 784.0, 1046.5].forEach((f, i) => tone(f, 0.5, "sine", 0.25, now + i * 0.09));
+    if (!exitOrbAudio) return;
+    const node = exitOrbAudio.cloneNode();
+    node.volume = 0.7;
+    node.play().catch(() => {});
   }
 
-  return { start, purr, fallWhistle, winChime };
+  return { start, fallWhistle, winChime, setBridgeCue };
 })();

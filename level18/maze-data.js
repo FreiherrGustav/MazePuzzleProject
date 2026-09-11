@@ -1,52 +1,55 @@
-// Level 12 — "Follow the Light" (a third variant of level 11's room-chain
-// architecture: state.roomId selects which room's floors are live, every
-// branch is a full-length corridor reaching the canvas edge, crossing a
-// branch's far trigger transitions into a new room). The navigation rule
-// is different from level 11's fixed "always turn clockwise": here the
-// correct direction at each junction is randomized fresh every page load,
-// and the room you're STANDING IN tells you which way to go via torch
-// placement -- both torches flanking a side means that side is correct;
-// the plain diagonal (NW+SE) placement, same as level 11's default, means
-// "no hint" (used for the blind first room, and for every wrong room,
-// where it doubles as the same "subtle tell you're off the path" level 11
-// used, just via torches instead of hub size/floor tint).
+// Level 18 — "No Left Turns" (v4: navigable wrong rooms). Same room-chain
+// technique as v3 (state.roomId selects which room's floors are live;
+// crossing a branch's far-edge trigger transitions into a new room) but
+// generalized from a fixed linear chain into a small graph: EVERY branch
+// (not just the "correct" one) is a full corridor reaching out toward the
+// canvas edge, and crossing ANY of them is a real room transition -- wrong
+// turns lead into genuine "dead" rooms you have to walk back out of, not
+// local stubs. A wrong room is marked only by being slightly smaller and a
+// shade darker than a real one -- a tell you can only notice once you're
+// already standing in it. Wrong-room chains never run more than two rooms
+// deep before dead-ending (back-exit only).
 //
-// Room 0 (start): a 4-way hub with all four sides open (no permanent wall
-// this time) and uninformative diagonal torches -- the first choice is a
-// blind guess. Rooms 1-5: each reached by a correct choice, each showing
-// (via its own torches) which of its open sides continues the correct
-// path. Six correct choices total (room0 through room5) lead into two
-// straight corridor rooms (no branches -- "no option to turn the wrong
-// way") and then the final room, where the escape orb sits at the far
-// end and a scripted tiger ambush becomes a race, not a guaranteed catch.
+// Room 0 (start): a 4-way hub. North is permanently blocked by an
+// electrified wall -- the escape orb sits beyond it, close enough to spot
+// once you're actually at the wall (well within fog range), but the wall
+// itself never opens. East is the only path that eventually loops back
+// here. South and west both lead into wrong rooms.
 //
-// Every wrong turn leads into its own terminal room, each independently
-// (and randomly) assigned one of three fates: a tiger trap (identical
-// mechanic to level 11's -- wakes, chases, exit-blocked, guaranteed
-// catch), a floor-collapse trap (new this level), or nothing at all
-// (safe, backtrack-only). No trap type gets its own visual tell -- same
-// diagonal torches as every other wrong room -- so which fate (if any)
-// a given dead end holds is never knowable before walking into it.
+// Rooms 1-5: each a hub with an entry side and a CLOCKWISE-turn exit that
+// continues the loop; any other open side leads into a wrong room instead
+// of a local stub. Completing room 5's turn bypasses the wall entirely,
+// landing north of it, right by the orb.
+//
+// Fixed geometry -- never randomized, matching the deduction-style rooms.
 "use strict";
 
-const CANVAS_W = 900, CANVAS_H = 650;
+const MAZE_CANVAS_W = 900, MAZE_CANVAS_H = 650;
 const CORR_W = 70;
-const OVERLAP = 35;
-const EDGE_MARGIN = 30;
-const TRIGGER_INSET = 40;
-const SPAWN_INSET = 65; // must stay > TRIGGER_INSET -- see level11's DESIGN.md note on why
+const OVERLAP = 35;       // how far every branch reaches back INTO its hub
+const EDGE_MARGIN = 30;   // how close a branch's far end gets to the canvas edge
+const TRIGGER_INSET = 40; // trigger threshold, measured in from the branch's far end
+// Deliberately further in than TRIGGER_INSET: every branch is now a live
+// exit in BOTH directions (point 2), so a fresh arrival must land safely on
+// the near side of its own room's back-exit trigger, not past it -- landing
+// past it would immediately re-fire the exit the instant update() runs.
+const SPAWN_INSET = 65;
 
 const MAIN_HUB_SIZE = 100;
-const WRONG_HUB_SIZE = 92;
+const WRONG_HUB_SIZE = 92; // subtly smaller -- the tell that you took a wrong turn
 
 const FLOOR_LIT_MAIN = "#2c3049";
-const FLOOR_LIT_WRONG = "#24273a";
+const FLOOR_LIT_WRONG = "#24273a"; // subtly darker -- the other half of the tell
 
 function makeHub(size) {
   const half = size / 2;
   return { x: 450 - half, y: 325 - half, w: size, h: size };
 }
 
+// Every branch is centered on the hub's own center line (450,325) --
+// hub size only affects where the branch's INNER end overlaps the hub,
+// never its centering, so branches from differently-sized hubs still
+// line up visually.
 function branchRect(side, length, hub) {
   const half = CORR_W / 2;
   if (side === "N") return { x: 450 - half, y: hub.y - length, w: CORR_W, h: length + OVERLAP };
@@ -57,8 +60,8 @@ function branchRect(side, length, hub) {
 
 function branchLength(side, hub) {
   if (side === "N") return hub.y - EDGE_MARGIN;
-  if (side === "S") return (CANVAS_H - EDGE_MARGIN) - (hub.y + hub.h);
-  if (side === "E") return (CANVAS_W - EDGE_MARGIN) - (hub.x + hub.w);
+  if (side === "S") return (MAZE_CANVAS_H - EDGE_MARGIN) - (hub.y + hub.h);
+  if (side === "E") return (MAZE_CANVAS_W - EDGE_MARGIN) - (hub.x + hub.w);
   return hub.x - EDGE_MARGIN; // W
 }
 
@@ -76,9 +79,7 @@ function spawnFor(side, hub, length) {
   return { x: hub.x - length + SPAWN_INSET, y: 325 }; // W
 }
 
-// Diagonal (uninformative) torch placement -- level 11's default, reused
-// here for the blind first room and every wrong room.
-function diagonalTorches(hub) {
+function cornerTorches(hub) {
   const inset = 6;
   return [
     { x: hub.x + inset, y: hub.y + inset },
@@ -86,201 +87,142 @@ function diagonalTorches(hub) {
   ];
 }
 
-// Pointing (informative) torch placement -- both torches flank whichever
-// side is passed in, the "this way" tell for a correct-path room.
-function pointingTorches(hub, side) {
-  const inset = 6;
-  if (side === "N") return [{ x: hub.x + inset, y: hub.y + inset }, { x: hub.x + hub.w - inset, y: hub.y + inset }];
-  if (side === "S") return [{ x: hub.x + inset, y: hub.y + hub.h - inset }, { x: hub.x + hub.w - inset, y: hub.y + hub.h - inset }];
-  if (side === "E") return [{ x: hub.x + hub.w - inset, y: hub.y + inset }, { x: hub.x + hub.w - inset, y: hub.y + hub.h - inset }];
-  return [{ x: hub.x + inset, y: hub.y + inset }, { x: hub.x + inset, y: hub.y + hub.h - inset }]; // W
-}
-
-const SIDES = ["N", "E", "S", "W"];
-const OPPOSITE = { N: "S", S: "N", E: "W", W: "E" };
-
-function randChoice(arr) {
-  return arr[Math.floor(Math.random() * arr.length)];
-}
-
 // ============================================================================
-// Room graph — wrapped in buildMaze() so game.js can reroll a fresh random
-// topology (and fresh trap-type assignments) on every death, not just once
-// per page load.
+// Room graph
 // ============================================================================
 
-function buildMaze() {
-  const rooms = {};
+const rooms = {};
 
-  function makeRoom(id, hubSize) {
-    const hub = makeHub(hubSize);
-    const r = {
-      id, hub,
-      isWrong: hubSize < MAIN_HUB_SIZE,
-      floors: { hub },
-      exits: [],
-      torches: diagonalTorches(hub), // default; correct-path rooms overwrite this below
-    };
-    rooms[id] = r;
-    return r;
-  }
-
-  function connect(idA, sideA, idB, sideB) {
-    const A = rooms[idA], B = rooms[idB];
-    const lenA = branchLength(sideA, A.hub);
-    const lenB = branchLength(sideB, B.hub);
-    A.floors["b_" + sideA] = branchRect(sideA, lenA, A.hub);
-    B.floors["b_" + sideB] = branchRect(sideB, lenB, B.hub);
-    const spawnA = spawnFor(sideA, A.hub, lenA);
-    const spawnB = spawnFor(sideB, B.hub, lenB);
-    A.exits.push({ side: sideA, trigger: triggerFor(sideA, A.hub, lenA), toRoom: idB, toSpawn: spawnB, toSide: sideB });
-    B.exits.push({ side: sideB, trigger: triggerFor(sideB, B.hub, lenB), toRoom: idA, toSpawn: spawnA, toSide: sideA });
-  }
-
-  let wrongCounter = 0;
-
-  // How many rooms deep a wrong-turn "little maze" can branch before
-  // every remaining thread is forced to terminate -- kept small (2) so it
-  // can never rival the main path's own length, just enough to actually
-  // get a little lost in.
-  const MAX_WRONG_DEPTH = 2;
-
-  function shuffledSides(sides) {
-    const a = sides.slice();
-    for (let i = a.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      const tmp = a[i]; a[i] = a[j]; a[j] = tmp;
-    }
-    return a;
-  }
-
-  // How many of a continuing room's open (non-entry) sides become real,
-  // walkable branches -- biased toward genuine forks (2-3 open ways)
-  // rather than a single hallway forward, so a wrong turn presents an
-  // actual intersection, not just an extended corridor.
-  function rollBranchCount() {
-    const r = Math.random();
-    if (r < 0.25) return 1;
-    if (r < 0.65) return 2;
-    return 3;
-  }
-
-  // Immediate (depth-0) dead ends are heavily trap-weighted -- "some
-  // wrong turns should certainly dead-end right away, and those should
-  // almost always punish you" -- while a deeper subtree's leaves keep the
-  // original even three-way split, so the "reward" for wandering further
-  // in is still mostly nothing, occasionally a trap, not a guaranteed one.
-  function rollTrapType(boostedOdds) {
-    const roll = Math.random();
-    if (boostedOdds) return roll < 0.45 ? "tiger" : roll < 0.9 ? "floor" : "empty";
-    return roll < 1 / 3 ? "tiger" : roll < 2 / 3 ? "floor" : "empty";
-  }
-
-  // Builds a wrong-turn "little maze" off (parentId, side) -- unlike a
-  // single corridor to one dead end, a wrong turn can open into a real
-  // intersection (2-3 further branches), each of which can itself branch
-  // again once before every remaining thread is forced to terminate
-  // (MAX_WRONG_DEPTH) -- so backtracking to the last real junction and
-  // "trying another way" is no longer obviously the right move the
-  // instant you step through a wrong door; there's actually somewhere to
-  // wander and get turned around in first. Only true dead ends (leaves of
-  // this little tree) ever get a trapType -- every junction/pass-through
-  // room inside it stays permanently safe -- and every room in it (leaf
-  // or junction) keeps the plain diagonal "no hint" torches makeRoom()
-  // already defaults to.
-  function makeWrongRoom(parentId, side, depth) {
-    depth = depth || 0;
-    wrongCounter += 1;
-    const id = "w" + wrongCounter;
-    makeRoom(id, WRONG_HUB_SIZE);
-    connect(parentId, side, id, OPPOSITE[side]);
-
-    const entrySide = OPPOSITE[side];
-    const openSides = SIDES.filter((s) => s !== entrySide);
-    const deadEndChance = depth >= MAX_WRONG_DEPTH ? 1 : depth === 0 ? 0.3 : 0.55;
-    if (Math.random() < deadEndChance) {
-      rooms[id].trapType = rollTrapType(depth === 0);
-      return id;
-    }
-
-    const branchCount = Math.min(openSides.length, rollBranchCount());
-    shuffledSides(openSides).slice(0, branchCount).forEach((s) => makeWrongRoom(id, s, depth + 1));
-    return id;
-  }
-
-  // --- Room 0: blind first choice, all four sides open ---------------------
-  makeRoom("room0", MAIN_HUB_SIZE);
-  rooms.room0.spawnPoint = { x: 450, y: 325 };
-  const correct0 = randChoice(SIDES);
-  SIDES.filter((s) => s !== correct0).forEach((s) => makeWrongRoom("room0", s));
-
-  // --- Rooms 1-5: each lit to show its own correct exit ---------------------
-  let prevId = "room0", prevCorrectSide = correct0;
-  for (let i = 1; i <= 5; i++) {
-    const id = "room" + i;
-    const entrySide = OPPOSITE[prevCorrectSide];
-    makeRoom(id, MAIN_HUB_SIZE);
-    connect(prevId, prevCorrectSide, id, entrySide);
-    const remaining = SIDES.filter((s) => s !== entrySide);
-    const correctSide = randChoice(remaining);
-    remaining.filter((s) => s !== correctSide).forEach((s) => makeWrongRoom(id, s));
-    rooms[id].correctSide = correctSide;
-    rooms[id].torches = pointingTorches(rooms[id].hub, correctSide);
-    prevId = id;
-    prevCorrectSide = correctSide;
-  }
-
-  // --- Two straight corridors, then the final room --------------------------
-  const corridorDir = prevCorrectSide; // keep traveling the same compass direction
-  const finalEntrySide = OPPOSITE[corridorDir];
-
-  makeRoom("corridor1", MAIN_HUB_SIZE);
-  connect(prevId, prevCorrectSide, "corridor1", finalEntrySide);
-
-  makeRoom("corridor2", MAIN_HUB_SIZE);
-  connect("corridor1", corridorDir, "corridor2", finalEntrySide);
-
-  makeRoom("finalRoom", MAIN_HUB_SIZE);
-  connect("corridor2", corridorDir, "finalRoom", finalEntrySide);
-
-  // finalRoom's far branch is walkable floor leading to the orb -- not a
-  // room-transition exit (reaching the orb ends the game directly).
-  {
-    const room = rooms.finalRoom;
-    const farLen = branchLength(corridorDir, room.hub);
-    room.floors["b_" + corridorDir] = branchRect(corridorDir, farLen, room.hub);
-    const orbSpawn = spawnFor(corridorDir, room.hub, farLen);
-    room.escapeOrb = { x: orbSpawn.x, y: orbSpawn.y, r: 26 };
-
-    const enterLen = branchLength(finalEntrySide, room.hub);
-    const enterSpawn = spawnFor(finalEntrySide, room.hub, enterLen);
-    room.tigerSpawnPoint = enterSpawn; // "behind" the player = back at the entrance
-    room.chaseTravelSide = corridorDir; // which side crossedTrigger()-style checks measure progress along
-    const midX = (enterSpawn.x + orbSpawn.x) / 2, midY = (enterSpawn.y + orbSpawn.y) / 2;
-    room.midTrigger = corridorDir === "N" || corridorDir === "S" ? midY : midX;
-  }
-
-  return {
-    start: rooms.room0.spawnPoint,
-    playerR: 13,
-    startRoomId: "room0",
-
-    rooms,
-    hiddenFloorKeys: [],
-
-    orbHaloColor: "rgba(120, 170, 255, 0.9)",
-
-    floorLitMain: FLOOR_LIT_MAIN,
-    floorLitWrong: FLOOR_LIT_WRONG,
-
-    tigerSpeedMult: 1.4, // trap tigers (same as level 11 -- guaranteed catch via exit-blocking)
-    finalTigerSpeedMult: 1.4, // finale tiger (beatable -- see game.js, no exit-blocking here)
+function makeRoom(id, hubSize) {
+  const hub = makeHub(hubSize);
+  const r = {
+    id, hub,
+    isWrong: hubSize < MAIN_HUB_SIZE,
+    floors: { hub },
+    exits: [],
+    torches: cornerTorches(hub),
   };
+  rooms[id] = r;
+  return r;
 }
 
-// Reassigned by game.js's resetAfterDeath() on every death -- topology and
-// trap-type assignments reroll each time, unlike level 11's tiger, since
-// here the maze layout itself is the puzzle and staying static within a
-// single life (but not across lives) is what keeps it fair rather than
-// memorizable across a whole session.
-let MAZE = buildMaze();
+// Wires two rooms together through a matching pair of full-length branches:
+// crossing sideA's far trigger in idA transitions into idB (landing at
+// sideB's spawn point), and crossing sideB's far trigger in idB transitions
+// right back into idA (landing at sideA's spawn point). Every connection is
+// a real, walkable, edge-to-edge corridor -- nothing is ever a local stub.
+function connect(idA, sideA, idB, sideB) {
+  const A = rooms[idA], B = rooms[idB];
+  const lenA = branchLength(sideA, A.hub);
+  const lenB = branchLength(sideB, B.hub);
+  A.floors["b_" + sideA] = branchRect(sideA, lenA, A.hub);
+  B.floors["b_" + sideB] = branchRect(sideB, lenB, B.hub);
+  const spawnA = spawnFor(sideA, A.hub, lenA);
+  const spawnB = spawnFor(sideB, B.hub, lenB);
+  A.exits.push({ side: sideA, trigger: triggerFor(sideA, A.hub, lenA), toRoom: idB, toSpawn: spawnB, toSide: sideB });
+  B.exits.push({ side: sideB, trigger: triggerFor(sideB, B.hub, lenB), toRoom: idA, toSpawn: spawnA, toSide: sideA });
+}
+
+makeRoom("room0", MAIN_HUB_SIZE);
+makeRoom("room1", MAIN_HUB_SIZE);
+makeRoom("room2", MAIN_HUB_SIZE);
+makeRoom("room3", MAIN_HUB_SIZE);
+makeRoom("room4", MAIN_HUB_SIZE);
+makeRoom("room5", MAIN_HUB_SIZE);
+
+makeRoom("w0s", WRONG_HUB_SIZE);
+makeRoom("w0w", WRONG_HUB_SIZE);
+makeRoom("w0w2", WRONG_HUB_SIZE);
+makeRoom("w1", WRONG_HUB_SIZE);
+makeRoom("w2", WRONG_HUB_SIZE);
+makeRoom("w3a", WRONG_HUB_SIZE);
+makeRoom("w3b", WRONG_HUB_SIZE);
+makeRoom("w3b2", WRONG_HUB_SIZE);
+makeRoom("w4", WRONG_HUB_SIZE);
+makeRoom("w5", WRONG_HUB_SIZE);
+
+// The main loop -- each connection's side pair is the one CLOCKWISE turn
+// that keeps the loop going (enter W, correct exit S; enter N, correct
+// exit W; and so on -- the same "always turn right" rule as before, just
+// no longer computed at runtime since every connection is hand-placed).
+connect("room0", "E", "room1", "W");
+connect("room1", "S", "room2", "N");
+connect("room2", "W", "room3", "E");
+connect("room3", "N", "room4", "S");
+connect("room4", "E", "room5", "W");
+
+// Wrong turns off the loop. Depth capped at two rooms (w0w->w0w2 and
+// w3b->w3b2 are the only two-deep chains; everything else dead-ends
+// immediately).
+connect("room0", "S", "w0s", "N");
+connect("room0", "W", "w0w", "E");
+connect("w0w", "W", "w0w2", "E");
+
+connect("room1", "E", "w1", "W");
+connect("room2", "E", "w2", "W");
+connect("room3", "W", "w3a", "E");
+connect("room3", "S", "w3b", "N");
+connect("w3b", "S", "w3b2", "N");
+connect("room4", "N", "w4", "S");
+connect("room5", "N", "w5", "S");
+
+// ============================================================================
+// Room 0's special mechanic -- the permanent electrified wall. North is a
+// hand-built shaft (not a normal branch): hub -> wall -> orb -> the loop's
+// landing spot, all one continuous (but wall-gated) rect. Room 5's correct
+// exit bypasses the wall entirely, landing past it -- this is the one
+// connection in the graph that's deliberately one-directional.
+// ============================================================================
+
+const NORTH_SHAFT = { x: 415, y: -50, w: CORR_W, h: 365 }; // overlaps room0's hub (y275-375)
+const WALL_BLOCK = { x: 415, y: 230, w: CORR_W, h: 8 };
+const WALL_CONTACT_ZONE = { x: 403, y: 222, w: 94, h: 24 };
+const ESCAPE_ORB = { x: 450, y: 140, r: 26 }; // ~82px north of the wall -- well within fog range once you're at it
+const NORTH_LANDING = { x: 450, y: 10 };
+
+rooms.room0.floors.northShaft = NORTH_SHAFT;
+rooms.room0.torches.push({ x: 450, y: 140 }); // beside the orb
+rooms.room0.spawnPoint = { x: 450, y: 400 }; // initial start, south of the hub
+
+{
+  const r5 = rooms.room5;
+  const lenS = branchLength("S", r5.hub);
+  r5.floors["b_S"] = branchRect("S", lenS, r5.hub);
+  r5.exits.push({ side: "S", trigger: triggerFor("S", r5.hub, lenS), toRoom: "room0", toSpawn: NORTH_LANDING });
+}
+
+// ============================================================================
+// Tiger placement — a man-eating tiger waits at the end of SOME of the
+// terminal wrong rooms (the ones with nothing beyond them but a way back;
+// the two rooms that continue on to a second wrong room, w0w and w3b, are
+// mid-chain, not "the end," so they're never candidates). Each candidate
+// independently has a 50% chance. The actual roll lives in game.js
+// (MAZE.rollTigerRooms()) rather than here, so it can re-run on every
+// restart -- a true page load AND a death-respawn both count as
+// "restarted" -- not just once when this file first loads.
+// ============================================================================
+
+const TIGER_ROOM_CANDIDATES = ["w0s", "w0w2", "w1", "w2", "w3a", "w3b2", "w4", "w5"];
+const TIGER_CHANCE = 0.5;
+const TIGER_SPAWN = { x: 450, y: 325 }; // every room's own hub center, in its own local frame
+
+const MAZE = {
+  start: rooms.room0.spawnPoint,
+  playerR: 13,
+  startRoomId: "room0",
+
+  rooms,
+  hiddenFloorKeys: [], // nothing is invisible here -- every corridor (right or wrong) renders identically
+
+  wallBlock: WALL_BLOCK,
+  wallContactZone: WALL_CONTACT_ZONE,
+  escapeOrb: ESCAPE_ORB,
+  orbHaloColor: "rgba(120, 170, 255, 0.9)",
+
+  floorLitMain: FLOOR_LIT_MAIN,
+  floorLitWrong: FLOOR_LIT_WRONG,
+
+  tigerRoomCandidates: TIGER_ROOM_CANDIDATES,
+  tigerChance: TIGER_CHANCE,
+  tigerSpawn: TIGER_SPAWN,
+};

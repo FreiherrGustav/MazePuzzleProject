@@ -1,10 +1,11 @@
-// Level 3 — "Two Switches". Same geometry and wall-disarm mechanic as
-// level 1, except it now takes TWO hidden buttons, not one: the original
-// one at the end of phantomBack, plus a second one at the bottom of
-// phantomDrop (the vertical stretch of the hidden path, below where
-// phantomBack forks off it) -- both already-collidable space, no new
-// floor rects needed. The wall stays live until BOTH have been pressed,
-// in either order (see level3/game.js).
+// Level 3 — "The Back Door". Same base geometry as level 1 (root), with one
+// mechanic swapped: the hidden button no longer disarms the electrified
+// wall — Route B's wall is now permanently live, a dead end forever.
+// Instead, pressing the button opens `shortcutFloor`, a new connector
+// dropping from the bottom of the hidden path (phantomBack) straight down
+// into bHoriz2 on the FAR side of the wall — close enough to the real exit
+// that the wall's blocked seam (which sits to the shortcut's west) never
+// has to be crossed at all. See level3/game.js for the collision wiring.
 "use strict";
 
 const MAZE = {
@@ -26,14 +27,20 @@ const MAZE = {
 
   hiddenFloorKeys: ["phantomDrop", "phantomBack"],
 
-  // Button 1: same spot as level 1, at the end of phantomBack.
-  button1: { x: 410, y: 300, r: 24 },
-  // Button 2: the bottom of phantomDrop, below where phantomBack forks off
-  // it (y334) -- already inside phantomDrop's collidable span (y225-408),
-  // just further down than button1's branch.
-  button2: { x: 630, y: 385, r: 24 },
+  button: { x: 410, y: 300, r: 24 },
 
+  // Purely decorative now — always drawn as solid, since it's never
+  // actually disarmed. The button no longer has anything to do with it.
   secretWall: { x: 556, y: 408, w: 8, h: 64 },
+
+  // The new path the button actually opens: a vertical connector from the
+  // bottom of phantomBack (ends y=334) down into bHoriz2 (starts y=408),
+  // landing at x580-660 — well east of the wall's block rect (x546-574),
+  // so arriving via this route never crosses the wall's position at all.
+  // Not part of `floors` (so it's collision-invisible and undrawn until
+  // opened) — level3/game.js adds it to the live floor list, and draws it,
+  // only once the button has been pressed.
+  shortcutFloor: { x: 580, y: 304, w: 80, h: 134 },
 
   torches: [
     { x: 500, y: 181 }, { x: 500, y: 259 },

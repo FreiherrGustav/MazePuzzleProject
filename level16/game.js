@@ -9,181 +9,83 @@ const PLAYER_R = MAZE.playerR;
 const MAX_SPEED = 230;
 const FOG_RADIUS = 130;
 
-// Same lit-corridor color as every other level — the room is what used to
-// be "the corridor," just enlarged, so it keeps the same treatment.
 const FLOOR_LIT = "#2c3049";
 const TORCH_COLOR = { r: 255, g: 140, b: 60 };
 
-const ELECTRIFY_DURATION = 0.45; // brief comic stun, same duration level 1 uses
-const DEATH_DURATION = 0.6;      // wrong-button comic zap-death
-const SQUISH_DURATION = 0.6;     // failed-(fake)-escape comic squish
-// Time from pressing a false-collapse button to being crushed if you
-// haven't left the room — same drama as level 8/9's false-collapse roles,
-// there's just no "real" collapse variant here (see room roles below).
-const COLLAPSE_DURATION = 4.0;
+const ELECTRIFY_DURATION = 0.45; // brief comic stun, same duration level 1/12 use
 
-const TIGER_WAKE_DELAY = 2.0;  // seconds standing in a tiger room before it emerges and gives chase
-const EATEN_DURATION = 1.6;    // matches level 15/16/17's tiger-catch comic sequence
+// Dwell-time proximity tell -- identical detection shape and constants to
+// the project's own original secret-wall crack reveal (root level's
+// game.js): counts up only while both within TELL_RANGE of a room's own
+// clue anchor (`room.button`, the same point convention the base family
+// already places there) AND moving slower than TELL_STATIONARY_SPEED,
+// resetting the instant either condition breaks. The one departure from
+// that original version: once a room's dwell threshold is crossed here,
+// the reveal is PERMANENT (`state.revealed[i]` never resets on its own)
+// instead of only showing while still lingering -- "does not reset which
+// carvings they've already found and read," per the request.
+const TELL_RANGE = 55;
+const TELL_DWELL_SEC = 0.6;
+const TELL_STATIONARY_SPEED = 20;
 
-const BASE_FLOOR_LIST = Object.values(MAZE.floors);
+// How long a hidden room's mist stays visible once triggered before it
+// eases back out. Purely a visual window -- `state.revealed[i]` itself
+// never un-sets, so the room can be re-approached to re-trigger the mist
+// (a fresh look, not a fresh dwell-tell) any time after it fades.
+const MIST_FADE_SECONDS = 5;
 
-// ============================================================================
-// Rocks — same rock-count clue as level 8/9.
-// ============================================================================
+const FLOOR_LIST = Object.values(MAZE.floors);
 
-function generateRocks(count) {
-  const marginX = 40, marginY = 40;
-  const rocks = [];
-  for (let i = 0; i < count; i++) {
-    rocks.push({
-      x: MAZE.floors.room.x + marginX + Math.random() * (MAZE.floors.room.w - marginX * 2),
-      y: MAZE.floors.room.y + marginY + Math.random() * (MAZE.floors.room.h - marginY * 2),
-      r: 7 + Math.random() * 5,
-    });
-  }
-  return rocks;
-}
-
-// ============================================================================
-// The hidden outer path — a spoke connecting the CORRECT room's dead end
-// to the ring (see maze-data.js). Only one spoke is ever needed, since
-// only one room is ever correct per session; its shape depends purely on
-// which wall that room sits on. Each variant bridges the gap between the
-// room's own branch tip (read directly off room.floor, not recomputed
-// from constants) and the ring's near edge, overlapping 30px into each
-// side — narrow enough (70px, matching the branch's own width) that it
-// can never reach a neighboring room's button, unlike the ring itself.
-// ============================================================================
-
-function computeSpokeFor(room) {
-  const f = room.floor;
-  if (room.side === "top") {
-    const tip = f.y;
-    const ringNear = MAZE.ringTop.y + MAZE.ringTop.h;
-    return { x: room.numeralPos.x - 35, y: ringNear - 30, w: 70, h: (tip + 30) - (ringNear - 30) };
-  }
-  if (room.side === "bottom") {
-    const tip = f.y + f.h;
-    const ringNear = MAZE.ringBottom.y;
-    return { x: room.numeralPos.x - 35, y: tip - 30, w: 70, h: (ringNear + 30) - (tip - 30) };
-  }
-  if (room.side === "left") {
-    const tip = f.x;
-    const ringNear = MAZE.ringLeft.x + MAZE.ringLeft.w;
-    return { x: ringNear - 30, y: room.numeralPos.y - 35, w: (tip + 30) - (ringNear - 30), h: 70 };
-  }
-  // right
-  const tip = f.x + f.w;
-  const ringNear = MAZE.ringRight.x;
-  return { x: tip - 30, y: room.numeralPos.y - 35, w: (ringNear + 30) - (tip - 30), h: 70 };
-}
+// Pre-rendered stone tile art (see scripts/recolor_stones.py) -- one lit
+// (vivid, glowing) and one dull (muted, same hue, dimmed) image per
+// palette color, keyed by color name so drawTiles() can look each one up
+// directly from `MAZE.colorPalette[t.colorIndex].name`.
+const STONE_IMAGES = {};
+MAZE.colorPalette.forEach((c) => {
+  const lit = new Image();
+  lit.src = "stones/stone_" + c.name + "_lit.png";
+  const dull = new Image();
+  dull.src = "stones/stone_" + c.name + "_dull.png";
+  STONE_IMAGES[c.name] = { lit, dull };
+});
 
 // ============================================================================
 // State
 // ============================================================================
 
-const rockCount = 1 + Math.floor(Math.random() * 10); // 1-10, fixed for the session
-const correctIndex = rockCount - 1; // rocks=N -> numeral N -> HIDDEN_ROOMS[N-1]
-const correctRoom = MAZE.hiddenRooms[correctIndex];
-const spoke = computeSpokeFor(correctRoom);
-
-// Every button falls into one of four roles. The correct one (rock-count
-// match) is "unlockPath" — always safe, no alarm, no visible change at
-// the button itself; it just adds the outer path to the floor union. Of
-// the remaining 9, 6 falsely trigger a collapse sequence (alarm, walls
-// closing in, no way through), 2 kill outright, and 1 is a tiger trap
-// (reusing level 15-17's Tiger module, no new sounds).
-const buttonRoles = new Array(MAZE.hiddenRooms.length).fill("death");
-buttonRoles[correctIndex] = "unlockPath";
-{
-  const remaining = [];
-  for (let i = 0; i < MAZE.hiddenRooms.length; i++) if (i !== correctIndex) remaining.push(i);
-  for (let i = remaining.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const tmp = remaining[i]; remaining[i] = remaining[j]; remaining[j] = tmp;
-  }
-  remaining.slice(0, 6).forEach((i) => { buttonRoles[i] = "falseCollapse"; });
-  remaining.slice(6, 8).forEach((i) => { buttonRoles[i] = "death"; }); // (redundant with the fill, kept explicit)
-  buttonRoles[remaining[8]] = "tiger";
-}
-
 const state = {
-  // playing -> stunned -> playing (electrify bounce; can happen mid-collapse too)
-  // playing -> dying -> playing (death-role button, respawn)
-  // playing -> squishing -> playing (false collapse and time ran out)
-  // playing -> won (reached the escape orb via the unlocked outer path)
+  // playing -> stunned -> playing (electrify bounce off the still-locked wall)
+  // playing -> won (full 10-step sequence completed, reached the escape orb)
+  // No death state anywhere in this level -- wrong steps cost sequence
+  // progress, never the player's life.
   phase: "playing",
   player: { x: MAZE.start.x, y: MAZE.start.y },
 
-  rockCount,
-  correctIndex,
-  buttonRoles,
-
-  rocks: generateRocks(rockCount),
-
-  // The only thing the correct button ever does: true once found. Gates
-  // both the floor list (below) and the escape orb's visibility — the
-  // fence itself never gets a "passable" flag; it's permanent.
-  pathUnlocked: false,
-
-  touchingButtons: new Array(MAZE.hiddenRooms.length).fill(false),
-
-  collapsing: false,
+  wallPassable: false,
   stunTimer: 0,
-  deathTimer: 0,
-  squishTimer: 0,
-  collapseTimer: 0,
 
-  // Tiger trap: one hidden room's dead end. Standing inside it starts a
-  // 1s warm-up timer (per room, reset the instant the player leaves
-  // before it fires); at 1s the tiger spawns and starts chasing, using
-  // the same Tiger module and cues levels 15-17 do.
-  tigerWakeTimers: new Array(MAZE.hiddenRooms.length).fill(0),
-  tigerRoomInside: new Array(MAZE.hiddenRooms.length).fill(false),
-  tigerSpawned: new Array(MAZE.hiddenRooms.length).fill(false),
-  chasingTiger: null,
-  eatenTimer: 0,
+  // How many correct steps in a row, starting from the top -- 0-10.
+  // Untimed and interruptible: nothing here decays on its own, and
+  // nothing resets it except stepping the wrong color next.
+  sequenceProgress: 0,
+  touchingTiles: new Array(MAZE.tiles.length).fill(false),
+
+  // A tile is illuminated once it's been stepped correctly, and stays
+  // that way only as long as the run that placed it is still unbroken --
+  // a wrong step resets the whole row back to dull along with progress.
+  illuminatedTiles: new Array(MAZE.tiles.length).fill(false),
+
+  // Per hidden room: permanent once true (see TELL_DWELL_SEC comment
+  // above), plus a live dwell timer that DOES reset on leaving/moving,
+  // same as the mechanism it's borrowed from.
+  revealed: new Array(MAZE.hiddenRooms.length).fill(false),
+  tellDwell: new Array(MAZE.hiddenRooms.length).fill(0),
+
+  // Counts down from MIST_FADE_SECONDS every time a room's mist is
+  // (re-)triggered; the mist itself only draws while its own entry here
+  // is above zero. Purely visual -- doesn't affect `revealed`.
+  mistTimer: new Array(MAZE.hiddenRooms.length).fill(0),
 };
-
-// One dormant Tiger instance per "tiger"-role room, created up front (not
-// spawned in the sense of waking) so resetToStart() has something to call
-// Tiger.reset() on. buttonRoles itself is fixed for the whole session —
-// only each tiger's own dormant/chasing state resets.
-const tigers = {};
-MAZE.hiddenRooms.forEach((room, i) => {
-  if (state.buttonRoles[i] === "tiger") tigers[i] = Tiger.spawn(room.roomMouth);
-});
-
-// The outer path is entirely collision-only (never part of MAZE.floors,
-// so drawFloors() never renders it — there's nothing to hide, it simply
-// isn't there until this returns the longer list).
-function floorList() {
-  if (!state.pathUnlocked) return BASE_FLOOR_LIST;
-  return BASE_FLOOR_LIST.concat([
-    MAZE.ringTop, MAZE.ringBottom, MAZE.ringLeft, MAZE.ringRight,
-    MAZE.escapeConnectorVertWest, MAZE.escapeJogWest,
-    MAZE.escapeConnectorVertEast, MAZE.escapeJogEast,
-    spoke,
-  ]);
-}
-
-function resetToStart() {
-  state.player.x = MAZE.start.x;
-  state.player.y = MAZE.start.y;
-  state.phase = "playing";
-  state.collapsing = false;
-  state.collapseTimer = 0;
-  state.stunTimer = 0;
-  state.touchingButtons.fill(false);
-  state.tigerWakeTimers.fill(0);
-  state.tigerRoomInside.fill(false);
-  state.tigerSpawned.fill(false);
-  state.chasingTiger = null;
-  state.eatenTimer = 0;
-  Object.values(tigers).forEach(Tiger.reset);
-  // pathUnlocked intentionally NOT reset — same "learned knowledge
-  // persists across a retry" rule buttonRoles/rockCount already follow.
-}
 
 // ============================================================================
 // Input — via shared Engine.
@@ -191,7 +93,7 @@ function resetToStart() {
 
 const input = Engine.initInput();
 
-function unlockAudio() { SFX.start(); Music.start(); Tiger.preload(); Engine.initIdleVoice("../Sounds/"); }
+function unlockAudio() { SFX.start(); Music.start(); Engine.initIdleVoice("../Sounds/"); }
 window.addEventListener("pointerdown", unlockAudio, { once: true });
 window.addEventListener("keydown", unlockAudio, { once: true });
 
@@ -201,19 +103,6 @@ Engine.wireWinButtons();
 // Outcomes
 // ============================================================================
 
-function triggerDeath() {
-  state.phase = "dying";
-  state.deathTimer = 0;
-  SFX.deathZap();
-  Engine.playFallScream();
-}
-
-function triggerSquish() {
-  state.phase = "squishing";
-  state.squishTimer = 0;
-  SFX.squishThud();
-}
-
 function triggerWin() {
   state.phase = "won";
   SFX.winChime();
@@ -221,66 +110,78 @@ function triggerWin() {
   document.getElementById("winPanel").classList.remove("hidden");
 }
 
-function triggerEaten() {
-  state.phase = "eaten";
-  state.eatenTimer = 0;
+// The full 10-step sequence landing correctly, in one unbroken run --
+// the family's own electrified-wall/sealed-wall-becomes-passable pattern,
+// its simplest form: a straight toggle, no collapse-timer race (nothing
+// in this level is meant to kill anyone).
+function triggerUnlock() {
+  state.wallPassable = true;
+  SFX.unlockChime();
 }
 
-function checkButtons() {
-  // Once a (false) collapse has started, further button presses are
-  // ignored — the sequence is already committed, same as level 8/9.
-  if (state.phase !== "playing" || state.collapsing) return;
+// ============================================================================
+// Dwell-tell reveals — one independent timer per hidden room.
+// ============================================================================
+
+function checkReveals(dt, speed) {
   for (let i = 0; i < MAZE.hiddenRooms.length; i++) {
-    const b = MAZE.hiddenRooms[i].button;
-    const d = Math.hypot(state.player.x - b.x, state.player.y - b.y);
-    const touching = d < b.r;
-    if (touching && !state.touchingButtons[i]) {
-      SFX.buttonClick();
-      const role = state.buttonRoles[i];
-      if (role === "unlockPath") {
-        // No alarm, no flash, nothing — this button is deliberately
-        // indistinguishable from a dud at the moment it's pressed.
-        state.pathUnlocked = true;
-      } else if (role === "falseCollapse") {
-        state.collapsing = true;
-        state.collapseTimer = 0;
-        SFX.collapseAlarm();
-        setTimeout(Engine.playUhOh, 1000); // beat of dread after the alarm, not right on top of it
-      } else if (role === "tiger") {
-        // No effect of its own -- the ambush is driven entirely by how
-        // long the player lingers in the room (see checkTigerRooms()
-        // below), not by reaching the button specifically.
-      } else {
-        triggerDeath();
-      }
+    if (state.mistTimer[i] > 0) state.mistTimer[i] = Math.max(0, state.mistTimer[i] - dt);
+
+    const anchor = MAZE.hiddenRooms[i].button;
+    const d = Math.hypot(state.player.x - anchor.x, state.player.y - anchor.y);
+    const inRange = d < TELL_RANGE;
+
+    if (state.revealed[i]) {
+      // Already found -- standing near it again re-shows the mist as a
+      // reminder (not a fresh dwell-tell), and it eases back out ~5s
+      // after leaving range. The underlying `revealed` flag never resets.
+      if (inRange) state.mistTimer[i] = MIST_FADE_SECONDS;
+      state.tellDwell[i] = 0;
+      continue;
     }
-    state.touchingButtons[i] = touching;
-  }
-}
 
-// A tiger room's 1s warm-up only counts while the player is actually
-// standing inside that room's own branch floor -- walking back out before
-// it fires cancels the countdown. Once it elapses, Tiger.update() is
-// called on it for the very first time, which is what fires its wake
-// roar/meow (see shared/tiger-trap.js).
-function checkTigerRooms(dt, floors, playerMoved) {
-  if (state.chasingTiger && !state.chasingTiger.caught) {
-    const result = Tiger.update(state.chasingTiger, dt, state.player, floors, PLAYER_R, MAX_SPEED, playerMoved);
-    if (result.caught) { triggerEaten(); return; }
-  }
-  for (let i = 0; i < MAZE.hiddenRooms.length; i++) {
-    if (state.buttonRoles[i] !== "tiger" || state.tigerSpawned[i]) continue;
-    const inside = Engine.isInsideRect(state.player.x, state.player.y, MAZE.hiddenRooms[i].floor, 0);
-    if (inside) {
-      state.tigerWakeTimers[i] += dt;
-      if (state.tigerWakeTimers[i] >= TIGER_WAKE_DELAY) {
-        state.tigerSpawned[i] = true;
-        state.chasingTiger = tigers[i];
+    if (inRange && speed < TELL_STATIONARY_SPEED) {
+      state.tellDwell[i] += dt;
+      if (state.tellDwell[i] >= TELL_DWELL_SEC) {
+        state.revealed[i] = true;
+        state.mistTimer[i] = MIST_FADE_SECONDS;
+        SFX.reveal();
       }
     } else {
-      state.tigerWakeTimers[i] = 0;
+      state.tellDwell[i] = 0;
     }
-    state.tigerRoomInside[i] = inside;
+  }
+}
+
+// ============================================================================
+// Tile sequence — edge-triggered per tile (same "touching flag, fire only
+// on the rising edge" shape as the base family's own button presses), so
+// standing on a tile never fires more than once per visit.
+// ============================================================================
+
+function checkTiles() {
+  if (state.wallPassable) return; // already solved -- tiles are inert from here on
+  for (let i = 0; i < MAZE.tiles.length; i++) {
+    const t = MAZE.tiles[i];
+    const d = Math.hypot(state.player.x - t.x, state.player.y - t.y);
+    const touching = d < t.r;
+    if (touching && !state.touchingTiles[i] && !state.illuminatedTiles[i]) {
+      // Re-crossing an already-lit stone (already the correct color for an
+      // earlier step in this same run) is a no-op below -- only a step on
+      // a still-dull stone can ever advance or break the sequence.
+      const expected = MAZE.solutionOrder[state.sequenceProgress];
+      if (t.colorIndex === expected) {
+        state.illuminatedTiles[i] = true;
+        state.sequenceProgress++;
+        Engine.playStoneStep();
+        if (state.sequenceProgress >= MAZE.tiles.length) triggerUnlock();
+      } else {
+        SFX.stepWrong();
+        state.sequenceProgress = 0;
+        state.illuminatedTiles.fill(false);
+      }
+    }
+    state.touchingTiles[i] = touching;
   }
 }
 
@@ -291,55 +192,29 @@ function checkTigerRooms(dt, floors, playerMoved) {
 function update(dt) {
   if (state.phase === "won") return;
 
-  if (state.phase === "dying") {
-    state.deathTimer += dt;
-    if (state.deathTimer >= DEATH_DURATION) resetToStart();
-    return;
-  }
-  if (state.phase === "squishing") {
-    state.squishTimer += dt;
-    if (state.squishTimer >= SQUISH_DURATION) resetToStart();
-    return;
-  }
-  if (state.phase === "eaten") {
-    state.eatenTimer += dt;
-    if (state.eatenTimer >= EATEN_DURATION) resetToStart();
-    return;
-  }
-
-  // The (false) collapse timer runs in the background regardless of
-  // momentary phase, same reasoning as level 8/9: a stun mid-collapse
-  // can't pause or cancel the countdown.
-  if (state.collapsing) {
-    state.collapseTimer += dt;
-    if (state.collapseTimer >= COLLAPSE_DURATION) { triggerSquish(); return; }
-  }
-
   if (state.phase === "stunned") {
     state.stunTimer += dt;
     if (state.stunTimer >= ELECTRIFY_DURATION) state.phase = "playing";
     return;
   }
 
-  // Movement.
-  const floors = floorList();
   const useVec = input.getMoveVec();
-  const playerMoved = useVec.x !== 0 || useVec.y !== 0;
+  const speed = Math.hypot(useVec.x, useVec.y) * MAX_SPEED; // 0 or MAX_SPEED -- input is already normalized
   const desiredX = state.player.x + useVec.x * MAX_SPEED * dt;
   const desiredY = state.player.y + useVec.y * MAX_SPEED * dt;
-  const resolved = Engine.resolveFloor(desiredX, desiredY, floors, PLAYER_R);
+  const resolved = Engine.resolveFloor(desiredX, desiredY, FLOOR_LIST, PLAYER_R);
   state.player.x = resolved.x; state.player.y = resolved.y;
 
-  // The electrified wall — permanent in this level; no button ever makes
-  // it passable. Knocks the player back clear of the contact zone (same
-  // knockback level 8/9 use) so it functions as a real barrier despite
-  // never actually blocking collision. The only way past is the hidden
-  // outer path, once unlocked.
-  if (Engine.isInsideRect(state.player.x, state.player.y, MAZE.wallContactZone, 0)) {
+  // The electrified wall -- never actually blocks (the floor union is
+  // continuous straight through it), but stuns on every contact until the
+  // full sequence has unlocked it. Same knockback-clear-of-the-zone
+  // technique every other level+rocks level already uses, so standing
+  // still through the stun can't cause an infinite re-zap loop.
+  if (!state.wallPassable && Engine.isInsideRect(state.player.x, state.player.y, MAZE.wallContactZone, 0)) {
     const zone = MAZE.wallContactZone;
     const zoneCenterY = zone.y + zone.h / 2;
     const knockedY = state.player.y < zoneCenterY ? zone.y - 15 : zone.y + zone.h + 15;
-    const resolvedKnock = Engine.resolveFloor(state.player.x, knockedY, floors, PLAYER_R);
+    const resolvedKnock = Engine.resolveFloor(state.player.x, knockedY, FLOOR_LIST, PLAYER_R);
     state.player.x = resolvedKnock.x; state.player.y = resolvedKnock.y;
     state.phase = "stunned";
     state.stunTimer = 0;
@@ -347,11 +222,10 @@ function update(dt) {
     return;
   }
 
-  checkButtons();
-  checkTigerRooms(dt, floors, playerMoved);
-  if (state.phase === "eaten") return; // just got caught this frame
+  checkReveals(dt, speed);
+  checkTiles();
 
-  if (state.pathUnlocked) {
+  if (state.wallPassable) {
     const d = Math.hypot(state.player.x - MAZE.escapeOrb.x, state.player.y - MAZE.escapeOrb.y);
     if (d < MAZE.escapeOrb.r) { triggerWin(); return; }
   }
@@ -377,19 +251,14 @@ function drawWallBlock() {
   ctx.strokeRect(w.x, w.y, w.w, w.h);
 }
 
-function drawRocks() {
-  Engine.drawScuffs(ctx, state.rocks);
-}
-
 function drawTorches() {
   Engine.drawTorches(ctx, MAZE.torches, { color: TORCH_COLOR });
 }
 
-// Small, dark, and easy to miss at a glance — same tone as the rocks, so
-// reading them as "the clue" takes deliberate attention, not a HUD-style
-// callout. Each numeral is rotated to face its own door: top/bottom stay
-// upright, left reads bottom-to-top, right reads top-to-bottom — like a
-// sign oriented toward someone walking along that wall.
+// Each numeral always visible (same "passive environmental label" role
+// the base family already gives them) -- left reads bottom-to-top, right
+// top-to-bottom, top/bottom stay upright, same orientation-toward-the-
+// door convention as levels 12-14/16.
 function drawNumerals() {
   ctx.save();
   ctx.font = "bold 13px Papyrus, Georgia, serif";
@@ -407,53 +276,97 @@ function drawNumerals() {
   ctx.restore();
 }
 
+function alphaHex(a) {
+  return Math.round(Math.max(0, Math.min(1, a)) * 255).toString(16).padStart(2, "0");
+}
+
+// A revealed room's own colored mist -- several soft, slowly-drifting
+// smoke puffs (not one static gradient) tinted to `requiredColorIndex`'s
+// color, layered with "lighter" so overlaps glow instead of muddying.
+// Only draws while `mistTimer[i]` is above zero -- it eases in on
+// (re-)trigger and fades back out over MIST_FADE_SECONDS once the timer
+// starts counting down (see checkReveals). Undiscovered rooms, and
+// discovered rooms whose mist has already fully faded, draw nothing here.
+function drawMist() {
+  MAZE.hiddenRooms.forEach((room, i) => {
+    const timer = state.mistTimer[i];
+    if (!timer || timer <= 0) return;
+    const color = MAZE.colorPalette[room.requiredColorIndex].hex;
+    const f = room.floor;
+    const cx = f.x + f.w / 2, cy = f.y + f.h / 2;
+    const elapsed = MIST_FADE_SECONDS - timer;
+    const fadeAlpha = Math.pow(timer / MIST_FADE_SECONDS, 1.4); // ease-out as it dissipates
+
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    const PUFFS = 5;
+    for (let p = 0; p < PUFFS; p++) {
+      const seed = i * 13.7 + p * 5.3;
+      const driftX = Math.sin(elapsed * 0.6 + seed) * f.w * 0.18;
+      const driftY = Math.cos(elapsed * 0.5 + seed * 1.3) * f.h * 0.18;
+      const wobble = 0.85 + 0.15 * Math.sin(elapsed * 0.8 + seed * 2.1);
+      const radius = Math.max(f.w, f.h) * 0.42 * wobble;
+      const px = cx + driftX + Math.cos(seed) * f.w * 0.12;
+      const py = cy + driftY + Math.sin(seed) * f.h * 0.12;
+      const grad = ctx.createRadialGradient(px, py, 0, px, py, radius);
+      grad.addColorStop(0, color + alphaHex(0.5 * fadeAlpha));
+      grad.addColorStop(0.6, color + alphaHex(0.22 * fadeAlpha));
+      grad.addColorStop(1, color + "00");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(px, py, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  });
+}
+
+// The ten colored floor tiles -- always visible, always the same color at
+// the same spot every session (only the required STEP ORDER changes).
+// Each renders the shared stone image recolored to its own palette color
+// (see scripts/recolor_stones.py): dull/unlit until stepped correctly,
+// then swaps to the lit/glowing variant. A wrong step anywhere dulls the
+// whole row back down along with sequence progress (see checkTiles).
+function drawTiles() {
+  ctx.save();
+  MAZE.tiles.forEach((t, i) => {
+    const name = MAZE.colorPalette[t.colorIndex].name;
+    const img = state.illuminatedTiles[i] ? STONE_IMAGES[name].lit : STONE_IMAGES[name].dull;
+    const size = t.r * 2;
+    if (img.complete && img.naturalWidth > 0) {
+      ctx.drawImage(img, t.x - t.r, t.y - t.r, size, size);
+    } else {
+      // Fallback while the image is still loading -- a plain filled
+      // circle in the tile's own color, so there's never a blank gap.
+      ctx.fillStyle = MAZE.colorPalette[t.colorIndex].hex;
+      ctx.beginPath();
+      ctx.arc(t.x, t.y, t.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+  ctx.restore();
+}
+
 function drawGoalOrb(pos, r) {
   Engine.drawOrb(ctx, pos, r, { color: MAZE.orbHaloColor, glow: true });
 }
 
 function drawEscapeOrb() {
-  if (!state.pathUnlocked) return; // invisible and uncollectable until solved
+  if (!state.wallPassable) return; // invisible and uncollectable until solved
   drawGoalOrb(MAZE.escapeOrb, MAZE.escapeOrb.r);
 }
 
-function drawTiger() {
-  const t = state.chasingTiger;
-  if (!t || t.caught) return;
-  Tiger.draw(ctx, t);
-}
-
-function drawEatenSequence() {
-  const t = state.chasingTiger;
-  if (state.phase !== "eaten" || !t) return;
-  const progress = Math.min(1, state.eatenTimer / EATEN_DURATION);
-  Tiger.draw(ctx, t, progress);
-  Tiger.drawEaten(ctx, state.player, progress, PLAYER_R);
-}
-
 function drawPlayer() {
-  if (state.phase === "eaten") return;
-  let sx = 1, sy = 1, alpha = 1, rot = 0, jitterX = 0, jitterY = 0;
+  let jitterX = 0, jitterY = 0;
   let fillColor = "#eee", ringColor = "rgba(220,220,230,0.9)";
   if (state.phase === "stunned") {
     jitterX = (Math.random() - 0.5) * 6;
     jitterY = (Math.random() - 0.5) * 6;
     fillColor = Math.random() > 0.5 ? "#fff7c2" : "#eee";
     ringColor = "rgba(255,240,140,0.95)";
-  } else if (state.phase === "dying") {
-    const p = Math.min(1, state.deathTimer / DEATH_DURATION);
-    sx = sy = 1 - p * 0.9;
-    rot = p * Math.PI * 6;
-    alpha = 1 - p * 0.7;
-  } else if (state.phase === "squishing") {
-    const p = Math.min(1, state.squishTimer / SQUISH_DURATION);
-    sx = 1 + p * 0.9;
-    sy = 1 - p * 0.85;
   }
   ctx.save();
-  ctx.globalAlpha = alpha;
   ctx.translate(state.player.x + jitterX, state.player.y + jitterY);
-  ctx.rotate(rot);
-  ctx.scale(sx, sy);
   Engine.drawPlayerFigure(ctx, state.player, PLAYER_R, { color: fillColor, ringColor });
   ctx.restore();
 }
@@ -477,42 +390,18 @@ function drawElectrify() {
   ctx.restore();
 }
 
-// Pulse speeds up and deepens as the collapse nears its end -- a slow,
-// heavy heartbeat at the start, a frantic strobe right before the crush --
-// instead of a flat linear fade.
-function drawCollapseOverlay() {
-  if (!state.collapsing) return;
-  const p = Math.min(1, state.collapseTimer / COLLAPSE_DURATION);
-  const pulseHz = 1.3 + p * 3.4;
-  const pulse = 0.5 + 0.5 * Math.sin(state.collapseTimer * pulseHz * Math.PI * 2);
-  ctx.save();
-  ctx.globalAlpha = Math.min(0.92, 0.1 + p * 0.22 + pulse * (0.08 + p * 0.28));
-  const grad = ctx.createRadialGradient(
-    CANVAS_W / 2, CANVAS_H / 2, Math.min(CANVAS_W, CANVAS_H) * 0.3,
-    CANVAS_W / 2, CANVAS_H / 2, Math.max(CANVAS_W, CANVAS_H) * 0.6
-  );
-  grad.addColorStop(0, "rgba(200,30,20,0)");
-  grad.addColorStop(1, "rgba(200,30,20,0.9)");
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-  ctx.restore();
-}
-
 function render() {
   Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, state.player, FOG_RADIUS, () => {
     drawFloors();
+    drawMist();
     drawWallBlock();
     drawTorches();
-    drawRocks();
     drawNumerals();
+    drawTiles();
     drawEscapeOrb();
-    drawTiger();
     drawPlayer();
-    drawEatenSequence();
     drawElectrify();
   });
-
-  drawCollapseOverlay();
 }
 
 Engine.startLoop(update, render);

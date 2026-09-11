@@ -1,12 +1,14 @@
-// Small synth SFX library for level 9 — level 8's set, plus lightReveal()
-// for the new reveal-button press (moves a wall torch to the second
-// correct door). No persistent tone voices — same reasoning as level 8,
-// the puzzle is entirely visual.
+// Small synth SFX library for level 8's redesign. No persistent tone
+// voices this time — the puzzle is entirely visual (count the rocks, find
+// the matching numeral), so there's nothing for a proximity cue to guide
+// the player toward. Everything here is a one-shot effect.
 "use strict";
 
 const SFX = (() => {
   let ctx = null;
   let masterGain = null;
+  const SOUND_DIR = "../Sounds/";
+  let exitOrbAudio = null; // "Exit Orb Warp.mp3", preloaded in start()
 
   function ensureContext() {
     if (ctx) return;
@@ -19,6 +21,10 @@ const SFX = (() => {
   function start() {
     ensureContext();
     if (ctx.state === "suspended") ctx.resume();
+    if (!exitOrbAudio) {
+      exitOrbAudio = new Audio(SOUND_DIR + encodeURIComponent("Exit Orb Warp.mp3"));
+      exitOrbAudio.preload = "auto";
+    }
   }
 
   function tone(freq, dur, type, peak, now, opts) {
@@ -105,22 +111,16 @@ const SFX = (() => {
     osc.stop(now + 0.47);
   }
 
-  // The reveal button (rock-count match) — a bright, rising two-note
-  // chime, clearly distinct from buttonClick's dry click, deathZap's
-  // harsh sawtooth, and collapseAlarm's triangle sweep. Signals "safe,
-  // and something changed" rather than "danger" or "just a click."
-  function lightReveal() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    tone(660, 0.18, "sine", 0.22, now);
-    tone(990, 0.28, "sine", 0.2, now + 0.1);
-  }
-
+  // Real sample -- "Exit Orb Warp.mp3" -- in place of the old synthesized
+  // four-note chime. Plays whenever the player actually reaches the exit
+  // orb; the separate Music-module victory theme (Music.fadeOutAndStop()
+  // elsewhere, a new track picked up on the next level) is untouched.
   function winChime() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    [523.25, 659.25, 784.0, 1046.5].forEach((f, i) => tone(f, 0.5, "sine", 0.25, now + i * 0.09));
+    if (!exitOrbAudio) return;
+    const node = exitOrbAudio.cloneNode();
+    node.volume = 0.7;
+    node.play().catch(() => {});
   }
 
-  return { start, buttonClick, deathZap, collapseAlarm, squishThud, lightReveal, winChime };
+  return { start, buttonClick, deathZap, collapseAlarm, squishThud, winChime };
 })();

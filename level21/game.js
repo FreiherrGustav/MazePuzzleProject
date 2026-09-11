@@ -9,21 +9,15 @@ const MAX_SPEED = 230;
 const FOG_RADIUS = 130;
 
 const TORCH_COLOR = { r: 255, g: 140, b: 60 };
-const EATEN_DURATION = 1.6;
-const FALL_DURATION = 1.1; // ambient dead-end floor-collapse trap
+const EATEN_DURATION = 1.6; // matches level 17's tiger-catch comic sequence
+const FALL_DURATION = 1.1; // floor-collapse trap AND the void bridge -- same comic sequence either way
 const FLOOR_TRAP_TRIGGER_DIST = 26; // how close to a floor-trap room's hub center before it gives way
-
-// A key held continuously longer than this counts as "running"; anything
-// shorter (a tap, or several separate taps) is "sneaking." No speed
-// penalty for sneaking -- releasing and re-pressing to stay under the
-// threshold is naturally slower on its own, without an artificial cap.
-const RUN_HOLD_THRESHOLD = 0.16;
+const BRIDGE_CUE_RANGE = 140; // how far out the void bridge's guiding hum is audible from
 
 // ============================================================================
-// Room graph — same technique as levels 15-18: state.roomId selects which
-// room's floors are live. Unlike those levels, MAZE.rooms grows lazily as
-// the player explores (see maze-data.js's ensureRoom) instead of being
-// fully built upfront.
+// Room graph — same technique as level 17: state.roomId selects which
+// room's floors are live; every branch is a real, full-length corridor
+// with its own transition trigger.
 // ============================================================================
 
 function currentRoom() {
@@ -43,48 +37,32 @@ function crossedTrigger(player, side, triggerValue) {
   return player.x <= triggerValue; // W
 }
 
-// Clockwise compass order N->E->S->W->N. A right turn is exactly one step
-// clockwise from the heading that got the player into their CURRENT room;
-// straight-through and doubling back both fall out of the same formula
-// without needing separate cases.
-const DIR_INDEX = { N: 0, E: 1, S: 2, W: 3 };
-function isRightTurn(lastHeading, newSide) {
-  if (!lastHeading) return false; // the very first door crossed establishes a heading, isn't relative to anything yet
-  return ((DIR_INDEX[newSide] - DIR_INDEX[lastHeading] + 4) % 4) === 1;
+// The void bridge is stored as a line segment (see maze-data.js's
+// room.bridge) rather than a rect, since it's diagonal and this engine's
+// collision system only knows axis-aligned rects. These two helpers are
+// the only place that matters: unsigned point-to-segment distance for
+// "how far off the bridge am I" (fall check + cue loudness), and a signed
+// perpendicular distance for "which side is the bridge on" (cue panning).
+function distToSegment(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1, dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  let t = lenSq > 0 ? ((px - x1) * dx + (py - y1) * dy) / lenSq : 0;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+function sideOfSegment(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1, dy = y2 - y1;
+  const len = Math.hypot(dx, dy) || 1;
+  return (dx * (py - y1) - dy * (px - x1)) / len;
 }
 
 function checkExits() {
   const room = currentRoom();
   for (const exit of room.exits) {
     if (crossedTrigger(state.player, exit.side, exit.trigger)) {
-      if (isRightTurn(state.lastHeading, exit.side)) state.rightTurnCount++;
-      state.lastHeading = exit.side;
-
-      // Lazily generates the room on the other side if this is the first
-      // time this exact door has ever been crossed -- see maze-data.js's
-      // ensureRoom for why the boss room's placement has to work this way
-      // (it depends on the player's own turn history, not the maze's
-      // fixed structure).
-      const wantsBoss = state.rightTurnCount >= 3;
-      const targetRoom = MAZE.ensureRoom(exit, wantsBoss);
-
-      state.roomId = targetRoom.id;
+      state.roomId = exit.toRoom;
       state.player.x = exit.toSpawn.x;
       state.player.y = exit.toSpawn.y;
-
-      if (targetRoom.isTigerRoom && !state.sneakTiger) {
-        state.sneakTiger = Tiger.spawn({ x: 450, y: 325 });
-        state.sneakTigerAwake = false;
-        state.sneakTigerClock = 0;
-        SFX.purr();
-      }
-
-      // Ambient dead-end tiger traps are deliberately NOT spawned/assigned
-      // here -- see the comment above the equivalent check in update()
-      // for why doing it mid-transition was the actual bug (it made a
-      // freshly-placed tiger relocate onto the player instead of staying
-      // put at the room's hub center).
-
       return exit;
     }
   }
@@ -99,34 +77,41 @@ const state = {
   phase: "playing", // playing -> eaten | falling -> playing (respawn) | won
   player: { x: MAZE.start.x, y: MAZE.start.y },
   roomId: MAZE.startRoomId,
-  rightTurnCount: 0,
-  lastHeading: null,
-  holdTimer: 0, // seconds the current movement input has been continuously held
-  sneakTiger: null, // the boss room's own tiger, created the instant that room is first entered
-  sneakTigerAwake: false,
-  sneakTigerClock: 0, // seconds since the sneak tiger was created -- drives the sleeping z's
-  chasingTiger: null, // whichever tiger is actively pursuing right now -- the sneak tiger once woken, OR an ambient dead-end trap tiger
   eatenTimer: 0,
   fallTimer: 0,
+  chasingTiger: null, // the roaming trap tiger, once woken (follows across rooms, guaranteed catch)
+  finalTiger: null, // the finale's scripted, beatable chase
+  finalTigerSpawned: false,
 };
 
+// One Tiger instance per room maze-data.js assigned trapType "tiger". Both
+// the maze topology and these trap assignments reroll on every death (see
+// resetAfterDeath), so `tigers` is rebuilt alongside a fresh MAZE rather
+// than being a fixed, page-load-only set.
+let tigers = {};
+function spawnTrapTigers() {
+  tigers = {};
+  for (const [id, room] of Object.entries(MAZE.rooms)) {
+    if (room.trapType === "tiger") tigers[id] = Tiger.spawn({ x: 450, y: 325 });
+  }
+}
+spawnTrapTigers();
+
 function resetAfterDeath() {
-  MAZE = buildMaze(); // a fresh maze from scratch -- previously-explored territory doesn't carry over, same reroll-on-death rule as every other level here
+  MAZE = buildMaze(); // fresh topology + trap-type rolls + bridge position every life
   state.player.x = MAZE.start.x; state.player.y = MAZE.start.y;
   state.roomId = MAZE.startRoomId;
-  state.rightTurnCount = 0;
-  state.lastHeading = null;
-  state.holdTimer = 0;
-  state.sneakTiger = null;
-  state.sneakTigerAwake = false;
-  state.sneakTigerClock = 0;
-  state.chasingTiger = null;
   state.phase = "playing";
   state.eatenTimer = 0;
   state.fallTimer = 0;
+  state.chasingTiger = null;
+  state.finalTiger = null;
+  state.finalTigerSpawned = false;
+  spawnTrapTigers();
 }
 
 const OUTWARD = { N: { x: 0, y: -1 }, S: { x: 0, y: 1 }, E: { x: 1, y: 0 }, W: { x: -1, y: 0 } };
+
 function relocateChasingTiger(exit, playerPosBeforeTransition) {
   const tiger = state.chasingTiger;
   if (!tiger) return;
@@ -139,9 +124,7 @@ function relocateChasingTiger(exit, playerPosBeforeTransition) {
 }
 
 // ============================================================================
-// Input — via shared Engine. Standard free movement; the run/sneak
-// distinction (RUN_HOLD_THRESHOLD) is computed locally each frame below,
-// not part of the shared input system.
+// Input — via shared Engine. Standard free movement, no special handling.
 // ============================================================================
 
 const input = Engine.initInput();
@@ -170,16 +153,6 @@ function triggerFall() {
   Engine.playFallScream();
 }
 
-function wakeSneakTiger() {
-  state.sneakTigerAwake = true;
-  state.chasingTiger = state.sneakTiger;
-  // Tiger.update() fires the roar/meow cue itself the instant it sees
-  // tiger.chasing flip from false to true (its very first call after this),
-  // and the scream cue the first time the player is seen moving after
-  // that -- "the usual scream and tiger sounds," already built into the
-  // shared module, nothing extra to wire here.
-}
-
 // ============================================================================
 // Update
 // ============================================================================
@@ -202,9 +175,6 @@ function update(dt) {
   const floors = floorList();
   const useVec = input.getMoveVec();
   const playerMoved = useVec.x !== 0 || useVec.y !== 0;
-  if (playerMoved) state.holdTimer += dt; else state.holdTimer = 0;
-  const isRunning = state.holdTimer > RUN_HOLD_THRESHOLD;
-
   const desiredX = state.player.x + useVec.x * MAX_SPEED * dt;
   const desiredY = state.player.y + useVec.y * MAX_SPEED * dt;
   const resolved = Engine.resolveFloor(desiredX, desiredY, floors, PLAYER_R);
@@ -212,47 +182,35 @@ function update(dt) {
 
   const room = currentRoom();
 
-  // Ambient dead-end floor-collapse trap -- triggers once the player
-  // actually walks into the room's own hub, not just crosses the entry
-  // threshold. Unrelated to the tiger mechanics below.
+  // Floor-collapse trap (wrong rooms) -- triggers once the player actually
+  // walks into the room's own hub, not just crosses the entry threshold.
   if (room.trapType === "floor") {
     const d = Math.hypot(state.player.x - 450, state.player.y - 325);
     if (d < FLOOR_TRAP_TRIGGER_DIST) { triggerFall(); return; }
   }
 
-  if (state.sneakTiger) state.sneakTigerClock += dt;
+  // The void bridge (corridor2 only) -- `floors.hub` still covers the
+  // whole square (so movement itself is never blocked), but standing
+  // anywhere in it OFF the diagonal bridge band is instant death.
+  if (room.isVoid) {
+    const b = room.bridge;
+    const dist = distToSegment(state.player.x, state.player.y, b.x1, b.y1, b.x2, b.y2);
+    // A guiding hum, same "discover the hidden safe path by ear" pattern
+    // as level 10's hiddenExitVoice -- louder the closer the player is to
+    // the bridge's own centerline, panned toward whichever side it's on.
+    const side = sideOfSegment(state.player.x, state.player.y, b.x1, b.y1, b.x2, b.y2);
+    SFX.setBridgeCue(1 - Math.min(1, dist / BRIDGE_CUE_RANGE), Math.max(-1, Math.min(1, side / BRIDGE_CUE_RANGE)));
 
-  // Wake condition for the sneak tiger: only matters while standing in
-  // the tiger room itself, and only once actually past the entry branch
-  // (the corridor leading IN is always safe, run or sneak) -- running
-  // anywhere from the hub onward, including the far corridor beyond the
-  // tiger, wakes it.
-  if (room.isTigerRoom && state.sneakTiger && !state.sneakTigerAwake) {
-    const inEntryBranch = room.entrySide && Engine.isInsideRect(state.player.x, state.player.y, room.floors["b_" + room.entrySide], 0);
-    if (!inEntryBranch && isRunning) wakeSneakTiger();
+    const overHub = Engine.isInsideRect(state.player.x, state.player.y, room.hub, 0);
+    if (overHub && dist > b.halfWidth) { triggerFall(); return; }
+  } else {
+    SFX.setBridgeCue(0, 0);
   }
 
-  // Ambient dead-end tiger trap -- checked here, tied to whatever room the
-  // player is ALREADY standing in this frame, same "dormant tiger wakes
-  // the instant you're found in its room" convention levels 12/16-18 use.
-  // Deliberately NOT done inside checkExits() at the moment of crossing
-  // into the room: doing it there meant the freshly-spawned tiger (placed
-  // at the room's true hub center) got immediately run through
-  // relocateChasingTiger() on that same frame, which computes its target
-  // from the PREVIOUS room's player position -- meaningless for a tiger
-  // that was never actually chasing across that transition, and the
-  // reported bug ("tiger emerges on top of the player" instead of at the
-  // room's center) was exactly that garbage relocation.
-  if (!state.chasingTiger && room.trapType === "tiger") {
-    if (!room.trapTiger) room.trapTiger = Tiger.spawn({ x: 450, y: 325 });
-    state.chasingTiger = room.trapTiger;
-  }
-
-  if (state.chasingTiger && !state.chasingTiger.caught) {
-    const result = Tiger.update(state.chasingTiger, dt, state.player, floors, PLAYER_R, MAX_SPEED, playerMoved);
-    if (result.caught) { state.phase = "eaten"; state.eatenTimer = 0; return; }
-  }
-
+  // Exits are never blocked -- a tiger that's already awake follows the
+  // player straight through into whichever room they flee to (see
+  // relocateChasingTiger, which is what actually guarantees the eventual
+  // catch now, by preserving the distance-behind across the jump).
   const playerPosBeforeExit = { x: state.player.x, y: state.player.y };
   const exit = checkExits();
   if (exit) {
@@ -260,9 +218,35 @@ function update(dt) {
     return;
   }
 
-  if (room.escapeOrb) {
-    const d = Math.hypot(state.player.x - room.escapeOrb.x, state.player.y - room.escapeOrb.y);
-    if (d < room.escapeOrb.r) { triggerWin(); return; }
+  // The escape orb only matters in the final room.
+  if (state.roomId === "finalRoom") {
+    const orb = room.escapeOrb;
+    const d = Math.hypot(state.player.x - orb.x, state.player.y - orb.y);
+    if (d < orb.r) { triggerWin(); return; }
+  }
+
+  // A dormant trap tiger in whatever room the player is now in wakes the
+  // instant they're in it, and stays "the" chase until caught.
+  if (!state.chasingTiger) {
+    const dormant = tigers[state.roomId];
+    if (dormant && !dormant.caught) state.chasingTiger = dormant;
+  }
+  if (state.chasingTiger && !state.chasingTiger.caught) {
+    const result = Tiger.update(state.chasingTiger, dt, state.player, floors, PLAYER_R, MAX_SPEED, playerMoved);
+    if (result.caught) { state.phase = "eaten"; state.eatenTimer = 0; return; }
+  }
+
+  // The finale's scripted, beatable chase -- only if a trap tiger isn't
+  // already hunting the player.
+  if (state.roomId === "finalRoom" && !state.chasingTiger) {
+    if (!state.finalTigerSpawned && crossedTrigger(state.player, room.chaseTravelSide, room.midTrigger)) {
+      state.finalTiger = Tiger.spawn(room.tigerSpawnPoint, { speedMult: MAZE.finalTigerSpeedMult });
+      state.finalTigerSpawned = true;
+    }
+    if (state.finalTiger && !state.finalTiger.caught) {
+      const result = Tiger.update(state.finalTiger, dt, state.player, floors, PLAYER_R, MAX_SPEED, playerMoved);
+      if (result.caught) { state.phase = "eaten"; state.eatenTimer = 0; }
+    }
   }
 }
 
@@ -275,8 +259,27 @@ const ctx = canvas.getContext("2d");
 
 function drawFloors() {
   const room = currentRoom();
-  const litColor = room.isDeadEnd ? MAZE.floorLitDead : MAZE.floorLitMain;
-  Engine.drawFloors(ctx, currentFloors(), { litColor });
+  const litColor = room.isWrong ? MAZE.floorLitWrong : MAZE.floorLitMain;
+  if (!room.isVoid) {
+    Engine.drawFloors(ctx, currentFloors(), { litColor, hiddenKeys: [] });
+    return;
+  }
+  // The void room: `hub` and the room's own two branches are real floor
+  // (for collision -- untouched, full overlap, same as every other room),
+  // but drawn from a SEPARATE set of rects that stop exactly at the hub's
+  // edge (`room.voidDrawRects`, built once in maze-data.js) instead of the
+  // real ones -- painting the real (overlapping) rects would bleed 35px of
+  // lit floor into the void; painting nothing at all for those keys would
+  // leave a gap between the lit corridor and the black square. `hub`
+  // itself is skipped entirely, same hiddenFloorKeys convention every
+  // other level already uses, leaving it to read as pure black against
+  // the canvas's own black background.
+  const visualFloors = {};
+  for (const [key, rect] of Object.entries(currentFloors())) {
+    if (key === "hub") continue;
+    visualFloors[key] = room.voidDrawRects[key] || rect;
+  }
+  Engine.drawFloors(ctx, visualFloors, { litColor, hiddenKeys: [] });
 }
 
 function drawTorches() {
@@ -284,25 +287,26 @@ function drawTorches() {
 }
 
 function drawEscapeOrb() {
-  const room = currentRoom();
-  if (!room.escapeOrb) return;
-  Engine.drawOrb(ctx, room.escapeOrb, room.escapeOrb.r, { color: MAZE.orbHaloColor, glow: true });
+  if (state.roomId !== "finalRoom") return;
+  const orb = currentRoom().escapeOrb;
+  Engine.drawOrb(ctx, orb, orb.r, { color: MAZE.orbHaloColor, glow: true });
+}
+
+function activeTiger() {
+  return state.chasingTiger || state.finalTiger;
 }
 
 function drawTiger() {
-  if (state.chasingTiger && !state.chasingTiger.caught) {
-    Tiger.draw(ctx, state.chasingTiger); // co-located with whatever room state.roomId currently is once actively chasing
-    return;
-  }
-  if (state.sneakTiger && !state.sneakTiger.caught && !state.sneakTigerAwake && currentRoom().isTigerRoom) {
-    Tiger.drawSleeping(ctx, state.sneakTiger, state.sneakTigerClock);
-  }
+  const t = activeTiger();
+  if (!t || t.caught) return;
+  Tiger.draw(ctx, t);
 }
 
 function drawEatenSequence() {
-  if (state.phase !== "eaten" || !state.chasingTiger) return;
+  const t = activeTiger();
+  if (state.phase !== "eaten" || !t) return;
   const progress = Math.min(1, state.eatenTimer / EATEN_DURATION);
-  Tiger.draw(ctx, state.chasingTiger, progress);
+  Tiger.draw(ctx, t, progress);
   Tiger.drawEaten(ctx, state.player, progress, PLAYER_R);
 }
 
@@ -314,8 +318,10 @@ function drawPlayer() {
   ctx.restore();
 }
 
-// Comic "floor gives way" sequence -- same shape as levels 17/18's own
-// ambient floor-collapse trap.
+// Comic "floor gives way" sequence -- the player shrinks and spins down
+// into a growing dark hole. Reused as-is for the void bridge's fall too --
+// visually it's still "you dropped into blackness," just from a different
+// trigger.
 function drawFallingSequence() {
   if (state.phase !== "falling") return;
   const progress = Math.min(1, state.fallTimer / FALL_DURATION);
@@ -347,13 +353,12 @@ function drawScene() {
   drawFallingSequence();
 }
 
-// The tiger room AND the final room past it both drop fog of war entirely
-// -- a stealth challenge only works if the player can actually SEE the
-// tiger and judge distances, the same reasoning every other level's
-// finalRoom already uses for its own race-tiger finale.
+// The final room drops fog of war entirely -- the tiger ambush there is a
+// timed race, not a stealth reveal, and being unable to see the tiger
+// spawn behind you made the otherwise-fair chase feel like it was
+// catching the player by surprise.
 function render() {
-  const room = currentRoom();
-  if (room.isTigerRoom || room.isFinalRoom) {
+  if (state.roomId === "finalRoom") {
     ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);

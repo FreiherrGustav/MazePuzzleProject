@@ -246,34 +246,112 @@ const DialPedestal = (() => {
   // animating a gentle float/bob just passes a slightly different point
   // each frame; this function stays a stateless, one-shot draw either way.
   // Draws nothing while that one sprite is still loading, rather than
-  // falling back to some placeholder shape. `opts.glowColor`/`opts.blur`
-  // default to the same fixed blue-white ghost glow every other caller
-  // gets, but a level is free to recolor/resize the halo. `opts.tint`
-  // goes a step further and recolors the sprite's OWN visible pixels too
-  // (via `source-atop`, so only the icon's own alpha silhouette is
-  // touched, never a visible rectangle) -- level 27's own hot/cold
-  // feedback rooms ramp both `tint` and `glowColor` from near-black to
-  // white as the live selection nears its hidden target, on top of the
-  // usual alpha fade, for a much more obvious gradation than alpha alone.
+  // falling back to some placeholder shape. `opts.tint` recolors the
+  // sprite's OWN visible pixels (via `source-atop`, so only the icon's own
+  // alpha silhouette is touched, never a visible rectangle) -- level 27's
+  // own hot/cold feedback rooms ramp `tint` from near-black to white as the
+  // live selection nears its hidden target, on top of the usual alpha
+  // fade, for a much more obvious gradation than alpha alone.
+  //
+  // `opts.haze` (0..1, default 0.4) draws a soft misty glow behind the
+  // icon -- several small, overlapping, irregularly-offset radial-gradient
+  // puffs (the same technique level 15/24's own drifting mist effects use)
+  // rather than a single ctx.shadowBlur halo. A plain shadowBlur reads as a
+  // hard-edged, faintly rectangular glow once anything downstream (like
+  // `opts.tint`'s own source-atop pass) touches it -- several soft round
+  // puffs never do, and they read as genuinely misty instead of a lit box.
+  // Each puff's own peak alpha is capped well below the icon's own (see
+  // PUFF_ALPHA_SCALE), so `haze` can climb toward 1 as a level's own
+  // proximity ramps up without the glow ever washing the icon's silhouette
+  // out -- the icon's alpha/tint stays the dominant, legible signal; the
+  // haze is only ever a soft accent behind it.
+  const GLOW_RGB = "190,216,255";
+  const PUFF_ALPHA_SCALE = 0.16;
+  const PUFF_COUNT = 4;
+
+  // Reused scratch buffer for the tint step below -- one small offscreen
+  // canvas, resized on demand rather than allocated fresh every frame.
+  let scratchCanvas = null, scratchCtx = null;
+  function getScratch(size) {
+    if (!scratchCanvas) {
+      scratchCanvas = document.createElement("canvas");
+      scratchCtx = scratchCanvas.getContext("2d");
+    }
+    if (scratchCanvas.width !== size || scratchCanvas.height !== size) {
+      scratchCanvas.width = size;
+      scratchCanvas.height = size;
+    }
+    return scratchCtx;
+  }
+
   function drawGhostSymbol(ctx, x, y, posIndex, opts) {
     if (!symbolImageReady(posIndex)) return;
     opts = opts || {};
     const alpha = opts.alpha != null ? opts.alpha : 0.65;
     const size = opts.size || SYMBOL_DISPLAY_SIZE;
+    const haze = opts.haze != null ? opts.haze : 0.4;
+    const glowRGB = opts.glowRGB || GLOW_RGB;
     const img = symbolImages[posIndex];
 
     ctx.save();
     ctx.translate(x, y);
-    ctx.globalAlpha = alpha;
-    ctx.shadowColor = opts.glowColor || "rgba(190,216,255,0.85)";
-    ctx.shadowBlur = opts.blur != null ? opts.blur : 22;
-    ctx.drawImage(img, -size / 2, -size / 2, size, size);
+
+    if (haze > 0.001) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      const baseR = size * 0.42;
+      for (let i = 0; i < PUFF_COUNT; i++) {
+        const seed = posIndex * 7.3 + i * 5.1;
+        // Scattered further from center, and each puff squashed into an
+        // ellipse at its own random angle -- overlapping circles of
+        // similar size always read as one bigger circle; irregular,
+        // off-axis ellipses at varied offsets break that up into
+        // something closer to a drifting cloud/mist silhouette.
+        const px = Math.cos(seed) * size * 0.32;
+        const py = Math.sin(seed * 1.3) * size * 0.32;
+        const r = baseR * (0.7 + 0.55 * Math.sin(seed * 2.1));
+        const squash = 0.55 + 0.35 * Math.cos(seed * 1.7);
+        const tilt = seed * 2.4;
+        const puffAlpha = haze * PUFF_ALPHA_SCALE;
+        const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
+        grad.addColorStop(0, `rgba(${glowRGB},${puffAlpha})`);
+        grad.addColorStop(0.6, `rgba(${glowRGB},${puffAlpha * 0.4})`);
+        grad.addColorStop(1, `rgba(${glowRGB},0)`);
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(tilt);
+        ctx.scale(1, squash);
+        ctx.fillStyle = grad;
+        ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+    }
 
     if (opts.tint) {
-      ctx.shadowBlur = 0; // the glow above already happened; don't also cast one off this fill
-      ctx.globalCompositeOperation = "source-atop";
-      ctx.fillStyle = opts.tint;
-      ctx.fillRect(-size / 2, -size / 2, size, size);
+      // `source-atop` only masks against whatever's ALREADY on the target
+      // canvas -- compositing straight onto `ctx` would pick up the opaque
+      // scene already drawn underneath (floor, etc.), so the destination
+      // alpha it sees is 1 everywhere, not just at the icon's own visible
+      // pixels, and the "tint" ends up filling a solid box instead of
+      // recoloring just the silhouette. Render icon+tint on a transparent
+      // offscreen buffer first, where source-atop truly only touches the
+      // icon's own alpha mask, then drop that buffer onto the real scene
+      // with a normal (source-over) draw.
+      const sctx = getScratch(size);
+      sctx.clearRect(0, 0, size, size);
+      sctx.globalAlpha = 1;
+      sctx.globalCompositeOperation = "source-over";
+      sctx.drawImage(img, 0, 0, size, size);
+      sctx.globalCompositeOperation = "source-atop";
+      sctx.fillStyle = opts.tint;
+      sctx.fillRect(0, 0, size, size);
+
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(sctx.canvas, -size / 2, -size / 2, size, size);
+    } else {
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(img, -size / 2, -size / 2, size, size);
     }
 
     ctx.restore();

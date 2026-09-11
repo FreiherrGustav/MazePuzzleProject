@@ -9,13 +9,12 @@ const MAX_SPEED = 230;
 const FOG_RADIUS = 130;
 
 const TORCH_COLOR = { r: 255, g: 140, b: 60 };
-const EATEN_DURATION = 1.6; // matches level 17's tiger-catch comic sequence
-const FALL_DURATION = 1.1; // floor-collapse trap AND the void bridge -- same comic sequence either way
+const EATEN_DURATION = 1.6; // matches level 11's tiger-catch comic sequence
+const FALL_DURATION = 1.1; // floor-collapse trap
 const FLOOR_TRAP_TRIGGER_DIST = 26; // how close to a floor-trap room's hub center before it gives way
-const BRIDGE_CUE_RANGE = 140; // how far out the void bridge's guiding hum is audible from
 
 // ============================================================================
-// Room graph — same technique as level 17: state.roomId selects which
+// Room graph — same technique as level 11: state.roomId selects which
 // room's floors are live; every branch is a real, full-length corridor
 // with its own transition trigger.
 // ============================================================================
@@ -37,29 +36,24 @@ function crossedTrigger(player, side, triggerValue) {
   return player.x <= triggerValue; // W
 }
 
-// The void bridge is stored as a line segment (see maze-data.js's
-// room.bridge) rather than a rect, since it's diagonal and this engine's
-// collision system only knows axis-aligned rects. These two helpers are
-// the only place that matters: unsigned point-to-segment distance for
-// "how far off the bridge am I" (fall check + cue loudness), and a signed
-// perpendicular distance for "which side is the bridge on" (cue panning).
-function distToSegment(px, py, x1, y1, x2, y2) {
-  const dx = x2 - x1, dy = y2 - y1;
-  const lenSq = dx * dx + dy * dy;
-  let t = lenSq > 0 ? ((px - x1) * dx + (py - y1) * dy) / lenSq : 0;
-  t = Math.max(0, Math.min(1, t));
-  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
-}
-function sideOfSegment(px, py, x1, y1, x2, y2) {
-  const dx = x2 - x1, dy = y2 - y1;
-  const len = Math.hypot(dx, dy) || 1;
-  return (dx * (py - y1) - dy * (px - x1)) / len;
-}
-
 function checkExits() {
   const room = currentRoom();
   for (const exit of room.exits) {
     if (crossedTrigger(state.player, exit.side, exit.trigger)) {
+      // The false-detour room's own torches never change -- but the
+      // instant the player actually backtracks out of it into the anchor
+      // room, the anchor's torches swap to a fresh reading pointing at
+      // the real path onward. Kept on the SAME inverted rule as every
+      // other room in this level (torches point away from the real path,
+      // not at it) -- an un-inverted reveal would break the "always walk
+      // opposite the light" habit the player has built up everywhere
+      // else, and about half the time that sent them straight back into
+      // the room they just left (reservedForwardSide's opposite landing
+      // on this room's own correctSide) -- an infinite two-room bounce.
+      if (room.isBacktrack && exit.toRoom === room.anchorId) {
+        const anchor = MAZE.rooms[room.anchorId];
+        anchor.torches = pointingTorches(anchor.hub, OPPOSITE[anchor.reservedForwardSide]);
+      }
       state.roomId = exit.toRoom;
       state.player.x = exit.toSpawn.x;
       state.player.y = exit.toSpawn.y;
@@ -79,7 +73,7 @@ const state = {
   roomId: MAZE.startRoomId,
   eatenTimer: 0,
   fallTimer: 0,
-  chasingTiger: null, // the roaming trap tiger, once woken (follows across rooms, guaranteed catch)
+  chasingTiger: null, // the roaming trap tiger, once woken (level-11-style: follows across rooms, guaranteed catch)
   finalTiger: null, // the finale's scripted, beatable chase
   finalTigerSpawned: false,
 };
@@ -98,7 +92,7 @@ function spawnTrapTigers() {
 spawnTrapTigers();
 
 function resetAfterDeath() {
-  MAZE = buildMaze(); // fresh topology + trap-type rolls + bridge position every life
+  MAZE = buildMaze(); // fresh topology + trap-type rolls every life
   state.player.x = MAZE.start.x; state.player.y = MAZE.start.y;
   state.roomId = MAZE.startRoomId;
   state.phase = "playing";
@@ -182,29 +176,11 @@ function update(dt) {
 
   const room = currentRoom();
 
-  // Floor-collapse trap (wrong rooms) -- triggers once the player actually
-  // walks into the room's own hub, not just crosses the entry threshold.
+  // Floor-collapse trap -- triggers once the player actually walks into
+  // the room's own hub, not just crosses the entry threshold.
   if (room.trapType === "floor") {
     const d = Math.hypot(state.player.x - 450, state.player.y - 325);
     if (d < FLOOR_TRAP_TRIGGER_DIST) { triggerFall(); return; }
-  }
-
-  // The void bridge (corridor2 only) -- `floors.hub` still covers the
-  // whole square (so movement itself is never blocked), but standing
-  // anywhere in it OFF the diagonal bridge band is instant death.
-  if (room.isVoid) {
-    const b = room.bridge;
-    const dist = distToSegment(state.player.x, state.player.y, b.x1, b.y1, b.x2, b.y2);
-    // A guiding hum, same "discover the hidden safe path by ear" pattern
-    // as level 10's hiddenExitVoice -- louder the closer the player is to
-    // the bridge's own centerline, panned toward whichever side it's on.
-    const side = sideOfSegment(state.player.x, state.player.y, b.x1, b.y1, b.x2, b.y2);
-    SFX.setBridgeCue(1 - Math.min(1, dist / BRIDGE_CUE_RANGE), Math.max(-1, Math.min(1, side / BRIDGE_CUE_RANGE)));
-
-    const overHub = Engine.isInsideRect(state.player.x, state.player.y, room.hub, 0);
-    if (overHub && dist > b.halfWidth) { triggerFall(); return; }
-  } else {
-    SFX.setBridgeCue(0, 0);
   }
 
   // Exits are never blocked -- a tiger that's already awake follows the
@@ -226,7 +202,8 @@ function update(dt) {
   }
 
   // A dormant trap tiger in whatever room the player is now in wakes the
-  // instant they're in it, and stays "the" chase until caught.
+  // instant they're in it, and stays "the" chase until caught -- same
+  // rule as level 11.
   if (!state.chasingTiger) {
     const dormant = tigers[state.roomId];
     if (dormant && !dormant.caught) state.chasingTiger = dormant;
@@ -237,7 +214,9 @@ function update(dt) {
   }
 
   // The finale's scripted, beatable chase -- only if a trap tiger isn't
-  // already hunting the player.
+  // already hunting the player (see relocateChasingTiger's comment: a
+  // trap tiger that followed the player this far is already a guaranteed
+  // catch, so there's nothing for the finale tiger to add).
   if (state.roomId === "finalRoom" && !state.chasingTiger) {
     if (!state.finalTigerSpawned && crossedTrigger(state.player, room.chaseTravelSide, room.midTrigger)) {
       state.finalTiger = Tiger.spawn(room.tigerSpawnPoint, { speedMult: MAZE.finalTigerSpeedMult });
@@ -258,28 +237,8 @@ const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
 
 function drawFloors() {
-  const room = currentRoom();
-  const litColor = room.isWrong ? MAZE.floorLitWrong : MAZE.floorLitMain;
-  if (!room.isVoid) {
-    Engine.drawFloors(ctx, currentFloors(), { litColor, hiddenKeys: [] });
-    return;
-  }
-  // The void room: `hub` and the room's own two branches are real floor
-  // (for collision -- untouched, full overlap, same as every other room),
-  // but drawn from a SEPARATE set of rects that stop exactly at the hub's
-  // edge (`room.voidDrawRects`, built once in maze-data.js) instead of the
-  // real ones -- painting the real (overlapping) rects would bleed 35px of
-  // lit floor into the void; painting nothing at all for those keys would
-  // leave a gap between the lit corridor and the black square. `hub`
-  // itself is skipped entirely, same hiddenFloorKeys convention every
-  // other level already uses, leaving it to read as pure black against
-  // the canvas's own black background.
-  const visualFloors = {};
-  for (const [key, rect] of Object.entries(currentFloors())) {
-    if (key === "hub") continue;
-    visualFloors[key] = room.voidDrawRects[key] || rect;
-  }
-  Engine.drawFloors(ctx, visualFloors, { litColor, hiddenKeys: [] });
+  const litColor = currentRoom().isWrong ? MAZE.floorLitWrong : MAZE.floorLitMain;
+  Engine.drawFloors(ctx, currentFloors(), { litColor });
 }
 
 function drawTorches() {
@@ -319,9 +278,8 @@ function drawPlayer() {
 }
 
 // Comic "floor gives way" sequence -- the player shrinks and spins down
-// into a growing dark hole. Reused as-is for the void bridge's fall too --
-// visually it's still "you dropped into blackness," just from a different
-// trigger.
+// into a growing dark hole. Self-contained (not built on engine-core's
+// shared pose clock), matching Tiger.drawEaten's own convention.
 function drawFallingSequence() {
   if (state.phase !== "falling") return;
   const progress = Math.min(1, state.fallTimer / FALL_DURATION);
@@ -355,8 +313,8 @@ function drawScene() {
 
 // The final room drops fog of war entirely -- the tiger ambush there is a
 // timed race, not a stealth reveal, and being unable to see the tiger
-// spawn behind you made the otherwise-fair chase feel like it was
-// catching the player by surprise.
+// spawn behind you (the fog radius is smaller than the room) made the
+// otherwise-fair chase feel like it was catching the player by surprise.
 function render() {
   if (state.roomId === "finalRoom") {
     ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);

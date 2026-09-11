@@ -4,19 +4,24 @@
 // Constants
 // ============================================================================
 
+const CANVAS_W = 900, CANVAS_H = 650;
 const PLAYER_R = MAZE.playerR;
 const MAX_SPEED = 230;
 const FOG_RADIUS = 130;
 
 const TORCH_COLOR = { r: 255, g: 140, b: 60 };
-const EATEN_DURATION = 1.6; // matches level 11's tiger-catch comic sequence
-const FALL_DURATION = 1.1; // floor-collapse trap
-const FLOOR_TRAP_TRIGGER_DIST = 26; // how close to a floor-trap room's hub center before it gives way
+const ELECTRIFY_DURATION = 0.45; // same brief comic stun every other level's electrified wall uses
+const EATEN_DURATION = 1.6; // comic tiger-catch sequence before respawn
 
 // ============================================================================
-// Room graph — same technique as level 11: state.roomId selects which
-// room's floors are live; every branch is a real, full-length corridor
-// with its own transition trigger.
+// Room graph — `state.roomId` selects which room's floors are currently
+// live. Every branch in every room (right turn or wrong) is a real,
+// full-length corridor with its own transition trigger, so leaving a room
+// via ANY open side always travels into a genuinely new room. There's no
+// "correct" special-casing here at all — the puzzle is purely topological:
+// only one chain of rooms happens to loop back around to the orb, and
+// every other branch dead-ends (after at most one more room) into a room
+// with nothing but a way back.
 // ============================================================================
 
 function currentRoom() {
@@ -36,6 +41,65 @@ function crossedTrigger(player, side, triggerValue) {
   return player.x <= triggerValue; // W
 }
 
+// ============================================================================
+// State
+// ============================================================================
+
+const state = {
+  phase: "playing", // playing -> stunned -> playing | eaten -> won
+  player: { x: MAZE.start.x, y: MAZE.start.y },
+  roomId: MAZE.startRoomId,
+  stunTimer: 0,
+  eatenTimer: 0,
+  chasingTiger: null, // set once some room's tiger wakes; follows the player across rooms until caught
+};
+
+// One Tiger instance per room that rolled true this pass — keyed by roomId
+// so game.js only ever has to look up "is there a dormant hazard in the
+// room I'm currently in." Rebuilt by rollTigers() on every restart (initial
+// boot AND every death-respawn), not just a true page reload.
+let tigers = {};
+function rollTigers() {
+  tigers = {};
+  for (const id of MAZE.tigerRoomCandidates) {
+    if (Math.random() < MAZE.tigerChance) tigers[id] = Tiger.spawn(MAZE.tigerSpawn);
+  }
+}
+rollTigers();
+
+function resetAfterDeath() {
+  state.player.x = MAZE.start.x; state.player.y = MAZE.start.y;
+  state.roomId = MAZE.startRoomId;
+  state.phase = "playing";
+  state.stunTimer = 0;
+  state.eatenTimer = 0;
+  state.chasingTiger = null;
+  rollTigers(); // a fresh placement roll every restart, not just a page reload
+}
+
+// The four compass directions a follow-along tiger gets pushed toward when
+// it lands in a new room, so it re-appears BEHIND the player (further out
+// along the corridor they just arrived through) rather than on top of them.
+const OUTWARD = { N: { x: 0, y: -1 }, S: { x: 0, y: 1 }, E: { x: 1, y: 0 }, W: { x: -1, y: 0 } };
+
+// Keeps a chase alive across a room transition: the tiger reappears in the
+// NEW room at the same gap distance it had behind the player a moment ago
+// (measured just before the transition), pushed back along the corridor
+// the player just came through. Preserving that gap — rather than resetting
+// it — is what keeps "the tiger always eventually catches you" true even
+// though it can now follow through any number of rooms: the gap can only
+// ever shrink (the tiger is strictly faster), never get a free reset.
+function relocateChasingTiger(exit, playerPosBeforeTransition) {
+  const tiger = state.chasingTiger;
+  if (!tiger) return;
+  const gapDist = Math.hypot(tiger.x - playerPosBeforeTransition.x, tiger.y - playerPosBeforeTransition.y);
+  let targetX = exit.toSpawn.x, targetY = exit.toSpawn.y;
+  const dir = exit.toSide && OUTWARD[exit.toSide];
+  if (dir) { targetX += dir.x * gapDist; targetY += dir.y * gapDist; }
+  const resolved = Engine.resolveFloor(targetX, targetY, floorList(), tiger.r);
+  tiger.x = resolved.x; tiger.y = resolved.y;
+}
+
 function checkExits() {
   const room = currentRoom();
   for (const exit of room.exits) {
@@ -47,60 +111,6 @@ function checkExits() {
     }
   }
   return null;
-}
-
-// ============================================================================
-// State
-// ============================================================================
-
-const state = {
-  phase: "playing", // playing -> eaten | falling -> playing (respawn) | won
-  player: { x: MAZE.start.x, y: MAZE.start.y },
-  roomId: MAZE.startRoomId,
-  eatenTimer: 0,
-  fallTimer: 0,
-  chasingTiger: null, // the roaming trap tiger, once woken (level-11-style: follows across rooms, guaranteed catch)
-  finalTiger: null, // the finale's scripted, beatable chase
-  finalTigerSpawned: false,
-};
-
-// One Tiger instance per room maze-data.js assigned trapType "tiger". Both
-// the maze topology and these trap assignments reroll on every death (see
-// resetAfterDeath), so `tigers` is rebuilt alongside a fresh MAZE rather
-// than being a fixed, page-load-only set.
-let tigers = {};
-function spawnTrapTigers() {
-  tigers = {};
-  for (const [id, room] of Object.entries(MAZE.rooms)) {
-    if (room.trapType === "tiger") tigers[id] = Tiger.spawn({ x: 450, y: 325 });
-  }
-}
-spawnTrapTigers();
-
-function resetAfterDeath() {
-  MAZE = buildMaze(); // fresh topology + trap-type rolls every life
-  state.player.x = MAZE.start.x; state.player.y = MAZE.start.y;
-  state.roomId = MAZE.startRoomId;
-  state.phase = "playing";
-  state.eatenTimer = 0;
-  state.fallTimer = 0;
-  state.chasingTiger = null;
-  state.finalTiger = null;
-  state.finalTigerSpawned = false;
-  spawnTrapTigers();
-}
-
-const OUTWARD = { N: { x: 0, y: -1 }, S: { x: 0, y: 1 }, E: { x: 1, y: 0 }, W: { x: -1, y: 0 } };
-
-function relocateChasingTiger(exit, playerPosBeforeTransition) {
-  const tiger = state.chasingTiger;
-  if (!tiger) return;
-  const gapDist = Math.hypot(tiger.x - playerPosBeforeTransition.x, tiger.y - playerPosBeforeTransition.y);
-  let targetX = exit.toSpawn.x, targetY = exit.toSpawn.y;
-  const dir = exit.toSide && OUTWARD[exit.toSide];
-  if (dir) { targetX += dir.x * gapDist; targetY += dir.y * gapDist; }
-  const resolved = Engine.resolveFloor(targetX, targetY, floorList(), tiger.r);
-  tiger.x = resolved.x; tiger.y = resolved.y;
 }
 
 // ============================================================================
@@ -116,7 +126,7 @@ window.addEventListener("keydown", unlockAudio, { once: true });
 Engine.wireWinButtons();
 
 // ============================================================================
-// Outcomes
+// Win
 // ============================================================================
 
 function triggerWin() {
@@ -124,13 +134,6 @@ function triggerWin() {
   SFX.winChime();
   Music.fadeOutAndStop();
   document.getElementById("winPanel").classList.remove("hidden");
-}
-
-function triggerFall() {
-  state.phase = "falling";
-  state.fallTimer = 0;
-  SFX.fallWhistle();
-  Engine.playFallScream();
 }
 
 // ============================================================================
@@ -146,9 +149,9 @@ function update(dt) {
     return;
   }
 
-  if (state.phase === "falling") {
-    state.fallTimer += dt;
-    if (state.fallTimer >= FALL_DURATION) resetAfterDeath();
+  if (state.phase === "stunned") {
+    state.stunTimer += dt;
+    if (state.stunTimer >= ELECTRIFY_DURATION) state.phase = "playing";
     return;
   }
 
@@ -160,19 +163,25 @@ function update(dt) {
   const resolved = Engine.resolveFloor(desiredX, desiredY, floors, PLAYER_R);
   state.player.x = resolved.x; state.player.y = resolved.y;
 
-  const room = currentRoom();
-
-  // Floor-collapse trap -- triggers once the player actually walks into
-  // the room's own hub, not just crosses the entry threshold.
-  if (room.trapType === "floor") {
-    const d = Math.hypot(state.player.x - 450, state.player.y - 325);
-    if (d < FLOOR_TRAP_TRIGGER_DIST) { triggerFall(); return; }
+  // Room 0's permanent electrified wall — never opens, exactly like
+  // level 10's fence. Only relevant while actually in room 0.
+  if (state.roomId === "room0" && Engine.isInsideRect(state.player.x, state.player.y, MAZE.wallContactZone, 0)) {
+    const zone = MAZE.wallContactZone;
+    const zoneCenterY = zone.y + zone.h / 2;
+    const knockedY = state.player.y < zoneCenterY ? zone.y - 15 : zone.y + zone.h + 15;
+    const resolvedKnock = Engine.resolveFloor(state.player.x, knockedY, floors, PLAYER_R);
+    state.player.x = resolvedKnock.x; state.player.y = resolvedKnock.y;
+    state.phase = "stunned";
+    state.stunTimer = 0;
+    Engine.playElectrifyClip();
+    return;
   }
 
-  // Exits are never blocked -- a tiger that's already awake follows the
-  // player straight through into whichever room they flee to (see
-  // relocateChasingTiger, which is what actually guarantees the eventual
-  // catch now, by preserving the distance-behind across the jump).
+  // Exits are never blocked, even mid-chase — a tiger that's already awake
+  // follows the player straight through into whichever room they flee to
+  // (relocateChasingTiger keeps its distance behind them intact across the
+  // jump, which is what actually guarantees the eventual catch now; see
+  // that function's comment).
   const playerPosBeforeExit = { x: state.player.x, y: state.player.y };
   const exit = checkExits();
   if (exit) {
@@ -180,37 +189,26 @@ function update(dt) {
     return;
   }
 
-  // The escape orb only matters in the final room.
-  if (state.roomId === "finalRoom") {
-    const orb = room.escapeOrb;
-    const d = Math.hypot(state.player.x - orb.x, state.player.y - orb.y);
-    if (d < orb.r) { triggerWin(); return; }
+  // The escape orb only ever matters in room 0 (it's the only room it's
+  // defined in) -- reachable exclusively via the north landing spot.
+  if (state.roomId === "room0") {
+    const d = Math.hypot(state.player.x - MAZE.escapeOrb.x, state.player.y - MAZE.escapeOrb.y);
+    if (d < MAZE.escapeOrb.r) { triggerWin(); return; }
   }
 
-  // A dormant trap tiger in whatever room the player is now in wakes the
-  // instant they're in it, and stays "the" chase until caught -- same
-  // rule as level 11.
+  // A dormant tiger in whatever room the player is now in wakes the
+  // instant they're in it (and stays "the" chase until caught — only one
+  // tiger is ever active at a time, so wandering into a second hazard room
+  // mid-chase doesn't wake it yet).
   if (!state.chasingTiger) {
     const dormant = tigers[state.roomId];
     if (dormant && !dormant.caught) state.chasingTiger = dormant;
   }
   if (state.chasingTiger && !state.chasingTiger.caught) {
     const result = Tiger.update(state.chasingTiger, dt, state.player, floors, PLAYER_R, MAX_SPEED, playerMoved);
-    if (result.caught) { state.phase = "eaten"; state.eatenTimer = 0; return; }
-  }
-
-  // The finale's scripted, beatable chase -- only if a trap tiger isn't
-  // already hunting the player (see relocateChasingTiger's comment: a
-  // trap tiger that followed the player this far is already a guaranteed
-  // catch, so there's nothing for the finale tiger to add).
-  if (state.roomId === "finalRoom" && !state.chasingTiger) {
-    if (!state.finalTigerSpawned && crossedTrigger(state.player, room.chaseTravelSide, room.midTrigger)) {
-      state.finalTiger = Tiger.spawn(room.tigerSpawnPoint, { speedMult: MAZE.finalTigerSpeedMult });
-      state.finalTigerSpawned = true;
-    }
-    if (state.finalTiger && !state.finalTiger.caught) {
-      const result = Tiger.update(state.finalTiger, dt, state.player, floors, PLAYER_R, MAX_SPEED, playerMoved);
-      if (result.caught) { state.phase = "eaten"; state.eatenTimer = 0; }
+    if (result.caught) {
+      state.phase = "eaten";
+      state.eatenTimer = 0;
     }
   }
 }
@@ -227,28 +225,33 @@ function drawFloors() {
   Engine.drawFloors(ctx, currentFloors(), { litColor });
 }
 
+function drawWallBlock() {
+  if (state.roomId !== "room0") return;
+  const w = MAZE.wallBlock;
+  ctx.fillStyle = "#3a3d4d";
+  ctx.strokeStyle = "#50556b";
+  ctx.lineWidth = 2;
+  ctx.fillRect(w.x, w.y, w.w, w.h);
+  ctx.strokeRect(w.x, w.y, w.w, w.h);
+}
+
 function drawTorches() {
   Engine.drawTorches(ctx, currentRoom().torches, { color: TORCH_COLOR });
 }
 
 function drawEscapeOrb() {
-  if (state.roomId !== "finalRoom") return;
-  const orb = currentRoom().escapeOrb;
-  Engine.drawOrb(ctx, orb, orb.r, { color: MAZE.orbHaloColor, glow: true });
-}
-
-function activeTiger() {
-  return state.chasingTiger || state.finalTiger;
+  if (state.roomId !== "room0") return;
+  Engine.drawOrb(ctx, MAZE.escapeOrb, MAZE.escapeOrb.r, { color: MAZE.orbHaloColor, glow: true });
 }
 
 function drawTiger() {
-  const t = activeTiger();
+  const t = state.chasingTiger;
   if (!t || t.caught) return;
   Tiger.draw(ctx, t);
 }
 
 function drawEatenSequence() {
-  const t = activeTiger();
+  const t = state.chasingTiger;
   if (state.phase !== "eaten" || !t) return;
   const progress = Math.min(1, state.eatenTimer / EATEN_DURATION);
   Tiger.draw(ctx, t, progress);
@@ -256,60 +259,51 @@ function drawEatenSequence() {
 }
 
 function drawPlayer() {
-  if (state.phase === "eaten" || state.phase === "falling") return;
-  ctx.save();
-  ctx.translate(state.player.x, state.player.y);
-  Engine.drawPlayerFigure(ctx, state.player, PLAYER_R, { color: "#eee", ringColor: "rgba(220,220,230,0.9)" });
-  ctx.restore();
-}
-
-// Comic "floor gives way" sequence -- the player shrinks and spins down
-// into a growing dark hole. Self-contained (not built on engine-core's
-// shared pose clock), matching Tiger.drawEaten's own convention.
-function drawFallingSequence() {
-  if (state.phase !== "falling") return;
-  const progress = Math.min(1, state.fallTimer / FALL_DURATION);
-  const p = state.player;
-  const holeR = PLAYER_R * (1.5 + progress * 3);
-  ctx.save();
-  ctx.globalAlpha = Math.min(1, progress * 2.5);
-  ctx.fillStyle = "#000";
-  ctx.beginPath(); ctx.arc(p.x, p.y, holeR, 0, Math.PI * 2); ctx.fill();
-  ctx.restore();
-
-  const shrink = Math.max(0.02, 1 - progress);
-  ctx.save();
-  ctx.translate(p.x, p.y);
-  ctx.rotate(progress * 10);
-  ctx.scale(shrink, shrink);
-  ctx.globalAlpha = Math.max(0, 1 - progress * 1.2);
-  Engine.drawPlayerFigure(ctx, { x: 0, y: 0 }, PLAYER_R, { color: "#eee", ringColor: "rgba(220,220,230,0.9)" });
-  ctx.restore();
-}
-
-function drawScene() {
-  drawFloors();
-  drawTorches();
-  drawEscapeOrb();
-  drawTiger();
-  drawPlayer();
-  drawEatenSequence();
-  drawFallingSequence();
-}
-
-// The final room drops fog of war entirely -- the tiger ambush there is a
-// timed race, not a stealth reveal, and being unable to see the tiger
-// spawn behind you (the fog radius is smaller than the room) made the
-// otherwise-fair chase feel like it was catching the player by surprise.
-function render() {
-  if (state.roomId === "finalRoom") {
-    ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
-    ctx.fillStyle = "#000";
-    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-    drawScene();
-    return;
+  if (state.phase === "eaten") return; // drawEatenSequence takes over instead
+  let fillColor = "#eee", ringColor = "rgba(220,220,230,0.9)";
+  let jitterX = 0, jitterY = 0;
+  if (state.phase === "stunned") {
+    jitterX = (Math.random() - 0.5) * 6;
+    jitterY = (Math.random() - 0.5) * 6;
+    fillColor = Math.random() > 0.5 ? "#fff7c2" : "#eee";
+    ringColor = "rgba(255,240,140,0.95)";
   }
-  Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, state.player, FOG_RADIUS, drawScene);
+  ctx.save();
+  ctx.translate(state.player.x + jitterX, state.player.y + jitterY);
+  Engine.drawPlayerFigure(ctx, state.player, PLAYER_R, { color: fillColor, ringColor });
+  ctx.restore();
+}
+
+function drawElectrify() {
+  if (state.phase !== "stunned") return;
+  ctx.save();
+  for (let i = 0; i < 3; i++) {
+    ctx.strokeStyle = Math.random() > 0.5 ? "rgba(255,250,180,0.9)" : "rgba(190,225,255,0.85)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    let x = state.player.x, y = state.player.y;
+    ctx.moveTo(x, y);
+    for (let s = 0; s < 4; s++) {
+      x += (Math.random() - 0.5) * 22;
+      y += (Math.random() - 0.5) * 22;
+      ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function render() {
+  Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, state.player, FOG_RADIUS, () => {
+    drawFloors();
+    drawWallBlock();
+    drawTorches();
+    drawEscapeOrb();
+    drawTiger();
+    drawPlayer();
+    drawEatenSequence();
+    drawElectrify();
+  });
 }
 
 Engine.startLoop(update, render);

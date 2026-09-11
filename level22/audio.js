@@ -1,15 +1,15 @@
-// Small SFX library for level 21. fallWhistle/winChime are the same synth
-// shapes every other level's ambient floor-collapse trap and win use; the
-// sleeping tiger's purr and the locked door springing open both play real
-// samples from Sounds/ (the "heavy-door-unlocking.mp3" clip requested for
-// the lock, and the existing "sleeping tiger purr.mp3" -- the wake/catch
-// roar/meow/scream/chomp/burp cues all still come from the shared Tiger
-// module, not from here).
+// Small synth SFX library for level 19 -- the win chime and fall whistle
+// (shared shape with every other level's ambient floor-collapse trap)
+// plus a new synthesized purr for the sleeping tiger, since no purr
+// sample exists in Sounds/. The tiger's own wake roar/meow/scream/chomp/
+// burp all come from the shared Tiger module, not from here.
 "use strict";
 
 const SFX = (() => {
   let ctx = null;
   let masterGain = null;
+  const SOUND_DIR = "../Sounds/";
+  let exitOrbAudio = null; // "Exit Orb Warp.mp3", preloaded in start()
 
   function ensureContext() {
     if (ctx) return;
@@ -22,6 +22,10 @@ const SFX = (() => {
   function start() {
     ensureContext();
     if (ctx.state === "suspended") ctx.resume();
+    if (!exitOrbAudio) {
+      exitOrbAudio = new Audio(SOUND_DIR + encodeURIComponent("Exit Orb Warp.mp3"));
+      exitOrbAudio.preload = "auto";
+    }
   }
 
   function tone(freq, dur, type, peak, now) {
@@ -38,43 +42,40 @@ const SFX = (() => {
     osc.stop(now + dur + 0.02);
   }
 
-  // Real samples, same load-once / cloneNode-to-overlap pattern as
-  // shared/tiger-trap.js's own playOne -- every level lives at
-  // single-fork-prototype/<level>/, so Sounds/ is always "../Sounds/".
-  const SOUND_DIR = "../Sounds/";
-  let samples = null;
-  function preloadSamples() {
-    if (samples) return;
-    samples = {
-      unlock: new Audio(SOUND_DIR + encodeURIComponent("heavy-door-unlocking.mp3")),
-      purrSample: new Audio(SOUND_DIR + encodeURIComponent("sleeping tiger purr.mp3")),
-    };
-    samples.unlock.preload = "auto";
-    samples.purrSample.preload = "auto";
-  }
-  preloadSamples();
-
-  function playSample(key, volume) {
-    if (!samples || !samples[key]) return;
-    const node = samples[key].cloneNode();
-    node.volume = volume;
-    node.play().catch(() => {});
-  }
-
-  // The locked exit(s) in the current room springing open after
-  // UNLOCK_HOLD_TIME seconds motionless.
-  function doorUnlock() {
-    playSample("unlock", 0.7);
-  }
-
-  // Fires once the instant the player first steps into the race tiger's
-  // room, while it's still dormant.
+  // A soft, rumbling purr -- a low triangle tone with a fast sine LFO
+  // riding its own frequency (the characteristic rhythmic "buzz" of a
+  // purr, not just a steady drone), fading in, holding briefly, fading
+  // out. Fires once when the player first steps into the tiger's room.
   function purr() {
-    playSample("purrSample", 0.55);
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(70, now);
+    const lfo = ctx.createOscillator();
+    lfo.type = "sine";
+    lfo.frequency.setValueAtTime(28, now);
+    const lfoGain = ctx.createGain();
+    lfoGain.gain.value = 18;
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc.frequency);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.22, now + 0.15);
+    gain.gain.setValueAtTime(0.22, now + 1.1);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.6);
+
+    osc.connect(gain);
+    gain.connect(masterGain);
+    lfo.start(now);
+    osc.start(now);
+    lfo.stop(now + 1.65);
+    osc.stop(now + 1.65);
   }
 
-  // Classic cartoon "falling" slide-whistle -- same shape as every other
-  // level's ambient floor-collapse trap.
+  // Classic cartoon "falling" slide-whistle -- same shape as levels
+  // 17/18's ambient floor-collapse trap.
   function fallWhistle() {
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -91,11 +92,16 @@ const SFX = (() => {
     osc.stop(now + 0.78);
   }
 
+  // Real sample -- "Exit Orb Warp.mp3" -- in place of the old synthesized
+  // four-note chime. Plays whenever the player actually reaches the exit
+  // orb; the separate Music-module victory theme (Music.fadeOutAndStop()
+  // elsewhere, a new track picked up on the next level) is untouched.
   function winChime() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    [523.25, 659.25, 784.0, 1046.5].forEach((f, i) => tone(f, 0.5, "sine", 0.25, now + i * 0.09));
+    if (!exitOrbAudio) return;
+    const node = exitOrbAudio.cloneNode();
+    node.volume = 0.7;
+    node.play().catch(() => {});
   }
 
-  return { start, doorUnlock, purr, fallWhistle, winChime };
+  return { start, purr, fallWhistle, winChime };
 })();

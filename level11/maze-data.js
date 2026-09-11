@@ -1,11 +1,14 @@
-// Level 7 — same design as level 6 (room-chain, 3-stage pitch-sequence
-// puzzle, hidden west branch + button, hidden east branch/hiddenExit at
-// the room's vertical center), but with the lock logic changed in two
-// ways: the visible fork corridors are never blocked — the 3-stage pitch
-// sequence is a genuine, functional way to progress again, exactly like
-// level 5. And hiddenExit's gate is inverted from level 6: it's OPEN by
-// default, and pressing the button LOCKS it shut — so the button flips
-// from being the key (level 6) to being a trap (level 7).
+// Level 11 — same room-chain / 3-stage pitch-sequence design as level 5
+// (including level 4's hidden west branch and button, kept as an even
+// deeper red herring here). New: once the player has ever reached the
+// second room, BOTH visible fork corridors are permanently locked — they
+// still exist, still carry pitches, still resolve the stage sequence when
+// walked to their end, but no longer actually let the player leave the
+// room that way. The only real way out is a second hidden branch, forking
+// off the existing hidden corridor's east wall at the room's vertical
+// center (y=325, level with the hub/entry — "the middle of the right-hand
+// wall"), running all the way to the canvas edge. It's locked by default;
+// walking into the button opens it.
 "use strict";
 
 const MAZE = {

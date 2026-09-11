@@ -147,10 +147,15 @@ const Tiger = (() => {
   // whenever a level respawns the player after a catch, so a tiger already
   // used once can ambush again on a later visit (placement itself only
   // re-rolls on a true level restart, per the level's own maze-data.js).
+  // Also drops the score back out of its "intense" cue (see update()'s own
+  // wake-on-catch call) -- harmless no-op if the score was never swapped in
+  // the first place, e.g. a level that resets other state alongside a tiger
+  // that was never actually chasing.
   function reset(tiger) {
     tiger.x = tiger.homeX; tiger.y = tiger.homeY;
     tiger.chasing = false;
     tiger.caught = false;
+    if (typeof Music !== "undefined") Music.setIntense(false);
   }
 
   function update(tiger, dt, player, floors, playerR, playerMaxSpeed, playerMoved) {
@@ -176,6 +181,12 @@ const Tiger = (() => {
     if (dist < catchDist) {
       tiger.caught = true;
       playDeathCues();
+      // Every level's tiger death routes through here, so this is the one
+      // place that needs to know about the score at all -- swaps to the
+      // "fast" track (shared/music.js) the instant any tiger catches the
+      // player, in every level that uses this module. Dropped back to
+      // ambient in reset() above, once the level respawns the player.
+      if (typeof Music !== "undefined") Music.setIntense(true);
       return { caught: true };
     }
     return { caught: false };

@@ -40,20 +40,6 @@ function checkExits() {
   const room = currentRoom();
   for (const exit of room.exits) {
     if (crossedTrigger(state.player, exit.side, exit.trigger)) {
-      // The false-detour room's own torches never change -- but the
-      // instant the player actually backtracks out of it into the anchor
-      // room, the anchor's torches swap to a fresh reading pointing at
-      // the real path onward. Kept on the SAME inverted rule as every
-      // other room in this level (torches point away from the real path,
-      // not at it) -- an un-inverted reveal would break the "always walk
-      // opposite the light" habit the player has built up everywhere
-      // else, and about half the time that sent them straight back into
-      // the room they just left (reservedForwardSide's opposite landing
-      // on this room's own correctSide) -- an infinite two-room bounce.
-      if (room.isBacktrack && exit.toRoom === room.anchorId) {
-        const anchor = MAZE.rooms[room.anchorId];
-        anchor.torches = pointingTorches(anchor.hub, OPPOSITE[anchor.reservedForwardSide]);
-      }
       state.roomId = exit.toRoom;
       state.player.x = exit.toSpawn.x;
       state.player.y = exit.toSpawn.y;

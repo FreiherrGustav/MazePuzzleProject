@@ -18,7 +18,7 @@ const DEFLATE_RESET_AT = 1.7;
 
 const ELECTRIFY_DURATION = 0.45;
 const SECRET_WALL_BLOCK = { x: 546, y: 402, w: 28, h: 76 };
-const WALL_HITS_TO_UNLOCK = 3; // bump into the electrified wall this many times and it opens for good
+const BUTTON_FLASH_DURATION = 0.5;
 
 const FLOOR_LIT = "#2c3049";
 const TORCH_COLOR = { r: 255, g: 140, b: 60 };
@@ -58,23 +58,34 @@ const state = {
   deflateTimer: 0,
   deflated: false,
   confetti: [],
-  // wallHitCount is permanent once it reaches WALL_HITS_TO_UNLOCK (the
-  // wall never re-locks after that). wallWasBlocked tracks the PREVIOUS
-  // frame's contact state so a hit only counts on the rising edge of
-  // slamming into the wall, not once per frame spent pinned against it.
-  wallHitCount: 0,
-  wallWasBlocked: false,
+  // button1Found/button2Found are permanent (once true, stays true --
+  // this is what the wall disarm is gated on, so finding both never
+  // "wears off"). button1Inside/button2Inside track CURRENT overlap so a
+  // press only fires on the rising edge of walking onto a button, not
+  // every frame spent standing on one. totalPresses counts every such
+  // edge, including repeats of an already-found button -- the buttons can
+  // be pushed as many times as the player wants, and each push still
+  // toggles orb correctness.
+  button1Found: false,
+  button2Found: false,
+  button1Inside: false,
+  button2Inside: false,
+  totalPresses: 0,
   electrifyTimer: 0,
+  buttonFlashTimer: 0,
+  buttonFlashPos: null,
 };
 
-// Buttons do nothing in this level, so nothing ever drives the orb swap
-// level 4 had -- the lower orb (behind the wall) just stays correct the
-// whole way through, same as level 1/3's original assignment.
+// Correctness parity: 0 presses -> lower correct (the original level-1/3
+// assignment). 1 press -> upper correct. 2 -> back to lower. Every
+// subsequent press (from either button, found or not) keeps toggling it --
+// there's no cap, so the player can walk back and forth over a button to
+// flip correctness as many times as they like.
 function upperIsCorrect() {
-  return false;
+  return state.totalPresses % 2 === 1;
 }
 function wallDisarmed() {
-  return state.wallHitCount >= WALL_HITS_TO_UNLOCK;
+  return state.button1Found && state.button2Found;
 }
 
 // ============================================================================
@@ -134,9 +145,13 @@ function updateFakeVictory(dt) {
     state.confetti = [];
     state.tellDwell = 0;
     state.tellSoundPlayed = false;
-    state.wallHitCount = 0; // full reset -- three fresh hits needed again
-    state.wallWasBlocked = false;
+    state.button1Found = false; // full reset -- find both buttons again, wall re-locks
+    state.button2Found = false;
+    state.button1Inside = false;
+    state.button2Inside = false;
+    state.totalPresses = 0; // back to 0 presses, lower correct again
     state.electrifyTimer = 0;
+    state.buttonFlashTimer = 0;
     state.phase = "playing";
   }
 }
@@ -144,6 +159,14 @@ function updateFakeVictory(dt) {
 function triggerElectrify() {
   state.electrifyTimer = ELECTRIFY_DURATION;
   Engine.playElectrifyClip();
+}
+
+function triggerButton(which) {
+  state[which === 1 ? "button1Found" : "button2Found"] = true;
+  state.totalPresses += 1;
+  state.buttonFlashTimer = BUTTON_FLASH_DURATION;
+  state.buttonFlashPos = which === 1 ? MAZE.button1 : MAZE.button2;
+  SFX.buttonClick();
 }
 
 function triggerWin() {
@@ -176,26 +199,32 @@ function update(dt) {
   let desiredX = state.player.x + useVec.x * MAX_SPEED * dt;
   let desiredY = state.player.y + useVec.y * MAX_SPEED * dt;
 
-  let nowBlocked = false;
   if (!wallDisarmed()) {
     const blocked = pushOutOfBlock(desiredX, desiredY, PLAYER_R, SECRET_WALL_BLOCK);
     if (blocked.hit) {
-      nowBlocked = true;
       desiredX = blocked.x; desiredY = blocked.y;
       triggerElectrify();
     }
   }
-  // Count a hit on the rising edge of contact only -- walking into the
-  // wall and staying pinned against it for several frames is still just
-  // one hit; you have to actually back off and slam in again for a second.
-  if (nowBlocked && !state.wallWasBlocked) state.wallHitCount += 1;
-  state.wallWasBlocked = nowBlocked;
 
   const prevX = state.player.x, prevY = state.player.y;
   const resolved = Engine.resolveFloor(desiredX, desiredY, FLOOR_LIST, PLAYER_R);
   state.player.x = resolved.x; state.player.y = resolved.y;
   const traveled = Math.hypot(state.player.x - prevX, state.player.y - prevY);
   const speed = dt > 0 ? traveled / dt : 0;
+
+  // Edge-triggered on entry, not "only ever once" -- walking off and back
+  // onto a button (found or not) fires it again, every time.
+  const d1 = Math.hypot(state.player.x - MAZE.button1.x, state.player.y - MAZE.button1.y);
+  const nowInside1 = d1 < MAZE.button1.r;
+  if (nowInside1 && !state.button1Inside) triggerButton(1);
+  state.button1Inside = nowInside1;
+
+  const d2 = Math.hypot(state.player.x - MAZE.button2.x, state.player.y - MAZE.button2.y);
+  const nowInside2 = d2 < MAZE.button2.r;
+  if (nowInside2 && !state.button2Inside) triggerButton(2);
+  state.button2Inside = nowInside2;
+  if (state.buttonFlashTimer > 0) state.buttonFlashTimer = Math.max(0, state.buttonFlashTimer - dt);
 
   const distToWall = Math.hypot(state.player.x - wallCenter.x, state.player.y - wallCenter.y);
   if (distToWall < TELL_RANGE && speed < TELL_STATIONARY_SPEED) {
@@ -259,6 +288,9 @@ function drawSecretWall() {
 }
 
 function drawExits() {
+  // Whichever orb is currently correct gets the same blue-glow tell every
+  // other level's real exit uses -- it just moves between the two orbs
+  // live, in step with upperIsCorrect(), instead of being fixed to one.
   const upperCorrect = upperIsCorrect();
   Engine.drawOrb(ctx, MAZE.upperOrb, MAZE.upperOrb.r, upperCorrect
     ? { color: MAZE.correctTellColor, glow: true }
@@ -318,6 +350,20 @@ function drawElectrify() {
   ctx.restore();
 }
 
+function drawButtonFlash() {
+  if (state.buttonFlashTimer <= 0 || !state.buttonFlashPos) return;
+  const p = 1 - state.buttonFlashTimer / BUTTON_FLASH_DURATION;
+  const alpha = 1 - p;
+  const radius = 10 + p * 34;
+  ctx.save();
+  ctx.strokeStyle = `rgba(255,255,255,${alpha * 0.9})`;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(state.buttonFlashPos.x, state.buttonFlashPos.y, radius, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
 function render() {
   Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, state.player, FOG_RADIUS, () => {
     drawFloors();
@@ -325,6 +371,7 @@ function render() {
     drawSecretWall();
     drawExits();
     drawConfetti();
+    drawButtonFlash();
     drawPlayer();
     drawElectrify();
   });
