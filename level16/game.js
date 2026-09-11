@@ -280,6 +280,29 @@ function alphaHex(a) {
   return Math.round(Math.max(0, Math.min(1, a)) * 255).toString(16).padStart(2, "0");
 }
 
+// drawMist()'s puffs use additive ("lighter") blending so overlaps glow
+// instead of muddying -- but additive blending adds each puff's
+// contribution to a channel in proportion to that channel's OWN value, so
+// a color whose brightest channel already sits near 255 (magenta's R=233
+// and B=198; red's R=229; yellow's R=242 and G=217; blue's B is already
+// literally 255) only needs a couple of overlapping puffs before that
+// channel clips at full saturation while the color's one low channel
+// hasn't caught up yet -- the result reads as a washed-out pale pink/
+// white blob, not the intended hue (reported for the magenta room,
+// perceived as "red or pink" turning white; teal and yellow have the same
+// two-already-high-channels shape and would eventually show it too).
+// Scaling each color's puff alpha down by how close its brightest channel
+// already is to 255 keeps every color's ADDITIVE ceiling roughly equal,
+// instead of the naturally darker colors (brown, green) getting the
+// intended vividness while the naturally bright ones blow straight to
+// white.
+const MIST_INTENSITY_TARGET = 0.62; // the "brightest channel after scaling" every color is normalized toward
+function colorIntensityScale(hex) {
+  const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
+  const maxChannel = Math.max(r, g, b) / 255;
+  return Math.min(1, MIST_INTENSITY_TARGET / maxChannel);
+}
+
 // A revealed room's own colored mist -- several soft, slowly-drifting
 // smoke puffs (not one static gradient) tinted to `requiredColorIndex`'s
 // color, layered with "lighter" so overlaps glow instead of muddying.
@@ -292,6 +315,7 @@ function drawMist() {
     const timer = state.mistTimer[i];
     if (!timer || timer <= 0) return;
     const color = MAZE.colorPalette[room.requiredColorIndex].hex;
+    const intensity = colorIntensityScale(color);
     const f = room.floor;
     const cx = f.x + f.w / 2, cy = f.y + f.h / 2;
     const elapsed = MIST_FADE_SECONDS - timer;
@@ -309,8 +333,8 @@ function drawMist() {
       const px = cx + driftX + Math.cos(seed) * f.w * 0.12;
       const py = cy + driftY + Math.sin(seed) * f.h * 0.12;
       const grad = ctx.createRadialGradient(px, py, 0, px, py, radius);
-      grad.addColorStop(0, color + alphaHex(0.5 * fadeAlpha));
-      grad.addColorStop(0.6, color + alphaHex(0.22 * fadeAlpha));
+      grad.addColorStop(0, color + alphaHex(0.5 * fadeAlpha * intensity));
+      grad.addColorStop(0.6, color + alphaHex(0.22 * fadeAlpha * intensity));
       grad.addColorStop(1, color + "00");
       ctx.fillStyle = grad;
       ctx.beginPath();
