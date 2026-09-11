@@ -231,21 +231,6 @@ function drawOrbs() {
   drawGoalOrb(MAZE.orbDown, MAZE.orbDown.r);
 }
 
-function drawSconces() {
-  MAZE.sconces.forEach((s, i) => {
-    const lit = i < state.progress;
-    if (lit) {
-      const grad = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, 14);
-      grad.addColorStop(0, "rgba(255,205,120,0.7)");
-      grad.addColorStop(1, "rgba(255,205,120,0)");
-      ctx.fillStyle = grad;
-      ctx.beginPath(); ctx.arc(s.x, s.y, 14, 0, Math.PI * 2); ctx.fill();
-    }
-    ctx.fillStyle = lit ? "#ffd27a" : "#3a3c46";
-    ctx.beginPath(); ctx.arc(s.x, s.y, 4, 0, Math.PI * 2); ctx.fill();
-  });
-}
-
 function drawParticles() {
   for (const p of state.particles) {
     ctx.save();
@@ -283,7 +268,6 @@ function render() {
   Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, state.player, FOG_RADIUS, () => {
     drawFloors();
     drawDecor();
-    drawSconces();
     drawOrbs();
     drawParticles();
     drawPlayer();

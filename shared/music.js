@@ -60,6 +60,20 @@ const Music = (() => {
   const INTENSE_CROSSFADE_DUR = 0.4;
   const POLL_MS = 500;        // how often we check the active deck's remaining time -- <audio> has no lookahead callback, so this is a coarse poll, not a scheduler
 
+  // Win -> next-level continuity: if the ambient track playing at the
+  // moment of victory was still less than halfway through, the NEXT level
+  // shouldn't re-roll a fresh random track -- it should pick up that same
+  // track from where it left off, crossfading back in, so a level win
+  // reads as a brief interruption rather than the score restarting.
+  // sessionStorage (not localStorage -- this should never outlive the
+  // current play session/tab) carries the {trackIndex, position} across
+  // the full page navigation a "next level" actually is; one-shot, always
+  // cleared the instant it's read, so a later normal restart/reload never
+  // picks up stale data from an unrelated earlier win.
+  const RESUME_KEY = "sf_music_resume_v1";
+  const RESUME_ELIGIBLE_RATIO = 0.5;
+  const RESUME_CROSSFADE_DUR = 1.4; // matches FADE_IN_DUR's own "arriving at a level" weight, just picking back up mid-track instead of from the top
+
   // Ducking -- unchanged from before: levels with their own proximity audio
   // cues (a guiding hum, three tone voices, etc.) call duckForCue(0..1)
   // every frame to pull the score back, both quieter (down to
@@ -131,16 +145,43 @@ const Music = (() => {
 
   function otherDeck(id) { return id === "A" ? "B" : "A"; }
 
-  // Loads a fresh track into a deck and starts it from the top -- the only
-  // place currentTime ever gets reset to 0. Used for every ambient-rotation
-  // advance and every fresh setIntense(true).
+  // Loads a fresh track into a deck -- resets to the top by default (every
+  // ambient-rotation advance, every fresh setIntense(true)), or seeks to
+  // `opts.startAt` instead for the one case that isn't "the top": resuming
+  // a track a previous page's fadeOutAndStop() paused partway through (see
+  // RESUME_KEY). Setting currentTime immediately after a fresh `src`
+  // assignment doesn't reliably stick in every browser before metadata has
+  // loaded, so it's applied both immediately (works in most) and again on
+  // 'loadedmetadata' (the fallback, essentially free since it's a no-op if
+  // the first assignment already took).
   function loadTrack(deckId, track, opts) {
     opts = opts || {};
     const deck = decks[deckId];
     deck.audio.src = MUSIC_DIR + encodeURIComponent(track.file);
     deck.audio.loop = !!opts.loop;
-    deck.audio.currentTime = 0;
+    const startAt = opts.startAt || 0;
+    deck.audio.currentTime = startAt;
+    if (startAt > 0) {
+      deck.audio.addEventListener("loadedmetadata", () => { deck.audio.currentTime = startAt; }, { once: true });
+    }
     deck.audio.play().catch(() => {});
+  }
+
+  // Reads back whatever fadeOutAndStop() last saved (see there), consuming
+  // it immediately (removed from storage whether or not it turns out to be
+  // usable) so it can only ever apply to the very next start().
+  function consumeResumeInfo() {
+    try {
+      const raw = sessionStorage.getItem(RESUME_KEY);
+      sessionStorage.removeItem(RESUME_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!Number.isInteger(parsed.trackIndex) || parsed.trackIndex < 0 || parsed.trackIndex >= AMBIENT_TRACKS.length) return null;
+      if (typeof parsed.position !== "number" || !(parsed.position >= 0)) return null;
+      return parsed;
+    } catch (e) {
+      return null; // sessionStorage unavailable/corrupted -- start() just falls back to a normal random start
+    }
   }
 
   // Crossfades to whichever deck is passed in (already playing or just
@@ -184,9 +225,13 @@ const Music = (() => {
   }
 
   // A level calls this once, from the same user-gesture unlock that calls
-  // SFX.start() -- picks a random point in the ambient rotation (so a fresh
-  // page load doesn't always open on the same track) and starts playing
-  // through it from there, looping the whole rotation once it runs out.
+  // SFX.start(). Normally picks a random point in the ambient rotation (so
+  // a fresh page load doesn't always open on the same track) and starts
+  // playing through it from there. But if the PREVIOUS level's own
+  // fadeOutAndStop() left a resume record (won while under
+  // RESUME_ELIGIBLE_RATIO through its track), that same track picks back
+  // up from that position instead, crossfading in over RESUME_CROSSFADE_DUR
+  // rather than starting at full volume -- see RESUME_KEY above.
   function start() {
     if (started) return;
     if (AMBIENT_TRACKS.length === 0) return;
@@ -194,12 +239,21 @@ const Music = (() => {
     ensureContext();
     if (ctx.state === "suspended") ctx.resume();
 
-    rotationIdx = Math.floor(Math.random() * AMBIENT_TRACKS.length);
+    const resume = consumeResumeInfo();
     mode = "ambient";
     activeDeckId = "A";
-    decks.A.gain.gain.value = 1;
-    decks.B.gain.gain.value = 0;
-    loadTrack("A", AMBIENT_TRACKS[rotationIdx]);
+    if (resume) {
+      rotationIdx = resume.trackIndex;
+      decks.A.gain.gain.value = 0;
+      decks.B.gain.gain.value = 0;
+      loadTrack("A", AMBIENT_TRACKS[rotationIdx], { startAt: resume.position });
+      crossfadeTo("A", RESUME_CROSSFADE_DUR);
+    } else {
+      rotationIdx = Math.floor(Math.random() * AMBIENT_TRACKS.length);
+      decks.A.gain.gain.value = 1;
+      decks.B.gain.gain.value = 0;
+      loadTrack("A", AMBIENT_TRACKS[rotationIdx]);
+    }
 
     stopped = false;
     masterGain.gain.cancelScheduledValues(ctx.currentTime);
@@ -210,12 +264,28 @@ const Music = (() => {
   }
 
   // Called the instant a level is won -- fades the score to silence over
-  // FADE_OUT_DUR rather than cutting it off, then pauses both decks. The
-  // next level's own start() begins a fresh rotation from a fresh random point.
+  // FADE_OUT_DUR rather than cutting it off, then pauses both decks
+  // (preserving position, same as the intense-track handoff already
+  // relies on). Before fading, if the ambient track was still under
+  // RESUME_ELIGIBLE_RATIO through, records where it was so the next
+  // level's own start() can pick it back up instead of re-rolling; a track
+  // already past the midpoint just lets the next level start fresh, same
+  // as before this existed.
   function fadeOutAndStop() {
     if (stopped || !ctx) return;
     stopped = true;
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+
+    try {
+      const audio = mode === "ambient" && activeDeckId ? decks[activeDeckId].audio : null;
+      const ratio = audio && audio.duration ? audio.currentTime / audio.duration : NaN;
+      if (audio && !isNaN(ratio) && ratio < RESUME_ELIGIBLE_RATIO) {
+        sessionStorage.setItem(RESUME_KEY, JSON.stringify({ trackIndex: rotationIdx, position: audio.currentTime }));
+      } else {
+        sessionStorage.removeItem(RESUME_KEY);
+      }
+    } catch (e) { /* sessionStorage unavailable -- next level just starts fresh, same as before this existed */ }
+
     const now = ctx.currentTime;
     masterGain.gain.cancelScheduledValues(now);
     masterGain.gain.setValueAtTime(masterGain.gain.value, now);

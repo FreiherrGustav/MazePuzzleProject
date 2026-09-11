@@ -912,11 +912,50 @@ const Engine = (() => {
     return n >= LAST_LEVEL ? "../levels.html" : `../level${n + 1}/index.html`;
   }
 
+  // Lets the victory clip (see the polish pass's fireWinBeat(), which
+  // stashes it on Engine._victoryAudio) go out on its own terms instead of
+  // being cut off mid-note by the page navigating away underneath it. If
+  // there's meaningfully more than NEXT_ACTION_FADE_MS left, gives it a
+  // quick courtesy fade-out first; otherwise just waits for it to finish
+  // naturally (capped by a safety timeout in case 'ended' never fires --
+  // a stalled load, an autoplay block, whatever). If the clip isn't
+  // playing at all (polish pass disabled, already finished, never
+  // started), `action` runs immediately -- this never adds a delay that
+  // wasn't already implied by real audio still playing.
+  const NEXT_ACTION_FADE_MS = 900;
+  function afterVictoryClip(action) {
+    const clip = Engine._victoryAudio;
+    if (!clip || clip.paused || clip.ended) { action(); return; }
+    const remaining = (clip.duration || 0) - clip.currentTime;
+    if (isFinite(remaining) && remaining * 1000 > NEXT_ACTION_FADE_MS) {
+      const startVol = clip.volume;
+      const t0 = performance.now();
+      (function fadeOut() {
+        const t = Math.min(1, (performance.now() - t0) / NEXT_ACTION_FADE_MS);
+        clip.volume = startVol * (1 - t);
+        if (t < 1) requestAnimationFrame(fadeOut); else action();
+      })();
+    } else {
+      let done = false;
+      const finish = () => { if (!done) { done = true; action(); } };
+      clip.addEventListener("ended", finish, { once: true });
+      setTimeout(finish, Math.max(0, remaining * 1000) + 150);
+    }
+  }
+
   function wireWinButtons() {
     const restartBtn = document.getElementById("restartBtn");
-    if (restartBtn) restartBtn.addEventListener("click", () => location.reload());
+    if (restartBtn) restartBtn.addEventListener("click", () => {
+      if (restartBtn.disabled) return;
+      restartBtn.disabled = true;
+      afterVictoryClip(() => location.reload());
+    });
     const nextBtn = document.getElementById("nextLevelBtn");
-    if (nextBtn) nextBtn.addEventListener("click", () => { location.href = nextLevelHref(); });
+    if (nextBtn) nextBtn.addEventListener("click", () => {
+      if (nextBtn.disabled) return;
+      nextBtn.disabled = true;
+      afterVictoryClip(() => { location.href = nextLevelHref(); });
+    });
   }
 
   return {
@@ -1113,9 +1152,26 @@ const Engine = (() => {
         canvas.classList.add("polish-winbeat");
         setTimeout(() => canvas.classList.remove("polish-winbeat"), 600);
 
+        // Fades in rather than popping straight to 0.6 -- a light dovetail
+        // against the level score's own fade-out (Music.fadeOutAndStop(),
+        // called by the level's own triggerWin() around the same moment),
+        // so the handoff reads as one gentle crossfade instead of one side
+        // holding steady while only the other moves. Exposed on Engine so
+        // wireWinButtons()'s "Next Level" handler (below) can let this
+        // clip fade out on its own terms too, instead of the page
+        // navigating out from under it mid-note.
+        const VICTORY_FADE_IN_MS = 400;
+        const VICTORY_VOLUME = 0.6;
         const victory = new Audio(victoryClipPath);
-        victory.volume = 0.6;
+        victory.volume = 0;
         victory.play().catch(() => {});
+        const fadeInStart = performance.now();
+        (function rampIn() {
+          const t = Math.min(1, (performance.now() - fadeInStart) / VICTORY_FADE_IN_MS);
+          victory.volume = VICTORY_VOLUME * t;
+          if (t < 1) requestAnimationFrame(rampIn);
+        })();
+        Engine._victoryAudio = victory;
       }
       const observer = new MutationObserver(() => {
         if (!winPanel.classList.contains("hidden")) fireWinBeat();

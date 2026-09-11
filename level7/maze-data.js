@@ -37,15 +37,6 @@ const MAZE = {
     downHoriz: { x: 305, y: 425, w: 495, h: 85 },  // mirrors upHoriz exactly
   },
 
-  // Diegetic progress markers (not a numeric HUD) — small sconces near the
-  // start position that light up as cumulative low-pitch successes
-  // accumulate. Placed where the player already stands after every reset.
-  sconces: [
-    { x: 150, y: 305 },
-    { x: 190, y: 305 },
-    { x: 230, y: 305 },
-  ],
-
   // The two goal orbs. Deliberately named neutrally (up/down, not
   // "fake"/"real") — there is no fixed identity here, only whichever
   // pitch got randomly assigned to each on the current attempt.
