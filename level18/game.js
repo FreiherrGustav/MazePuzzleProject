@@ -53,6 +53,8 @@ const state = {
   unlocked: false,
   roomEntryCount: 0, // every enterRoom() call this attempt, correct or not
   minotaurRoomIdx: null, // whichever room is entered 3RD each attempt (see enterRoom()) -- guarantees the encounter every playthrough, never the very first room
+  minotaurRevealTriggered: false, // one-way latch -- see updateMinotaurReveal()
+  minotaurRevealTimer: 0,
 
   phase: "playing", // playing -> falling -> playing (reroll) | playing -> eaten -> playing (reroll) | playing -> won
   player: { x: MAZE.start.x, y: MAZE.start.y },
@@ -75,6 +77,8 @@ function resetToStart() {
   state.unlocked = false;
   state.roomEntryCount = 0;
   state.minotaurRoomIdx = null;
+  state.minotaurRevealTriggered = false;
+  state.minotaurRevealTimer = 0;
   state.phase = "playing";
   state.player.x = MAZE.start.x;
   state.player.y = MAZE.start.y;
@@ -156,6 +160,8 @@ function enterRoom(i) {
   state.player.x = room.spawn.x;
   state.player.y = room.spawn.y;
   state.tigerWakeTimer = 0;
+  state.minotaurRevealTriggered = false; // fresh reveal state every visit
+  state.minotaurRevealTimer = 0;
 
   // Whichever room is entered 3RD this attempt (correct or not -- this
   // counts every entry, not just correct ones) hosts the Minotaur --
@@ -326,6 +332,7 @@ function update(dt) {
     checkRoomHazards(dt, floors, playerMoved);
     if (state.phase !== "playing") return;
     checkRoomExit();
+    updateMinotaurReveal(dt);
     if (minotaurGlimpse && state.currentRoomIdx === state.minotaurRoomIdx) {
       Minotaur.update(minotaurGlimpse, dt, [currentRoom().minotaurPatrol.floor]);
     }
@@ -392,12 +399,18 @@ function drawSconces() {
 
 // The Minotaur room's own floor, same FLOOR_LIT color as every other room
 // in this level -- so whatever's visible of it across the gap reads as
-// "the side of an actual room," not a lit patch of empty void.
+// "the side of an actual room," not a lit patch of empty void. A real
+// wall stroke around it too, so whichever edges do end up on-screen (the
+// near one, facing the gap, always does) read as an actual bounded room
+// rather than a featureless colored plane running off into the distance.
 function drawMinotaurRoomFloor() {
   if (state.currentRoomIdx !== state.minotaurRoomIdx) return;
   const floor = currentRoom().minotaurPatrol.floor;
   ctx.fillStyle = FLOOR_LIT;
   ctx.fillRect(floor.x, floor.y, floor.w, floor.h);
+  ctx.strokeStyle = "#454a6b";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(floor.x, floor.y, floor.w, floor.h);
 }
 
 function drawMinotaurVignette() {
@@ -406,22 +419,26 @@ function drawMinotaurVignette() {
 }
 let minotaurGlimpse = null;
 
-// Once the player nears this room's own center, the fog radius grows to
-// swallow the whole canvas -- "the fog fades away," revealing whatever of
-// the (genuinely oversized) Minotaur room sits on-screen across the gap,
-// him included even out toward the edges. Only active in the room
-// game.js designated as this attempt's Minotaur room; every other room
-// keeps the plain fixed FOG_RADIUS.
-const MINOTAUR_REVEAL_FULL_DIST = 20;
-const MINOTAUR_REVEAL_START_DIST = 100;
-const MINOTAUR_REVEAL_RADIUS = 1600; // comfortably covers the whole 900x650 canvas from any point on it
-function currentFogRadius() {
-  if (state.location !== "room" || state.currentRoomIdx !== state.minotaurRoomIdx) return FOG_RADIUS;
-  const d = Math.hypot(state.player.x - 450, state.player.y - 325);
-  if (d <= MINOTAUR_REVEAL_FULL_DIST) return MINOTAUR_REVEAL_RADIUS;
-  if (d >= MINOTAUR_REVEAL_START_DIST) return FOG_RADIUS;
-  const t = 1 - (d - MINOTAUR_REVEAL_FULL_DIST) / (MINOTAUR_REVEAL_START_DIST - MINOTAUR_REVEAL_FULL_DIST);
-  return FOG_RADIUS + t * (MINOTAUR_REVEAL_RADIUS - FOG_RADIUS);
+// The reveal is a one-way latch, not a live function of the player's
+// current distance: once triggered (getting near this room's own
+// center), a timer starts and only ever counts up, fading the rest of
+// the room in over MINOTAUR_REVEAL_FADE_SEC regardless of whatever the
+// player does afterward -- walking back toward the entrance does NOT
+// undo it. Reset fresh on every new room entry (see enterRoom()).
+const MINOTAUR_REVEAL_TRIGGER_DIST = 60;
+const MINOTAUR_REVEAL_FADE_SEC = 4.5; // slow, deliberate -- not an instant snap
+function updateMinotaurReveal(dt) {
+  if (state.currentRoomIdx !== state.minotaurRoomIdx) return;
+  if (!state.minotaurRevealTriggered) {
+    const d = Math.hypot(state.player.x - 450, state.player.y - 325);
+    if (d <= MINOTAUR_REVEAL_TRIGGER_DIST) state.minotaurRevealTriggered = true;
+    else return;
+  }
+  state.minotaurRevealTimer = Math.min(MINOTAUR_REVEAL_FADE_SEC, state.minotaurRevealTimer + dt);
+}
+function minotaurRevealProgress() {
+  if (state.currentRoomIdx !== state.minotaurRoomIdx || !state.minotaurRevealTriggered) return 0;
+  return state.minotaurRevealTimer / MINOTAUR_REVEAL_FADE_SEC;
 }
 
 function drawTiger() {
@@ -497,8 +514,31 @@ function render() {
     drawEscapeScene();
     return;
   }
-  const fogRadius = state.location === "room" ? currentFogRadius() : FOG_RADIUS;
-  Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, state.player, fogRadius, () => {
+  const reveal = state.location === "room" ? minotaurRevealProgress() : 0;
+  if (reveal > 0) {
+    // Two passes, not a growing hard-edged circle: a dim background pass
+    // covering the whole canvas at the current reveal's own alpha (the
+    // "transparency effect... gradually coming up"), then the ordinary
+    // small fog circle drawn on top at full opacity, so what's right
+    // around the player always stays crisp while the rest of the room
+    // (Minotaur included, wherever he's currently patrolling) softly
+    // materializes behind it over MINOTAUR_REVEAL_FADE_SEC.
+    ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    ctx.save();
+    ctx.globalAlpha = reveal;
+    drawRoomScene();
+    ctx.restore();
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(state.player.x, state.player.y, FOG_RADIUS, 0, Math.PI * 2);
+    ctx.clip();
+    drawRoomScene();
+    ctx.restore();
+    return;
+  }
+  Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, state.player, FOG_RADIUS, () => {
     if (state.location === "hub") drawHubScene();
     else drawRoomScene();
   });
