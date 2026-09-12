@@ -304,15 +304,17 @@ function buildMaze() {
   connect("detour1", "S", "detour2", "N");
   makeRoom("detour3", makeHub(MAIN_HUB_SIZE));
   connect("detour2", "E", "detour3", "W");
-  // detour4 is a plain N<->S pass-through (enter N from detour3, exit S
-  // into room6's own now-freed N side) -- same shape as any other "mid"
-  // buffer room in the main chain, not a bent/non-opposite corner. This
-  // replaced an earlier design where detour4 exited W into room6's S side
-  // (the one non-opposite pairing in this whole maze) with a hand-bent L
-  // corridor to sell the turn visually; that read as spatially confusing
-  // in practice (the bend implied one direction, the actual entrance was
-  // on a different wall), so room6's own beam exit was mirrored to S
-  // instead (see room6 above), freeing its N side for a clean pairing here.
+  // detour4 is a genuine single N<->S corridor room -- enter N from
+  // detour3, exit S directly into room6 (the room on the other side of
+  // the electrified wall), no E/W exits at all, not even dead ends. Same
+  // shape as any other "mid" buffer room in the main chain (mid2..mid6),
+  // not a bent/non-opposite corner. This replaced an earlier design where
+  // detour4 exited W into room6's S side (the one non-opposite pairing in
+  // this whole maze) with a hand-bent L corridor to sell the turn
+  // visually; that read as spatially confusing in practice (the bend
+  // implied one direction, the actual entrance was on a different wall),
+  // so room6's own beam exit was mirrored to S instead (see room6 above),
+  // freeing its N side for a clean pairing here.
   makeRoom("detour4", makeHub(MAIN_HUB_SIZE));
   connect("detour3", "S", "detour4", "N");
   connect("detour4", "S", "room6", "N");
@@ -320,7 +322,8 @@ function buildMaze() {
   fillRemainingWithDeadEnds("detour1", 0.5); // fills N, W (S is the way on)
   fillRemainingWithDeadEnds("detour2", 0.5); // fills S, W (E is the way on)
   fillRemainingWithDeadEnds("detour3", 0.5); // fills N, E (S is the way on)
-  fillRemainingWithDeadEnds("detour4", 0.5); // fills W, E (N/S are the way through)
+  // detour4 deliberately gets no fillRemainingWithDeadEnds call -- N/S are
+  // its only two sides, period, same as mid2..mid6's own plain corridors.
 
   // --- receiverRoom: destination, not a junction -- north sealed until solved
   makeRoom("receiverRoom", makeHub(MAIN_HUB_SIZE));
