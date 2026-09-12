@@ -189,7 +189,11 @@ function triggerWin() {
 function openVault() {
   if (state.vaultOpen) return;
   state.vaultOpen = true;
-  MAZE.connectRooms("receiverRoom", "N", "escapeRoom", "S");
+  // S/N, not N/S -- the tail of the maze from room6 on was mirrored N<->S
+  // (see maze-data.js's own comment on room6) so the detour into it could
+  // stay a plain opposite pair instead of a bent corner; receiverRoom's
+  // own exit here follows the same mirror.
+  MAZE.connectRooms("receiverRoom", "S", "escapeRoom", "N");
   SFX.reveal();
 }
 

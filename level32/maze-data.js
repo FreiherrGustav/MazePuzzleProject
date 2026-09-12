@@ -167,63 +167,6 @@ function buildMaze() {
     return { exitA, exitB };
   }
 
-  // Bends one branch corridor into a genuine L instead of connect()'s usual
-  // straight rect -- a near leg keeps running in `side`'s own direction
-  // close to the hub, then a far leg actually turns 90 degrees and runs
-  // toward `bendTo`, so the corridor visually curves toward whatever
-  // cardinal direction the connected room's own entrance needs, instead of
-  // a straight shot that pops the player out of a wall facing an unrelated
-  // direction. Only meant for a connect() whose two sides AREN'T already
-  // opposites (an ordinary N<->S or E<->W pair never needs this) -- the
-  // exit trigger itself is untouched (still whatever single-axis threshold
-  // connect() already set up on `side`), the far leg is just positioned so
-  // that threshold is still comfortably inside it. `roomId`/`side` is the
-  // corridor being bent; `farRoomId`/`farSide` is the OTHER room on this
-  // same connect(), whose own toSpawn (arrival point into `roomId`) needs
-  // to be dragged along into the new far leg too, or a player would arrive
-  // standing in what's now empty space.
-  // Where `side`'s own straight branch would be after `dist` (not
-  // necessarily the room's full branchLength) -- same shape as
-  // corridorFarPoint, just at an arbitrary distance so the turn can happen
-  // short of the canvas edge.
-  function pointAlong(side, hub, dist) {
-    if (side === "N") return { x: 450, y: hub.y - dist };
-    if (side === "S") return { x: 450, y: hub.y + hub.h + dist };
-    if (side === "E") return { x: hub.x + hub.w + dist, y: 325 };
-    return { x: hub.x - dist, y: 325 }; // W
-  }
-  function bendBranch(roomId, side, bendTo, farRoomId, farSide, bendDepth) {
-    const room = rooms[roomId];
-    const hub = room.hub;
-    const half = CORR_W / 2;
-    // Turn exactly where the exit trigger already fires (40px shy of the
-    // room's true full-length branch edge, same margin triggerFor always
-    // uses) -- so the near leg alone still reaches the threshold connect()
-    // already set on `side`, and the far leg (which turns away from that
-    // axis) straddles it too, rather than the trigger sitting somewhere
-    // the bent corridor can no longer actually reach.
-    const turnDist = branchLength(side, hub) - 40;
-    const near = branchRect(side, turnDist, hub);
-    const turnPoint = pointAlong(side, hub, turnDist);
-    let far;
-    if (bendTo === "N") far = { x: turnPoint.x - half, y: turnPoint.y - bendDepth, w: CORR_W, h: bendDepth + OVERLAP };
-    else if (bendTo === "S") far = { x: turnPoint.x - half, y: turnPoint.y - OVERLAP, w: CORR_W, h: bendDepth + OVERLAP };
-    else if (bendTo === "E") far = { x: turnPoint.x - OVERLAP, y: turnPoint.y - half, w: bendDepth + OVERLAP, h: CORR_W };
-    else far = { x: turnPoint.x - bendDepth, y: turnPoint.y - half, w: bendDepth + OVERLAP, h: CORR_W }; // W
-
-    room.floors["b_" + side] = near;
-    room.floors["b_" + side + "_bend"] = far;
-
-    // The far room's own exit back into this one has to spawn the player
-    // just past the bend (in the near leg, heading toward the hub), not
-    // the old straight corridor's now-gone midpoint -- spawnFor's usual
-    // "65px back from the far point" convention, just anchored to the new
-    // shorter turnDist instead of the room's full branchLength.
-    const newSpawn = spawnFor(side, hub, turnDist);
-    const farExit = rooms[farRoomId].exits.find((e) => e.side === farSide && e.toRoom === roomId);
-    if (farExit) farExit.toSpawn = newSpawn;
-  }
-
   // A plain wrong turn -- optionally trapped. Never reconnects to an
   // existing room, so it can never be part of any shortcut.
   function addDeadEnd(fromRoomId, side, trapChance) {
@@ -302,23 +245,32 @@ function buildMaze() {
   // WALL_BLOCK_MID5/WALL_BLOCK_ROOM6 below) -- the beam itself still uses
   // this exit exactly as before (prism D's correctState is unchanged), the
   // wall only ever blocks the PLAYER'S own physical movement, checked
-  // manually in game.js the same way level2's own secret wall is. S used
-  // to be a plain dead end; it's now the far end of a real detour (see
-  // "the long way to room6" below), the only way a player can physically
-  // reach this room once the wall goes up.
+  // manually in game.js the same way level2's own secret wall is. Entry
+  // direction (E, from mid5) is unchanged; the correct exit is now S, not
+  // N -- freeing up room6's own N side for "the long way to room6" below
+  // (a real detour, the only way a player can physically reach this room
+  // once the wall goes up) as a clean, ordinary N<->S pairing instead of
+  // the bent, non-opposite N/W pairing this used before -- that bend read
+  // as spatially confusing in practice (the corridor visually curved one
+  // way while the actual entrance was on a different wall), so the whole
+  // tail of the maze from here on is mirrored N<->S instead (see mid6/
+  // room7 below) so every connection stays a plain opposite pair.
   makeRoom("room6", makeHub(MAIN_HUB_SIZE));
   connect("mid5", "E", "room6", "W");
-  rooms.room6.beamObject = { type: "prism", id: "E", correctState: stepsFor("E", "N") };
+  rooms.room6.beamObject = { type: "prism", id: "E", correctState: stepsFor("E", "S") };
   makeDecoyPrism("room6", "E", false);
 
   makeRoom("mid6", makeHub(MAIN_HUB_SIZE));
-  connect("room6", "N", "mid6", "S");
+  connect("room6", "S", "mid6", "N");
 
   // --- room7: prism F (chain link 6, the last one) --------------------------
+  // Entered from mid6 via N now (mirrored, see room6 above) instead of S --
+  // entry direction is S, not N, so correctState is recomputed accordingly.
+  // The E exit to receiverRoom is untouched.
   makeRoom("room7", makeHub(MAIN_HUB_SIZE));
-  connect("mid6", "N", "room7", "S");
-  rooms.room7.beamObject = { type: "prism", id: "F", correctState: stepsFor("N", "E") };
-  addDeadEnd("room7", "N", 0.7);
+  connect("mid6", "S", "room7", "N");
+  rooms.room7.beamObject = { type: "prism", id: "F", correctState: stepsFor("S", "E") };
+  addDeadEnd("room7", "S", 0.7);
   addDeadEnd("room7", "W", 0);
 
   // --- the long way to room6 ------------------------------------------------
@@ -352,24 +304,23 @@ function buildMaze() {
   connect("detour1", "S", "detour2", "N");
   makeRoom("detour3", makeHub(MAIN_HUB_SIZE));
   connect("detour2", "E", "detour3", "W");
+  // detour4 is a plain N<->S pass-through (enter N from detour3, exit S
+  // into room6's own now-freed N side) -- same shape as any other "mid"
+  // buffer room in the main chain, not a bent/non-opposite corner. This
+  // replaced an earlier design where detour4 exited W into room6's S side
+  // (the one non-opposite pairing in this whole maze) with a hand-bent L
+  // corridor to sell the turn visually; that read as spatially confusing
+  // in practice (the bend implied one direction, the actual entrance was
+  // on a different wall), so room6's own beam exit was mirrored to S
+  // instead (see room6 above), freeing its N side for a clean pairing here.
   makeRoom("detour4", makeHub(MAIN_HUB_SIZE));
   connect("detour3", "S", "detour4", "N");
-  connect("detour4", "W", "room6", "S");
-  // detour4's W exit and room6's S entrance are the one place in this
-  // level a connect() pairs non-opposite sides (every other connect() here
-  // is a plain N<->S or E<->W pair) -- a straight shot between them would
-  // read as a flat-out teleport (exit the bottom of a room, pop out the
-  // side of another). Bend each room's own corridor into a genuine L
-  // instead, curving toward the direction the OTHER room's entrance
-  // actually needs, so it reads as "this passage doglegs" rather than a
-  // spatial glitch.
-  bendBranch("detour4", "W", "S", "room6", "S", 140);
-  bendBranch("room6", "S", "W", "detour4", "W", 140);
+  connect("detour4", "S", "room6", "N");
 
   fillRemainingWithDeadEnds("detour1", 0.5); // fills N, W (S is the way on)
   fillRemainingWithDeadEnds("detour2", 0.5); // fills S, W (E is the way on)
   fillRemainingWithDeadEnds("detour3", 0.5); // fills N, E (S is the way on)
-  fillRemainingWithDeadEnds("detour4", 0.5); // fills S, E (W is the way on)
+  fillRemainingWithDeadEnds("detour4", 0.5); // fills W, E (N/S are the way through)
 
   // --- receiverRoom: destination, not a junction -- north sealed until solved
   makeRoom("receiverRoom", makeHub(MAIN_HUB_SIZE));
