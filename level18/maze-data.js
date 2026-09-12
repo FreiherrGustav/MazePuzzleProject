@@ -148,7 +148,13 @@ function wallCenter(side, hub) {
 }
 
 const ROOM_ENTRANCE_DEPTH = 110;
-const MINOTAUR_PATROL_SIZE = 130; // the unreachable patrol room's own floor, same footprint as a destination room's hub
+// The unreachable Minotaur room, glimpsed across a real gap -- genuinely
+// large (bigger than the canvas in the direction it recedes and the
+// direction it spans), so he has room to patrol not just what's visible
+// through the gap but plenty of genuinely off-screen space too.
+const MINOTAUR_GAP = CORR_W; // "the size of a normal corridor" between the two rooms -- an honest void, not a bent/hidden connector
+const MINOTAUR_ROOM_DEPTH = 420; // deep enough that its far edge sits well past the canvas edge in the direction it recedes
+const MINOTAUR_ROOM_SPAN = 1400; // wide enough that both its side edges sit off-canvas too
 
 // Rolls this room's trap (same trio/weighting every dead end in this
 // project already uses) and its sconce pattern -- which of its 3
@@ -184,39 +190,50 @@ function buildDestinationRoom(door, index) {
     sconces: sconceWalls.map((side) => ({ side, pos: wallCenter(side, hub), lit: side !== missingWall })),
     missingWall,
     trapType: rollTrap(0.6),
-    // A genuine little room just past the far wall -- real floor bounds
-    // (MINOTAUR_PATROL_SIZE square) and 2 waypoints so Minotaur.update()'s
-    // own default "patrol" mode walks him back and forth inside it exactly
-    // like levels 25-27's own Minotaur, not a static prop. No corridor
-    // bridges the gap between this room's own floor and the patrol
-    // room's, so it's visible (once close enough to see through the fog)
-    // but never reachable -- a teaser, not a real destination. Every room
-    // gets one computed (cheap), but only the room game.js designates
-    // state.minotaurRoomIdx for (see enterRoom() -- always the 3rd room
-    // entered each attempt, regardless of which one that turns out to be)
-    // actually spawns/draws him there.
+    // A genuinely large room glimpsed across a real gap (MINOTAUR_GAP, one
+    // corridor-width of nothing -- not a bent/hidden connector) past the
+    // far wall -- floored the same FLOOR_LIT color as every other room in
+    // this level (see game.js's drawMinotaurRoomFloor()), so what's
+    // visible of it reads as "the side of an actual room," not a lit
+    // patch of void. Far bigger than the canvas in both the direction it
+    // recedes and the direction it spans, so Minotaur.update()'s own
+    // default "patrol" mode (4 waypoints scattered across the whole
+    // floor, some comfortably off-canvas) can walk him back and forth
+    // through genuinely off-screen space, exactly like levels 25-27's own
+    // Minotaur, not a static prop confined to whatever's on screen. No
+    // floor bridges the gap, so it's never reachable -- a teaser, not a
+    // real destination. Every room gets one computed (cheap), but only
+    // the room game.js designates state.minotaurRoomIdx for (see
+    // enterRoom() -- always the 3rd room entered each attempt, regardless
+    // of which one that turns out to be) actually spawns/draws him there,
+    // and only that room lets its own fog radius grow near its center
+    // (see game.js's currentFogRadius()) so the far side of the gap and
+    // whatever of this room is on-canvas actually becomes visible.
     minotaurPatrol: (() => {
       const c = wallCenter(farCompass, hub);
-      const pushDist = 90;
-      const center = farCompass === "N" ? { x: c.x, y: c.y - pushDist }
-        : farCompass === "S" ? { x: c.x, y: c.y + pushDist }
-        : farCompass === "E" ? { x: c.x + pushDist, y: c.y }
-        : { x: c.x - pushDist, y: c.y }; // W
-      const half = MINOTAUR_PATROL_SIZE / 2;
-      const floor = { x: center.x - half, y: center.y - half, w: MINOTAUR_PATROL_SIZE, h: MINOTAUR_PATROL_SIZE };
-      // Waypoints along whichever axis is perpendicular to the approach
-      // direction, so the walk reads as pacing side-to-side when glimpsed
-      // through the far wall, not walking straight at/away from the viewer.
-      // Inset well past MINOTAUR_R (his own collision radius, 30) from the
-      // floor's edge -- Engine.resolveFloor keeps his CENTER at least his
-      // own radius away from any wall, so a waypoint placed any closer
-      // than that is a target he can visibly approach but never actually
-      // reach, leaving him permanently stuck a few px short forever.
       const horizontal = farCompass === "N" || farCompass === "S";
-      const inset = 40;
-      const waypoints = horizontal
-        ? [{ x: center.x - half + inset, y: center.y }, { x: center.x + half - inset, y: center.y }]
-        : [{ x: center.x, y: center.y - half + inset }, { x: center.x, y: center.y + half - inset }];
+      let floor;
+      if (farCompass === "N") floor = { x: c.x - MINOTAUR_ROOM_SPAN / 2, y: c.y - MINOTAUR_GAP - MINOTAUR_ROOM_DEPTH, w: MINOTAUR_ROOM_SPAN, h: MINOTAUR_ROOM_DEPTH };
+      else if (farCompass === "S") floor = { x: c.x - MINOTAUR_ROOM_SPAN / 2, y: c.y + MINOTAUR_GAP, w: MINOTAUR_ROOM_SPAN, h: MINOTAUR_ROOM_DEPTH };
+      else if (farCompass === "E") floor = { x: c.x + MINOTAUR_GAP, y: c.y - MINOTAUR_ROOM_SPAN / 2, w: MINOTAUR_ROOM_DEPTH, h: MINOTAUR_ROOM_SPAN };
+      else floor = { x: c.x - MINOTAUR_GAP - MINOTAUR_ROOM_DEPTH, y: c.y - MINOTAUR_ROOM_SPAN / 2, w: MINOTAUR_ROOM_DEPTH, h: MINOTAUR_ROOM_SPAN }; // W
+
+      // 4 waypoints spread across the whole floor -- rolled fresh per
+      // attempt like everything else here, so the patrol route (and
+      // whether he happens to wander somewhere visible near the gap, or
+      // off into the off-canvas portion) varies each time. Inset well
+      // past his own 30px collision radius from every wall, same reason
+      // the original 2-waypoint version needed the same margin: a
+      // waypoint placed any closer is a target Engine.resolveFloor never
+      // actually lets him reach, and he sticks a few px short forever.
+      const inset = 60;
+      const waypoints = [];
+      for (let i = 0; i < 4; i++) {
+        waypoints.push({
+          x: floor.x + inset + Math.random() * Math.max(0, floor.w - inset * 2),
+          y: floor.y + inset + Math.random() * Math.max(0, floor.h - inset * 2),
+        });
+      }
       return { floor, waypoints };
     })(),
   };

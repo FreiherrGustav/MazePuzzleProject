@@ -390,11 +390,39 @@ function drawSconces() {
   Engine.drawTorches(ctx, litPositions, { color: TORCH_COLOR });
 }
 
+// The Minotaur room's own floor, same FLOOR_LIT color as every other room
+// in this level -- so whatever's visible of it across the gap reads as
+// "the side of an actual room," not a lit patch of empty void.
+function drawMinotaurRoomFloor() {
+  if (state.currentRoomIdx !== state.minotaurRoomIdx) return;
+  const floor = currentRoom().minotaurPatrol.floor;
+  ctx.fillStyle = FLOOR_LIT;
+  ctx.fillRect(floor.x, floor.y, floor.w, floor.h);
+}
+
 function drawMinotaurVignette() {
   if (!minotaurGlimpse || state.currentRoomIdx !== state.minotaurRoomIdx) return;
   Minotaur.draw(ctx, minotaurGlimpse);
 }
 let minotaurGlimpse = null;
+
+// Once the player nears this room's own center, the fog radius grows to
+// swallow the whole canvas -- "the fog fades away," revealing whatever of
+// the (genuinely oversized) Minotaur room sits on-screen across the gap,
+// him included even out toward the edges. Only active in the room
+// game.js designated as this attempt's Minotaur room; every other room
+// keeps the plain fixed FOG_RADIUS.
+const MINOTAUR_REVEAL_FULL_DIST = 20;
+const MINOTAUR_REVEAL_START_DIST = 100;
+const MINOTAUR_REVEAL_RADIUS = 1600; // comfortably covers the whole 900x650 canvas from any point on it
+function currentFogRadius() {
+  if (state.location !== "room" || state.currentRoomIdx !== state.minotaurRoomIdx) return FOG_RADIUS;
+  const d = Math.hypot(state.player.x - 450, state.player.y - 325);
+  if (d <= MINOTAUR_REVEAL_FULL_DIST) return MINOTAUR_REVEAL_RADIUS;
+  if (d >= MINOTAUR_REVEAL_START_DIST) return FOG_RADIUS;
+  const t = 1 - (d - MINOTAUR_REVEAL_FULL_DIST) / (MINOTAUR_REVEAL_START_DIST - MINOTAUR_REVEAL_FULL_DIST);
+  return FOG_RADIUS + t * (MINOTAUR_REVEAL_RADIUS - FOG_RADIUS);
+}
 
 function drawTiger() {
   const t = state.chasingTiger;
@@ -438,6 +466,7 @@ function drawHubScene() {
 }
 
 function drawRoomScene() {
+  drawMinotaurRoomFloor();
   drawRoomFloors();
   drawSconces();
   drawMinotaurVignette();
@@ -468,7 +497,8 @@ function render() {
     drawEscapeScene();
     return;
   }
-  Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, state.player, FOG_RADIUS, () => {
+  const fogRadius = state.location === "room" ? currentFogRadius() : FOG_RADIUS;
+  Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, state.player, fogRadius, () => {
     if (state.location === "hub") drawHubScene();
     else drawRoomScene();
   });
