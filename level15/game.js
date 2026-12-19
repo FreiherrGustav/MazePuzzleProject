@@ -122,6 +122,7 @@ const state = {
 };
 
 function resetToStart() {
+  Music.noteDeath();
   puzzle = rollPuzzle();
   tigers = buildTigers(puzzle.roles);
 

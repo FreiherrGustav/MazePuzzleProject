@@ -27,6 +27,7 @@ const MAIN_HUB_SIZE = 130;
 // ---------------------------------------------------------------------------
 
 const HUB_ROOM = { x: 250, y: 125, w: 400, h: 260 }; // x:250-650, y:125-385, center (450,255)
+
 const ENTRY_VERT = { x: 415, y: 350, w: 70, h: 295 }; // south spawn corridor, y:350-645
 
 const BRANCH_DEPTH = 110;
@@ -148,13 +149,25 @@ function wallCenter(side, hub) {
 }
 
 const ROOM_ENTRANCE_DEPTH = 110;
-// The unreachable Minotaur room, glimpsed across a real gap -- genuinely
-// large (bigger than the canvas in the direction it recedes and the
-// direction it spans), so he has room to patrol not just what's visible
-// through the gap but plenty of genuinely off-screen space too.
+// The unreachable Minotaur room, glimpsed across a real gap -- deep enough
+// that its FAR wall sits well past the canvas edge in the direction it
+// recedes (so there's genuine off-screen space for him to patrol into),
+// but its two SIDE walls are sized to land back on-canvas, near the near
+// wall -- so the chamber reads as an actual bounded room (near wall +
+// both side walls visible, framing it) rather than an edge-to-edge
+// colored plane with no visible boundary anywhere.
 const MINOTAUR_GAP = CORR_W; // "the size of a normal corridor" between the two rooms -- an honest void, not a bent/hidden connector
 const MINOTAUR_ROOM_DEPTH = 420; // deep enough that its far edge sits well past the canvas edge in the direction it recedes
-const MINOTAUR_ROOM_SPAN = 1400; // wide enough that both its side edges sit off-canvas too
+// Each side wall sits exactly as far from the screen edge as it is from
+// the player's own chamber wall on that same axis -- i.e. centered
+// between the two -- rather than an arbitrary fixed width. Solving
+// (screenHalf - f) = (f - hubHalf) gives f = (screenHalf + hubHalf) / 2,
+// so the full span (2f) is just screenHalf + hubHalf. The two orientations
+// use different screen axes (N/S doors span horizontally, against
+// CANVAS_W; E/W doors span vertically, against CANVAS_H), so they get
+// their own span values.
+const MINOTAUR_ROOM_SPAN_NS = CANVAS_W / 2 + MAIN_HUB_SIZE / 2;
+const MINOTAUR_ROOM_SPAN_EW = CANVAS_H / 2 + MAIN_HUB_SIZE / 2;
 
 // Rolls this room's trap (same trio/weighting every dead end in this
 // project already uses) and its sconce pattern -- which of its 3
@@ -193,30 +206,32 @@ function buildDestinationRoom(door, index) {
     // A genuinely large room glimpsed across a real gap (MINOTAUR_GAP, one
     // corridor-width of nothing -- not a bent/hidden connector) past the
     // far wall -- floored the same FLOOR_LIT color as every other room in
-    // this level (see game.js's drawMinotaurRoomFloor()), so what's
-    // visible of it reads as "the side of an actual room," not a lit
-    // patch of void. Far bigger than the canvas in both the direction it
-    // recedes and the direction it spans, so Minotaur.update()'s own
-    // default "patrol" mode (4 waypoints scattered across the whole
-    // floor, some comfortably off-canvas) can walk him back and forth
-    // through genuinely off-screen space, exactly like levels 25-27's own
-    // Minotaur, not a static prop confined to whatever's on screen. No
-    // floor bridges the gap, so it's never reachable -- a teaser, not a
-    // real destination. Every room gets one computed (cheap), but only
-    // the room game.js designates state.minotaurRoomIdx for (see
-    // enterRoom() -- always the 3rd room entered each attempt, regardless
-    // of which one that turns out to be) actually spawns/draws him there,
-    // and only that room lets its own fog radius grow near its center
-    // (see game.js's currentFogRadius()) so the far side of the gap and
-    // whatever of this room is on-canvas actually becomes visible.
+    // this level (see game.js's drawMinotaurRoomFloor()), with a wall
+    // stroke around its whole perimeter so it reads as "the side of an
+    // actual room," not a lit patch of void. Deep enough in the direction
+    // it recedes that its far wall stays off-canvas (genuine off-screen
+    // roaming space for Minotaur.update()'s own default "patrol" mode,
+    // exactly like levels 26-28's own Minotaur), but sized in the
+    // direction it spans so its two SIDE walls land back on-canvas near
+    // the near wall -- the near wall plus both side walls are visible,
+    // framing an actual bounded chamber, while the far wall and whatever
+    // lies beyond it stays hidden in the dark. No floor bridges the gap,
+    // so it's never reachable -- a teaser, not a real destination. Every
+    // room gets one computed (cheap), but only the room game.js
+    // designates state.minotaurRoomIdx for (see enterRoom() -- always the
+    // 3rd room entered each attempt, regardless of which one that turns
+    // out to be) actually spawns/draws him there, and only that room's
+    // own timed reveal (see game.js's updateMinotaurReveal()/
+    // minotaurRevealProgress()) fades the rest of the scene into view as
+    // the player nears its center.
     minotaurPatrol: (() => {
       const c = wallCenter(farCompass, hub);
-      const horizontal = farCompass === "N" || farCompass === "S";
+      const span = (farCompass === "N" || farCompass === "S") ? MINOTAUR_ROOM_SPAN_NS : MINOTAUR_ROOM_SPAN_EW;
       let floor;
-      if (farCompass === "N") floor = { x: c.x - MINOTAUR_ROOM_SPAN / 2, y: c.y - MINOTAUR_GAP - MINOTAUR_ROOM_DEPTH, w: MINOTAUR_ROOM_SPAN, h: MINOTAUR_ROOM_DEPTH };
-      else if (farCompass === "S") floor = { x: c.x - MINOTAUR_ROOM_SPAN / 2, y: c.y + MINOTAUR_GAP, w: MINOTAUR_ROOM_SPAN, h: MINOTAUR_ROOM_DEPTH };
-      else if (farCompass === "E") floor = { x: c.x + MINOTAUR_GAP, y: c.y - MINOTAUR_ROOM_SPAN / 2, w: MINOTAUR_ROOM_DEPTH, h: MINOTAUR_ROOM_SPAN };
-      else floor = { x: c.x - MINOTAUR_GAP - MINOTAUR_ROOM_DEPTH, y: c.y - MINOTAUR_ROOM_SPAN / 2, w: MINOTAUR_ROOM_DEPTH, h: MINOTAUR_ROOM_SPAN }; // W
+      if (farCompass === "N") floor = { x: c.x - span / 2, y: c.y - MINOTAUR_GAP - MINOTAUR_ROOM_DEPTH, w: span, h: MINOTAUR_ROOM_DEPTH };
+      else if (farCompass === "S") floor = { x: c.x - span / 2, y: c.y + MINOTAUR_GAP, w: span, h: MINOTAUR_ROOM_DEPTH };
+      else if (farCompass === "E") floor = { x: c.x + MINOTAUR_GAP, y: c.y - span / 2, w: MINOTAUR_ROOM_DEPTH, h: span };
+      else floor = { x: c.x - MINOTAUR_GAP - MINOTAUR_ROOM_DEPTH, y: c.y - span / 2, w: MINOTAUR_ROOM_DEPTH, h: span }; // W
 
       // 4 waypoints spread across the whole floor -- rolled fresh per
       // attempt like everything else here, so the patrol route (and

@@ -68,6 +68,7 @@ function rollTigers() {
 rollTigers();
 
 function resetAfterDeath() {
+  Music.noteDeath();
   state.player.x = MAZE.start.x; state.player.y = MAZE.start.y;
   state.roomId = MAZE.startRoomId;
   state.phase = "playing";

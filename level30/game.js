@@ -117,6 +117,7 @@ spawnHazards();
 // own header comment) -- every death rerolls it fresh, unlike this
 // project's usual "rolled-once state survives resetAfterDeath" convention.
 function resetAfterDeath() {
+  Music.noteDeath();
   state.player.x = MAZE.start.x; state.player.y = MAZE.start.y;
   state.roomId = MAZE.startRoomId;
   state.phase = "playing";
@@ -516,10 +517,7 @@ function drawScene() {
 function render() {
   const room = currentRoom();
   if (room.noFog) {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = "#000";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    drawScene();
+    Engine.renderNoFog(ctx, canvas.width, canvas.height, drawScene);
     drawClue();
     return;
   }

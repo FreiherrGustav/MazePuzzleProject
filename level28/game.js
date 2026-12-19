@@ -149,6 +149,7 @@ spawnHazards();
 // rooms that no longer exist. A fresh one lazily spawns the same way it
 // did on first load, the moment the player re-enters the new minotaurRoom.
 function resetToStageZero() {
+  Music.noteDeath();
   state.stage = 0;
   MAZE = buildMazeForStage(0);
   state.player.x = MAZE.start.x; state.player.y = MAZE.start.y;
@@ -588,10 +589,7 @@ function render() {
   ctx.save();
   Engine.applyScreenShake(ctx);
   if (room.noFog) {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = "#000";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    drawScene();
+    Engine.renderNoFog(ctx, canvas.width, canvas.height, drawScene);
   } else {
     Engine.renderWithFog(ctx, canvas.width, canvas.height, state.player, FOG_RADIUS, drawScene, {
       torches: room.torches, torchColor: MAZE.torchColor,

@@ -104,6 +104,7 @@ const state = {
 };
 
 function resetAfterDeath() {
+  Music.noteDeath();
   MAZE = buildMaze(); // a fresh maze from scratch -- previously-explored territory doesn't carry over, same reroll-on-death rule as every other level in this family
   state.player.x = MAZE.start.x; state.player.y = MAZE.start.y;
   state.roomId = MAZE.startRoomId;

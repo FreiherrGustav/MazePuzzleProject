@@ -138,6 +138,7 @@ state.touchingTiles = new Array(__factory.tiles.length).fill(false);
 // tile is lit) persists across a death exactly like it would if they'd
 // simply walked back to try again.
 function resetAfterDeath() {
+  Music.noteDeath();
   state.player.x = MAZE.start.x; state.player.y = MAZE.start.y;
   state.roomId = MAZE.startRoomId;
   state.phase = "playing";
@@ -646,10 +647,7 @@ function drawScene() {
 function render() {
   const room = currentRoom();
   if (room.noFog) {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = "#000";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    drawScene();
+    Engine.renderNoFog(ctx, canvas.width, canvas.height, drawScene);
     drawCollapseOverlay();
     return;
   }

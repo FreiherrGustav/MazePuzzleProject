@@ -4,341 +4,650 @@
 // Constants
 // ============================================================================
 
-const CANVAS_W = 1000, CANVAS_H = 650;
 const PLAYER_R = MAZE.playerR;
 const MAX_SPEED = 230;
-const FOG_RADIUS = 130; // fixed, simple — no shrinking, no memory, no decay
 
-const TELL_RANGE = 55;        // px from the secret wall's center
-const TELL_DWELL_SEC = 0.6;   // must stay near AND near-stationary this long
-const TELL_STATIONARY_SPEED = 20; // px/s — "near-stationary" threshold
+const FALL_DURATION = 4.5;
+const FALL_START_R = 130, FALL_END_R = 6; // shrinks from "close" to "a receding dot"
+const FALL_HALO_START = 220, FALL_HALO_END = 20; // the last bit of light, shrinking with the figure
+const FALL_ROTATIONS = 2.2; // slow continuous tumble over the whole fall
 
-const DEFLATE_TROMBONE_AT = 0.45;
-const DEFLATE_RESET_AT = 1.7;
+const MIN_FOG = 40; // "a very small fog effect barely revealing the character" -- first-visit-only
+const MAX_FOG = 130; // the project's own baseline FOG_RADIUS -- every mode's "normal" fog level
+const STILL_SECONDS = 6;
 
-const ELECTRIFY_DURATION = 0.45; // brief stun/comic-beat, matches other fail-beat timings in this project family
-// Generous margin around the visual secret-wall rect (x556-564,y408-472) so
-// a fast, continuous approach reliably registers contact in a single frame.
-const SECRET_WALL_BLOCK = { x: 546, y: 402, w: 28, h: 76 };
+// Which chapter-end sent the player back here, if any -- read once at load.
+// null on the very first visit (title -> fall -> room, unchanged); "2" or
+// "3" on a return visit (see shared/engine-core.js's nextLevelHref(),
+// which routes level12's and level18's own "Next Trial" here instead of
+// straight to level13/level19). Each return mode skips Phase 1/2 entirely
+// (no title, no fall -- the player is just here) and runs its own puzzle
+// in Phase 3 instead of the original stillness-unlocks-the-passage one.
+const RETURN_MODE = new URLSearchParams(location.search).get("return");
 
-const FLOOR_LIT = "#2c3049"; // every visible floor -- entry, hub, and both corridors, equally, no tell
-const TORCH_COLOR = { r: 255, g: 140, b: 60 };
-const CONFETTI_COLORS = ["#ff6b6b", "#ffd166", "#ff9e4a", "#8affc1", "#c792ff"];
+const MESSAGE_BY_MODE = { "2": "Listen closely...", "3": "Capture the light...", "4": "Retrace the past..." };
+const MESSAGE_TEXT = MESSAGE_BY_MODE[RETURN_MODE] || "Remain calm...";
+const MESSAGE_FADE_IN = 1, MESSAGE_HOLD = 2.2, MESSAGE_FADE_OUT = 1;
+const MESSAGE_TOTAL = MESSAGE_FADE_IN + MESSAGE_HOLD + MESSAGE_FADE_OUT;
 
-const FLOOR_LIST = Object.values(MAZE.floors);
-const RANDOM_SCUFF_RECT_KEYS = ["aVert", "aHoriz", "aVert2", "bVert", "bHoriz", "bHoriz2"];
-MAZE.scuffs = RANDOM_SCUFF_RECT_KEYS.flatMap((key) => Engine.randomScuffsForRect(MAZE.floors[key]));
+const NEXT_HREF_BY_MODE = { "2": "level13/index.html", "3": "level19/index.html", "4": "level26/index.html" };
 
-const wallCenter = { x: MAZE.secretWall.x + MAZE.secretWall.w / 2, y: MAZE.secretWall.y + MAZE.secretWall.h / 2 };
+// ----------------------------------------------------------------------
+// Chapter-2 return puzzle ("Listen closely...") tuning.
+// ----------------------------------------------------------------------
+const SPOT_DWELL_SEC = 1; // how long standing in the hidden 4th-pitch spot takes to unlock the up wall
 
-// ============================================================================
-// Collision — floor-rect union, identical model to level2. The secret wall
-// is rendered but deliberately absent from the floors list (bHoriz and
-// bHoriz2 already form one continuous strip through it); blocking it while
-// armed is a separate one-off push-out check, same as level2's.
-// ============================================================================
+// ----------------------------------------------------------------------
+// Chapter-3 return puzzle ("Capture the light...") tuning.
+// ----------------------------------------------------------------------
+const FOCUS_MIN = 30; // how tight the fog gets at an end zone, once fully focused
+const FOCUS_SHRINK_SEC = 1.1; // roughly how long a full shrink takes, standing still in a zone
+const FOCUS_SHRINK_RATE = (MAX_FOG - FOCUS_MIN) / FOCUS_SHRINK_SEC;
 
-function pushOutOfBlock(px, py, r, rect) {
-  const closestX = Math.max(rect.x, Math.min(px, rect.x + rect.w));
-  const closestY = Math.max(rect.y, Math.min(py, rect.y + rect.h));
-  let dx = px - closestX, dy = py - closestY;
-  const distSq = dx * dx + dy * dy;
-  if (distSq >= r * r) return { hit: false, x: px, y: py };
-  let dist = Math.sqrt(distSq);
-  if (dist === 0) { dx = 0; dy = -1; dist = 1; }
-  const overlap = r - dist;
-  return { hit: true, x: px + (dx / dist) * overlap, y: py + (dy / dist) * overlap };
-}
+// ----------------------------------------------------------------------
+// Chapter-4 return puzzle ("Retrace the past...") tuning.
+// ----------------------------------------------------------------------
+const RECENTER_FLASH_SEC = 0.4; // how long the brief dark pulse takes to fade after being pulled back to center
 
 // ============================================================================
 // State
 // ============================================================================
 
 const state = {
-  phase: "playing", // playing -> fakeVictory -> playing (full reset) | playing -> won
+  phase: "title", // "title" -> "falling" -> "room" (RETURN_MODE skips straight to "room")
+  fallTimer: 0,
   player: { x: MAZE.start.x, y: MAZE.start.y },
-  tellDwell: 0,
-  tellSoundPlayed: false,
-  deflateTimer: 0,
-  deflated: false,
-  confetti: [],
-  // The wall disarms the instant the player first falls into the fake
-  // exit -- see triggerFakeVictory below -- and STAYS disarmed forever
-  // after that, even through the full reset a fake "victory" triggers.
-  // This is the one deliberate difference from level2's own buttonPressed,
-  // which DOES get cleared on every reset (there, finding the button again
-  // is part of the point; here, falling for the fake exit once is the
-  // entire solution, so undoing it on reset would make the level
-  // unwinnable).
-  wallDisarmed: false,
-  electrifyTimer: 0,
+  stillTimer: 0,
+  fogRadius: MIN_FOG,
+  unlocked: false,
+  exiting: false,
+  messageTimer: 0,
 };
 
-// ============================================================================
-// Input — shared with every level, see shared/engine-core.js.
-// ============================================================================
-
-const input = Engine.initInput();
-
-function unlockAudio() { SFX.start(); Music.start(); Engine.initIdleVoice("Sounds/"); }
-window.addEventListener("pointerdown", unlockAudio, { once: true });
-window.addEventListener("keydown", unlockAudio, { once: true });
-
-Engine.wireWinButtons();
-
-// ============================================================================
-// Fake exit: the SAME premature-victory-that-deflates-then-fully-resets
-// beat as level2's -- confetti, "YOU ESCAPED!", the sad trombone, then a
-// full reset to the entrance. The one addition: it permanently disarms the
-// wall the very moment it triggers, before any of the deflate animation
-// even plays. A player who's played level2 first will very reasonably
-// expect this to be a pure red herring -- discovering it's actually
-// productive here is the whole twist.
-// ============================================================================
-
-function triggerFakeVictory() {
-  if (state.phase !== "playing") return;
-  state.phase = "fakeVictory";
-  state.deflateTimer = 0;
-  state.deflated = false;
-  state.confetti = [];
-  for (let i = 0; i < 28; i++) {
-    const ang = Math.random() * Math.PI * 2;
-    const speed = 60 + Math.random() * 140;
-    state.confetti.push({
-      x: state.player.x, y: state.player.y,
-      vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed - 80,
-      color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
-      life: 1, rot: Math.random() * Math.PI * 2, vrot: (Math.random() - 0.5) * 8,
-    });
-  }
-  state.wallDisarmed = true; // sticky -- survives the reset below, unlike level2's buttonPressed
-  SFX.fanfare();
+// Return-mode-only fields, added here rather than cluttering the object
+// literal above with fields that only ever matter on a return visit.
+if (RETURN_MODE === "2") {
+  state.spot = pickSpot();
+  state.spotDwell = 0;
+  state.upUnlocked = false;
+} else if (RETURN_MODE === "3") {
+  state.upUnlocked = true; // solved on the chapter-2 return visit, already open
+  state.sconceRightLit = false;
+  state.sconceUpLit = false;
+  state.leftUnlocked = false;
+  state.focusRadius = MAX_FOG;
+} else if (RETURN_MODE === "4") {
+  state.upUnlocked = true; // solved on the chapter-2 return visit, already open
+  state.leftUnlocked = true; // solved on the chapter-3 return visit, already open
+  state.downUnlocked = false;
+  state.retraced = { right: false, up: false, left: false };
+  state.recenterFlash = 0;
 }
 
-function updateFakeVictory(dt) {
-  state.deflateTimer += dt;
-  for (const p of state.confetti) {
-    p.vy += 260 * dt;
-    p.x += p.vx * dt; p.y += p.vy * dt;
-    p.rot += p.vrot * dt;
-    if (state.deflateTimer > DEFLATE_TROMBONE_AT - 0.05) p.life -= dt * 1.3;
-  }
-  state.confetti = state.confetti.filter((p) => p.life > 0);
+let canvas = null, ctx = null;
+let input = null;
+let introMusicAudio = null;
 
-  if (!state.deflated && state.deflateTimer >= DEFLATE_TROMBONE_AT) {
-    SFX.sadTrombone();
-    Engine.playFallScream();
-    state.deflated = true;
-  }
-
-  if (state.deflateTimer >= DEFLATE_RESET_AT) {
-    // Full reset — same real cost level2's has. wallDisarmed is
-    // deliberately NOT touched here (see the state comment above).
-    state.player.x = MAZE.start.x;
-    state.player.y = MAZE.start.y;
-    state.confetti = [];
-    state.tellDwell = 0;
-    state.tellSoundPlayed = false;
-    state.electrifyTimer = 0;
-    state.phase = "playing";
-  }
-}
-
-function triggerElectrify() {
-  state.electrifyTimer = ELECTRIFY_DURATION;
-  Engine.playElectrifyClip();
-}
-
-function triggerWin() {
-  if (state.phase !== "playing") return;
-  state.phase = "won";
-  SFX.winChime();
-  Music.fadeOutAndStop();
-  document.getElementById("winPanel").classList.remove("hidden");
+// Tried immediately at page load (below) so the music is already playing
+// by the time the player sees the title -- guarded on the audio element's
+// own .paused state (not a boolean flag) so the click-to-begin path
+// (beginSequence) can safely call this again as a real fallback: most
+// browsers silently block the load-time autoplay attempt for lacking a
+// user gesture, leaving the element still paused, and a flag-only guard
+// would wrongly treat that blocked attempt as "already started" and skip
+// the retry that the click gesture makes possible. First-visit only --
+// a return visit has no title/fall beat for this theme to score.
+function startIntroMusic() {
+  if (introMusicAudio && !introMusicAudio.paused) return;
+  introMusicAudio = SFX.introMusic();
+  fadeAudioTo(introMusicAudio, 0.55, 1.5);
 }
 
 // ============================================================================
-// Update
+// Phase 1 -- Title. Plain HTML/CSS, no canvas yet (see style.css's own
+// comment on why: engine-core.js's polish pass auto-injects a title card
+// the instant it finds a canvas#game, which would fight this page's own
+// gesture-gated title beat -- not creating the canvas until Phase 2 sidesteps
+// that entirely, no changes to the shared file needed).
+// ============================================================================
+
+const titleScreen = document.getElementById("titleScreen");
+
+// A single shared guard, not just each listener's own {once:true} -- those
+// only stop that ONE event type from re-firing this function, but the
+// OTHER listener (pointerdown vs keydown) is still armed independently.
+// A player who clicks to start, then presses an arrow key partway through
+// the fall (very natural -- it looks like gameplay, they're reaching for
+// movement) would otherwise re-trigger the whole sequence from scratch:
+// a second pulse, a second startFalling()/createCanvas() call resetting
+// state.phase mid-fall, a second intro-music instance overlapping the
+// first -- exactly the "loading twice" symptom this guard prevents.
+let sequenceStarted = false;
+function beginSequence() {
+  if (sequenceStarted) return;
+  sequenceStarted = true;
+  SFX.pulse();
+  startIntroMusic();
+  titleScreen.classList.add("title-hidden");
+  setTimeout(startFalling, 1600);
+}
+
+// ============================================================================
+// Phase 2 -- The fall.
+// ============================================================================
+
+function createCanvas() {
+  canvas = document.createElement("canvas");
+  canvas.id = "game";
+  canvas.width = CANVAS_W;
+  canvas.height = CANVAS_H;
+  document.getElementById("app").appendChild(canvas);
+  ctx = canvas.getContext("2d");
+  // Double rAF so the initial opacity:0 actually paints before the
+  // transition target changes -- same technique ambient-fragments.js's
+  // own mount() uses, for the same reason.
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => canvas.classList.add("canvas-visible"));
+  });
+}
+
+function fadeAudioTo(audio, target, seconds) {
+  const start = audio.volume, t0 = performance.now();
+  (function step() {
+    const t = Math.min(1, (performance.now() - t0) / (seconds * 1000));
+    audio.volume = start + (target - start) * t;
+    if (t < 1) requestAnimationFrame(step);
+  })();
+}
+
+function startFalling() {
+  state.phase = "falling";
+  state.fallTimer = 0;
+  createCanvas();
+}
+
+function updateFalling(dt) {
+  state.fallTimer += dt;
+  if (state.fallTimer >= FALL_DURATION) startRoom();
+}
+
+function drawFalling() {
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+  const t = Math.min(1, state.fallTimer / FALL_DURATION);
+  const eased = t * t; // ease-in -- starts slow, accelerates, like an actual fall
+  const r = FALL_START_R + (FALL_END_R - FALL_START_R) * eased;
+  const haloR = FALL_HALO_START + (FALL_HALO_END - FALL_HALO_START) * eased;
+  const cx = CANVAS_W / 2, cy = CANVAS_H / 2 - 20 + eased * 90; // slight downward drift alongside the shrink
+
+  // A soft receding halo behind the figure -- the same radial-gradient
+  // technique renderWithFog's own torch-carried fog already uses, so this
+  // reads as "the last bit of light," not a new visual language the
+  // player hasn't seen yet by the time they actually reach level1.
+  const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, haloR);
+  grad.addColorStop(0, "rgba(200,210,255,0.18)");
+  grad.addColorStop(1, "rgba(200,210,255,0)");
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, haloR, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(t * Math.PI * 2 * FALL_ROTATIONS);
+  ctx.globalAlpha = Math.max(0, 1 - Math.max(0, t - 0.85) / 0.15); // fades out over the last 15% rather than cutting off mid-shrink
+  Engine.drawPlayerFigure(ctx, { x: 0, y: 0 }, r, {});
+  ctx.restore();
+}
+
+// ============================================================================
+// Phase 3 -- The room. First-visit puzzle below; return-visit puzzles
+// (chapter 2's "Listen closely...", chapter 3's "Capture the light...")
+// follow in their own sections further down.
+// ============================================================================
+
+function startRoom() {
+  state.phase = "room";
+  input = Engine.initInput();
+  // No canvas fade here -- the player's x/y are already correct from
+  // state init and never touched during the fall, so there's nothing to
+  // disguise a jump for. An earlier version faded the canvas out then
+  // immediately back in (a 550ms hide inside a 900ms CSS transition,
+  // reversed before it finished), which visibly dipped the whole screen
+  // toward transparent and back right as this same moment starts the
+  // "Remain calm..." message's own fade-in -- reading as an unwanted
+  // dark blink. The room's own reveal is the tiny starting fog radius
+  // growing over STILL_SECONDS; that's the only "arrival" effect needed.
+}
+
+// A return visit skips straight here: no title, no fall. The title screen
+// is hidden with a hard display:none (not the "title-hidden" class, which
+// only fades -- for a fraction of a second the un-faded title would
+// otherwise flash on screen behind the canvas before that transition
+// finished, since it starts at opacity:1 by default).
+function startReturnRoom() {
+  titleScreen.style.display = "none";
+  createCanvas();
+  state.phase = "room";
+  input = Engine.initInput();
+}
+
+function currentFloors() {
+  const list = { room: MAZE.room };
+  if (state.unlocked) list.passage = MAZE.passage;
+  return list;
+}
+
+function unlockPassage() {
+  state.unlocked = true;
+  state.fogRadius = MAX_FOG;
+  SFX.doorUnlock();
+}
+
+// Grows in exact lockstep with the 5s stillness timer (predictable,
+// reads as "slowly expands"); shrinks back with a quick exponential pull
+// toward the minimum the instant the player moves (reads as "reduces back
+// down promptly," not a slow fade) -- one function, two rates, rather
+// than two separate mechanisms.
+function updateFog(dt, isMoving) {
+  if (state.unlocked) return;
+  if (isMoving) {
+    state.stillTimer = 0;
+    state.fogRadius += (MIN_FOG - state.fogRadius) * Math.min(1, dt * 8);
+  } else {
+    state.stillTimer = Math.min(STILL_SECONDS, state.stillTimer + dt);
+    state.fogRadius = MIN_FOG + (MAX_FOG - MIN_FOG) * (state.stillTimer / STILL_SECONDS);
+    if (state.stillTimer >= STILL_SECONDS) unlockPassage();
+  }
+}
+
+// Stashes the intro theme's own current position so level1's page can pick
+// a fresh copy of it up from exactly here -- mirrors engine-core.js's own
+// stashVictoryContinuation()/VICTORY_RESUME_KEY shape, just written
+// directly (this page deliberately doesn't load shared/music.js -- see the
+// file-level comment in audio.js) rather than through a shared helper.
+// See shared/music.js's own INTRO_RESUME_KEY/beginIntroHandoff(), which
+// reads this the instant level1 calls Music.start(). Never delays the
+// navigation itself. A no-op on a return visit -- introMusicAudio is never
+// started there, so the existing paused/ended guard already covers it.
+const INTRO_RESUME_KEY = "sf_intro_resume_v1";
+function stashIntroContinuation() {
+  if (!introMusicAudio || introMusicAudio.paused || introMusicAudio.ended) return;
+  try {
+    sessionStorage.setItem(INTRO_RESUME_KEY, JSON.stringify({ elapsed: introMusicAudio.currentTime }));
+  } catch (e) {
+    // sessionStorage unavailable -- level1 just starts its ambient score normally, no continuation
+  }
+}
+
+function triggerExit() {
+  if (state.exiting) return;
+  state.exiting = true;
+  canvas.classList.remove("canvas-visible");
+  stashIntroContinuation();
+  const href = RETURN_MODE ? NEXT_HREF_BY_MODE[RETURN_MODE] : "level1/index.html";
+  setTimeout(() => { location.href = href; }, 550);
+}
+
+function updateRoom(dt) {
+  if (state.exiting) return;
+
+  if (state.messageTimer < MESSAGE_TOTAL) state.messageTimer += dt;
+
+  const useVec = input.getMoveVec();
+  const isMoving = useVec.x !== 0 || useVec.y !== 0;
+  const desiredX = state.player.x + useVec.x * MAX_SPEED * dt;
+  const desiredY = state.player.y + useVec.y * MAX_SPEED * dt;
+  const resolved = Engine.resolveFloor(desiredX, desiredY, Object.values(currentFloors()), PLAYER_R);
+  state.player.x = resolved.x; state.player.y = resolved.y;
+
+  updateFog(dt, isMoving);
+
+  if (state.unlocked && state.player.x >= MAZE.passageExitX) triggerExit();
+}
+
+function drawMessage() {
+  if (state.messageTimer <= 0 || state.messageTimer >= MESSAGE_TOTAL) return;
+  let alpha;
+  if (state.messageTimer < MESSAGE_FADE_IN) alpha = state.messageTimer / MESSAGE_FADE_IN;
+  else if (state.messageTimer < MESSAGE_FADE_IN + MESSAGE_HOLD) alpha = 1;
+  else alpha = 1 - (state.messageTimer - MESSAGE_FADE_IN - MESSAGE_HOLD) / MESSAGE_FADE_OUT;
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.font = "italic 22px Georgia, 'Times New Roman', serif";
+  ctx.fillStyle = "rgba(255,255,255,0.65)";
+  ctx.textAlign = "center";
+  ctx.fillText(MESSAGE_TEXT, CANVAS_W / 2, CANVAS_H / 2 - 90);
+  ctx.restore();
+}
+
+function drawRoom() {
+  Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, state.player, state.fogRadius, () => {
+    Engine.drawFloors(ctx, currentFloors(), { litColor: "#2c3049" });
+    ctx.save();
+    ctx.translate(state.player.x, state.player.y);
+    Engine.drawPlayerFigure(ctx, state.player, PLAYER_R, {});
+    ctx.restore();
+  });
+  // Drawn after (outside) the fog wrapper -- the message is meant to be
+  // read, so it's never dimmed/hidden by the deliberately tiny starting
+  // fog radius.
+  drawMessage();
+}
+
+// ============================================================================
+// Return visits -- shared geometry helper. The right corridor (chapter 1's
+// own unlock) is included unconditionally: on any return visit it's already
+// open, cosmetically permanent, but simply has no exit trigger tied to it
+// any more (see updateRoom's original triggerExit call, absent from both
+// return-mode update functions below) -- walking into it just runs out at
+// its own far rect edge, exactly the "open but unpassable at its end" the
+// spec asks for, for free, from Engine.resolveFloor's ordinary floor-rect
+// collision.
+// ============================================================================
+
+function currentFloorsReturn() {
+  const list = { room: MAZE.room, passageRight: MAZE.passage };
+  if (state.upUnlocked) list.passageUp = MAZE.passageUp;
+  if (state.leftUnlocked) list.passageLeft = MAZE.passageLeft;
+  if (state.downUnlocked) list.passageDown = MAZE.passageDown;
+  return list;
+}
+
+// ============================================================================
+// Chapter-2 return puzzle -- "Listen closely...". Three ambient tones (one
+// per still-unopened wall) mixed by proximity, plus a hidden 4th-pitch spot
+// (a major 7th above the tones' shared root) at a random point each visit;
+// standing in it for SPOT_DWELL_SEC unlocks the up wall.
+// ============================================================================
+
+// Rejection-samples within SPOT_AREA against MAZE.spotMinCenterDist (see
+// maze-data.js's own comment) so the spot never lands near the room's
+// center, where a player naturally lingers while getting their bearings.
+// Comfortably succeeds within a handful of tries given the room's own
+// proportions -- the hard cap is just insurance against an unlucky streak,
+// never expected to actually bind.
+function pickSpot() {
+  const area = MAZE.spotArea;
+  for (let i = 0; i < 30; i++) {
+    const p = { x: area.x + Math.random() * area.w, y: area.y + Math.random() * area.h };
+    if (Math.hypot(p.x - MAZE.start.x, p.y - MAZE.start.y) >= MAZE.spotMinCenterDist) return p;
+  }
+  return { x: area.x, y: area.y }; // exceedingly unlikely fallback -- a corner of the spawn area
+}
+
+// `power` shapes how the falloff reaches 0 at `radius`: the three wall
+// tones use TONE_FALLOFF_POWER (>1, curved) so standing right at one
+// wall's own anchor reads as "basically only that wall," with only a
+// comparatively small halo around each anchor staying loud -- the wide
+// overlap the room's center still gets comes from being within that halo
+// of two or three anchors at once, not from a shallow falloff reaching
+// everywhere equally. The spot tone (see updateRoomCh2 below) instead
+// passes power 1 -- a plain, even, linear dissipation across its own much
+// wider SPOT_AUDIO_RADIUS, deliberately NOT curved, so there's no sudden
+// "blip" anywhere in its range to give its position away -- just a
+// gradient that keeps changing however far you already are.
+const TONE_FALLOFF_POWER = 3;
+function proximityVolume(dist, radius, power) {
+  return Math.pow(Math.max(0, 1 - dist / radius), power || 1);
+}
+
+function unlockUp() {
+  state.upUnlocked = true;
+  SFX.doorUnlock();
+}
+
+function updateRoomCh2(dt) {
+  if (state.exiting) return;
+  if (state.messageTimer < MESSAGE_TOTAL) state.messageTimer += dt;
+
+  const useVec = input.getMoveVec();
+  const desiredX = state.player.x + useVec.x * MAX_SPEED * dt;
+  const desiredY = state.player.y + useVec.y * MAX_SPEED * dt;
+  const resolved = Engine.resolveFloor(desiredX, desiredY, Object.values(currentFloorsReturn()), PLAYER_R);
+  state.player.x = resolved.x; state.player.y = resolved.y;
+
+  const p = state.player;
+  SFX.setToneVolume("up", proximityVolume(Math.hypot(p.x - MAZE.toneAnchorUp.x, p.y - MAZE.toneAnchorUp.y), MAZE.toneRadius, TONE_FALLOFF_POWER));
+  SFX.setToneVolume("left", proximityVolume(Math.hypot(p.x - MAZE.toneAnchorLeft.x, p.y - MAZE.toneAnchorLeft.y), MAZE.toneRadius, TONE_FALLOFF_POWER));
+  SFX.setToneVolume("down", proximityVolume(Math.hypot(p.x - MAZE.toneAnchorDown.x, p.y - MAZE.toneAnchorDown.y), MAZE.toneRadius, TONE_FALLOFF_POWER));
+
+  if (!state.upUnlocked) {
+    // Audible range is the wide, even, linear one (SPOT_AUDIO_RADIUS,
+    // power 1 -- no "blip," see proximityVolume's own comment); the
+    // UNLOCK condition below still checks the small, hard-edged
+    // SPOT_RADIUS hitbox -- finding the spot by ear only gets you close,
+    // the last few steps and the 1s dwell are still a real find.
+    const spotDist = Math.hypot(p.x - state.spot.x, p.y - state.spot.y);
+    SFX.setToneVolume("spot", proximityVolume(spotDist, MAZE.spotAudioRadius));
+    if (spotDist < MAZE.spotRadius) {
+      state.spotDwell += dt;
+      if (state.spotDwell >= SPOT_DWELL_SEC) unlockUp();
+    } else {
+      state.spotDwell = 0;
+    }
+  }
+
+  if (state.upUnlocked && state.player.y <= MAZE.passageUpExitY) triggerExit();
+}
+
+function drawRoomCh2() {
+  Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, state.player, MAX_FOG, () => {
+    Engine.drawFloors(ctx, currentFloorsReturn(), { litColor: "#2c3049" });
+    ctx.save();
+    ctx.translate(state.player.x, state.player.y);
+    Engine.drawPlayerFigure(ctx, state.player, PLAYER_R, {});
+    ctx.restore();
+  });
+  drawMessage();
+}
+
+// ============================================================================
+// Chapter-3 return puzzle -- "Capture the light...". Right and up corridors
+// are both already open (dead ends); standing still at either one's far tip
+// narrows the fog down to FOCUS_MIN, revealing a sconce that's otherwise
+// completely undrawn (not just dim -- literally never rendered) anywhere
+// else. Lighting both unlocks the left wall.
+// ============================================================================
+
+function pointInRect(px, py, r) {
+  return px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h;
+}
+
+function currentEndZone() {
+  if (pointInRect(state.player.x, state.player.y, MAZE.endZoneRight)) return "right";
+  if (pointInRect(state.player.x, state.player.y, MAZE.endZoneUp)) return "up";
+  return null;
+}
+
+function lightSconce(key) {
+  if (key === "right" && !state.sconceRightLit) { state.sconceRightLit = true; SFX.sconceChime(); }
+  else if (key === "up" && !state.sconceUpLit) { state.sconceUpLit = true; SFX.sconceChime(); }
+  if (state.sconceRightLit && state.sconceUpLit && !state.leftUnlocked) {
+    state.leftUnlocked = true;
+    SFX.doorUnlock();
+  }
+}
+
+// Shrinks toward FOCUS_MIN, steadily, while stationary inside an end zone;
+// springs back toward the MAX_FOG baseline (same quick exponential pull
+// updateFog's own shrink-back above uses) the instant either condition
+// stops holding. Firing lightSconce() off the radius itself reaching
+// FOCUS_MIN (rather than a separate dwell timer) keeps "how close are you"
+// and "have you stood still long enough" the same single number.
+function updateFocus(dt, isMoving) {
+  const zone = currentEndZone();
+  if (!isMoving && zone) {
+    state.focusRadius = Math.max(FOCUS_MIN, state.focusRadius - dt * FOCUS_SHRINK_RATE);
+    if (state.focusRadius <= FOCUS_MIN + 0.5) lightSconce(zone);
+  } else {
+    state.focusRadius += (MAX_FOG - state.focusRadius) * Math.min(1, dt * 8);
+  }
+}
+
+function updateRoomCh3(dt) {
+  if (state.exiting) return;
+  if (state.messageTimer < MESSAGE_TOTAL) state.messageTimer += dt;
+
+  const useVec = input.getMoveVec();
+  const isMoving = useVec.x !== 0 || useVec.y !== 0;
+  const desiredX = state.player.x + useVec.x * MAX_SPEED * dt;
+  const desiredY = state.player.y + useVec.y * MAX_SPEED * dt;
+  const resolved = Engine.resolveFloor(desiredX, desiredY, Object.values(currentFloorsReturn()), PLAYER_R);
+  state.player.x = resolved.x; state.player.y = resolved.y;
+
+  updateFocus(dt, isMoving);
+
+  if (state.leftUnlocked && state.player.x <= MAZE.passageLeftExitX) triggerExit();
+}
+
+function drawSconce(pos, lit, revealAmount) {
+  const alpha = lit ? 0.9 : 0.9 * revealAmount;
+  if (alpha <= 0.01) return;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  const grad = ctx.createRadialGradient(pos.x, pos.y, 0, pos.x, pos.y, 22);
+  grad.addColorStop(0, "rgba(255,200,120,0.9)");
+  grad.addColorStop(1, "rgba(255,200,120,0)");
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(pos.x, pos.y, 22, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "rgba(255,220,160,0.95)";
+  ctx.beginPath();
+  ctx.arc(pos.x, pos.y, 4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawRoomCh3() {
+  const zone = currentEndZone();
+  const revealAmount = Math.max(0, Math.min(1, (MAX_FOG - state.focusRadius) / (MAX_FOG - FOCUS_MIN)));
+  Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, state.player, state.focusRadius, () => {
+    Engine.drawFloors(ctx, currentFloorsReturn(), { litColor: "#2c3049" });
+    // Undrawn entirely unless lit already or the player is standing in
+    // that exact corridor right now -- "completely invisible unless you
+    // enter that corridor," not just dim.
+    if (state.sconceRightLit || zone === "right") drawSconce(MAZE.sconceRight, state.sconceRightLit, revealAmount);
+    if (state.sconceUpLit || zone === "up") drawSconce(MAZE.sconceUp, state.sconceUpLit, revealAmount);
+    ctx.save();
+    ctx.translate(state.player.x, state.player.y);
+    Engine.drawPlayerFigure(ctx, state.player, PLAYER_R, {});
+    ctx.restore();
+  });
+  drawMessage();
+}
+
+// ============================================================================
+// Chapter-4 return puzzle -- "Retrace the past...". All three earlier
+// corridors (right, up, left) are already open, but none of them lead
+// anywhere any more: walking far enough into any one of them just pulls
+// the player back to the room's center, the same brief dark pulse every
+// time. The bottom wall unlocks once all three have been retraced at
+// least once this visit -- a genuine wrong turn afterward (walking an
+// already-retraced corridor again) is harmless, just another pulse back.
+// ============================================================================
+
+function allRetraced() {
+  return state.retraced.right && state.retraced.up && state.retraced.left;
+}
+
+function recenterFrom(key) {
+  if (!state.retraced[key]) {
+    state.retraced[key] = true;
+    if (allRetraced() && !state.downUnlocked) {
+      state.downUnlocked = true;
+      SFX.doorUnlock();
+    }
+  }
+  state.player.x = MAZE.start.x;
+  state.player.y = MAZE.start.y;
+  state.recenterFlash = 1;
+  SFX.pulse();
+}
+
+function updateRoomCh4(dt) {
+  if (state.exiting) return;
+  if (state.messageTimer < MESSAGE_TOTAL) state.messageTimer += dt;
+
+  const useVec = input.getMoveVec();
+  const desiredX = state.player.x + useVec.x * MAX_SPEED * dt;
+  const desiredY = state.player.y + useVec.y * MAX_SPEED * dt;
+  const resolved = Engine.resolveFloor(desiredX, desiredY, Object.values(currentFloorsReturn()), PLAYER_R);
+  state.player.x = resolved.x; state.player.y = resolved.y;
+
+  if (state.recenterFlash > 0) state.recenterFlash = Math.max(0, state.recenterFlash - dt / RECENTER_FLASH_SEC);
+
+  // Reuses the exact same exit-trigger thresholds the earlier chapters'
+  // own real exits used -- crossing any of them here just recenters
+  // instead of navigating away, since no triggerExit() call is tied to
+  // them once RETURN_MODE is "4".
+  if (state.player.x >= MAZE.passageExitX) recenterFrom("right");
+  else if (state.player.y <= MAZE.passageUpExitY) recenterFrom("up");
+  else if (state.player.x <= MAZE.passageLeftExitX) recenterFrom("left");
+
+  if (state.downUnlocked && state.player.y >= MAZE.passageDownExitY) triggerExit();
+}
+
+function drawRoomCh4() {
+  Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, state.player, MAX_FOG, () => {
+    Engine.drawFloors(ctx, currentFloorsReturn(), { litColor: "#2c3049" });
+    ctx.save();
+    ctx.translate(state.player.x, state.player.y);
+    Engine.drawPlayerFigure(ctx, state.player, PLAYER_R, {});
+    ctx.restore();
+  });
+  // A brief dark pulse layered over the whole scene, outside the fog
+  // wrapper -- reads as "you were just pulled back," not a lighting
+  // change within the room itself.
+  if (state.recenterFlash > 0) {
+    ctx.save();
+    ctx.globalAlpha = state.recenterFlash * 0.8;
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    ctx.restore();
+  }
+  drawMessage();
+}
+
+// ============================================================================
+// Boot -- first visit runs the original title/fall/room sequence; a return
+// visit (RETURN_MODE set) skips straight into its own room puzzle.
+// ============================================================================
+
+function unlockToneAudio() { SFX.startTones(); }
+
+if (RETURN_MODE) {
+  window.addEventListener("pointerdown", unlockToneAudio, { once: true });
+  window.addEventListener("keydown", unlockToneAudio, { once: true });
+  startReturnRoom();
+} else {
+  window.addEventListener("pointerdown", beginSequence, { once: true });
+  window.addEventListener("keydown", beginSequence, { once: true });
+  startIntroMusic();
+}
+
+// ============================================================================
+// Loop
 // ============================================================================
 
 function update(dt) {
-  if (state.phase === "fakeVictory") { updateFakeVictory(dt); return; }
-  if (state.phase === "won") return;
-
-  if (state.electrifyTimer > 0) {
-    state.electrifyTimer = Math.max(0, state.electrifyTimer - dt);
-    return; // brief stun — no movement/other checks while the shock plays out
-  }
-
-  const useVec = input.getMoveVec();
-  let desiredX = state.player.x + useVec.x * MAX_SPEED * dt;
-  let desiredY = state.player.y + useVec.y * MAX_SPEED * dt;
-
-  // ---- Secret wall: solid + electrifies on EVERY contact until the -----
-  // wall disarms (see triggerFakeVictory) -- bumping the wall itself
-  // never disarms it, no matter how many times.
-  if (!state.wallDisarmed) {
-    const blocked = pushOutOfBlock(desiredX, desiredY, PLAYER_R, SECRET_WALL_BLOCK);
-    if (blocked.hit) {
-      desiredX = blocked.x; desiredY = blocked.y;
-      triggerElectrify();
-    }
-  }
-
-  const prevX = state.player.x, prevY = state.player.y;
-  const resolved = Engine.resolveFloor(desiredX, desiredY, FLOOR_LIST, PLAYER_R);
-  state.player.x = resolved.x; state.player.y = resolved.y;
-  const traveled = Math.hypot(state.player.x - prevX, state.player.y - prevY);
-  const speed = dt > 0 ? traveled / dt : 0;
-
-  // ---- Secret-wall tell: proximity AND dwell, not just proximity. -------
-  // Same mechanic as level2's -- lingering near the wall gets a faint
-  // audio/visual tell -- kept for visual/behavioral parity even though
-  // there's no hidden path here to actually "confirm."
-  const distToWall = Math.hypot(state.player.x - wallCenter.x, state.player.y - wallCenter.y);
-  if (distToWall < TELL_RANGE && speed < TELL_STATIONARY_SPEED) {
-    state.tellDwell += dt;
-  } else {
-    state.tellDwell = 0;
-    state.tellSoundPlayed = false;
-  }
-  if (state.tellDwell >= TELL_DWELL_SEC && !state.tellSoundPlayed) {
-    SFX.draft();
-    state.tellSoundPlayed = true;
-  }
-
-  const dFake = Math.hypot(state.player.x - MAZE.fakeExit.x, state.player.y - MAZE.fakeExit.y);
-  if (dFake < MAZE.fakeExit.r) { triggerFakeVictory(); return; }
-
-  const dReal = Math.hypot(state.player.x - MAZE.realExit.x, state.player.y - MAZE.realExit.y);
-  if (dReal < MAZE.realExit.r) { triggerWin(); return; }
-}
-
-// ============================================================================
-// Render
-// ============================================================================
-
-const canvas = document.getElementById("game");
-const ctx = canvas.getContext("2d");
-
-function drawFloors() {
-  Engine.drawFloors(ctx, MAZE.floors, {
-    hiddenKeys: MAZE.hiddenFloorKeys || [],
-    litColor: FLOOR_LIT,
-  });
-}
-
-function drawDecor() {
-  Engine.drawDecor(ctx, MAZE.scuffs, MAZE.torches, { color: TORCH_COLOR });
-}
-
-function drawSecretWall() {
-  const w = MAZE.secretWall;
-  ctx.fillStyle = "#3a3d4d";
-  ctx.strokeStyle = "#50556b";
-  ctx.lineWidth = 2;
-  ctx.fillRect(w.x, w.y, w.w, w.h);
-  ctx.strokeRect(w.x, w.y, w.w, w.h);
-
-  const tellProgress = Math.min(1, state.tellDwell / TELL_DWELL_SEC);
-  if (tellProgress >= 1) {
-    ctx.save();
-    ctx.strokeStyle = "rgba(210,210,225,0.55)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(w.x + 2, w.y + 10);
-    ctx.lineTo(w.x + 5, w.y + 24);
-    ctx.lineTo(w.x + 2, w.y + 33);
-    ctx.lineTo(w.x + 6, w.y + 48);
-    ctx.lineTo(w.x + 3, w.y + 58);
-    ctx.stroke();
-    ctx.restore();
-  }
-}
-
-function drawExits() {
-  Engine.drawOrb(ctx, MAZE.fakeExit, MAZE.fakeExit.r, { color: "rgba(255,255,255,0.35)", glow: false });
-  Engine.drawOrb(ctx, MAZE.realExit, MAZE.realExit.r, { color: MAZE.exitTellColor, glow: true });
-}
-
-function drawConfetti() {
-  for (const p of state.confetti) {
-    ctx.save();
-    ctx.globalAlpha = Math.max(0, p.life);
-    ctx.translate(p.x, p.y);
-    ctx.rotate(p.rot);
-    ctx.fillStyle = state.deflateTimer > DEFLATE_TROMBONE_AT ? "#888a92" : p.color;
-    ctx.fillRect(-3, -3, 6, 6);
-    ctx.restore();
-  }
-}
-
-function drawPlayer() {
-  let sy = 1, sx = 1, jx = 0, jy = 0, fillColor = "#eee", ringColor = "rgba(220,220,230,0.9)";
-  if (state.phase === "fakeVictory" && state.deflateTimer > DEFLATE_TROMBONE_AT) {
-    const p = Math.min(1, (state.deflateTimer - DEFLATE_TROMBONE_AT) / (DEFLATE_RESET_AT - DEFLATE_TROMBONE_AT));
-    sy = 1 - p * 0.35;
-  }
-  if (state.electrifyTimer > 0) {
-    jx = (Math.random() - 0.5) * 6;
-    jy = (Math.random() - 0.5) * 6;
-    fillColor = Math.random() > 0.5 ? "#fff7c2" : "#eee";
-    ringColor = "rgba(255,240,140,0.95)";
-  }
-  ctx.save();
-  ctx.translate(state.player.x + jx, state.player.y + jy);
-  ctx.scale(sx, sy);
-  Engine.drawPlayerFigure(ctx, state.player, PLAYER_R, { color: fillColor, ringColor });
-  ctx.restore();
-}
-
-function drawElectrify() {
-  if (state.electrifyTimer <= 0) return;
-  ctx.save();
-  for (let i = 0; i < 3; i++) {
-    ctx.strokeStyle = Math.random() > 0.5 ? "rgba(255,250,180,0.9)" : "rgba(190,225,255,0.85)";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    let x = state.player.x, y = state.player.y;
-    ctx.moveTo(x, y);
-    for (let s = 0; s < 4; s++) {
-      x += (Math.random() - 0.5) * 22;
-      y += (Math.random() - 0.5) * 22;
-      ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-  }
-  ctx.restore();
+  if (state.phase === "falling") { updateFalling(dt); return; }
+  if (state.phase !== "room") return;
+  if (RETURN_MODE === "2") updateRoomCh2(dt);
+  else if (RETURN_MODE === "3") updateRoomCh3(dt);
+  else if (RETURN_MODE === "4") updateRoomCh4(dt);
+  else updateRoom(dt);
 }
 
 function render() {
-  Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, state.player, FOG_RADIUS, () => {
-    drawFloors();
-    drawDecor();
-    drawSecretWall();
-    drawExits();
-    drawConfetti();
-    drawPlayer();
-    drawElectrify();
-  });
-
-  if (state.phase === "fakeVictory" && state.deflateTimer < DEFLATE_TROMBONE_AT) {
-    ctx.save();
-    ctx.font = "bold 28px system-ui, sans-serif";
-    ctx.fillStyle = "rgba(255,255,255,0.9)";
-    ctx.textAlign = "center";
-    ctx.fillText("YOU ESCAPED!", state.player.x, state.player.y - FOG_RADIUS - 16);
-    ctx.restore();
-  } else if (state.phase === "fakeVictory") {
-    ctx.save();
-    const p = Math.min(1, (state.deflateTimer - DEFLATE_TROMBONE_AT) / 0.5);
-    ctx.font = `${Math.max(10, 28 - p * 18)}px system-ui, sans-serif`;
-    ctx.fillStyle = `rgba(200,200,210,${0.9 - p * 0.7})`;
-    ctx.textAlign = "center";
-    ctx.fillText("...oh.", state.player.x, state.player.y - FOG_RADIUS - 16);
-    ctx.restore();
-  }
+  if (state.phase === "falling") { drawFalling(); return; }
+  if (state.phase !== "room") return;
+  if (RETURN_MODE === "2") drawRoomCh2();
+  else if (RETURN_MODE === "3") drawRoomCh3();
+  else if (RETURN_MODE === "4") drawRoomCh4();
+  else drawRoom();
 }
 
 Engine.startLoop(update, render);

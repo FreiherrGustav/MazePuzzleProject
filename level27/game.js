@@ -113,6 +113,7 @@ spawnHazards();
 // true, stays true (same "discoveries survive death" convention level 24
 // uses for its own door conditions).
 function resetAfterDeath() {
+  Music.noteDeath();
   state.player.x = MAZE.start.x; state.player.y = MAZE.start.y;
   state.roomId = MAZE.startRoomId;
   state.phase = "playing";
@@ -383,10 +384,7 @@ function render() {
   ctx.save();
   Engine.applyScreenShake(ctx);
   if (room.noFog) {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = "#000";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    drawScene();
+    Engine.renderNoFog(ctx, canvas.width, canvas.height, drawScene);
   } else {
     Engine.renderWithFog(ctx, canvas.width, canvas.height, state.player, FOG_RADIUS, drawScene, {
       torches: room.torches, torchColor: MAZE.torchColor,

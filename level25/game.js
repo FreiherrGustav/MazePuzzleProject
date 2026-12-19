@@ -127,6 +127,7 @@ const state = {
 // floor/false portal) and "took any other path than the lights indicated"
 // end up here, since a wrong turn in a guided stage IS a false portal.
 function resetToStageZero() {
+  Music.noteDeath();
   state.stage = 0;
   MAZE = buildMazeForStage(0);
   state.player.x = MAZE.start.x; state.player.y = MAZE.start.y;

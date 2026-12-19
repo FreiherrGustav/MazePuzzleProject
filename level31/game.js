@@ -563,10 +563,7 @@ function drawScene() {
 function render() {
   const room = currentRoom();
   if (room.noFog) {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = "#000";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    drawScene();
+    Engine.renderNoFog(ctx, canvas.width, canvas.height, drawScene);
     return;
   }
   Engine.renderWithFog(ctx, canvas.width, canvas.height, state.player, FOG_RADIUS, drawScene, {

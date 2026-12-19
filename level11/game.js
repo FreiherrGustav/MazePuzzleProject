@@ -12,10 +12,10 @@ const FOG_RADIUS = 130;
 // Same lit-corridor / neutral-junction floor scheme as level 1, applied
 // symmetrically to both fork corridors. The hidden west branch AND
 // hiddenExit are both untouched by any of this — see hiddenFloorKeys.
-const FLOOR_NEUTRAL = "#1f2130"; // entry + hub
+const FLOOR_NEUTRAL = "#1f2130"; // hub only -- entry now matches every other floor, see CORRIDOR_FLOOR_KEYS
 const FLOOR_LIT = "#2c3049";     // every visible corridor, both sides equally
 const TORCH_COLOR = { r: 255, g: 140, b: 60 };
-const CORRIDOR_FLOOR_KEYS = ["upVert", "upHoriz", "downVert", "downHoriz"];
+const CORRIDOR_FLOOR_KEYS = ["entry", "upVert", "upHoriz", "downVert", "downHoriz"];
 
 const BUTTON_FLASH_DURATION = 0.4;
 

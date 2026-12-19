@@ -19,12 +19,12 @@ const WARP_DURATION = 0.55;
 // symmetrically to both corridors — no corridor distinguishes itself
 // visually from the other in any way, just like before, only now the
 // floor itself carries level 1's warmer color instead of a single flat one.
-const FLOOR_NEUTRAL = "#1f2130"; // entry + hub
+const FLOOR_NEUTRAL = "#1f2130"; // hub only -- entry now matches every other floor, see CORRIDOR_FLOOR_KEYS
 const FLOOR_LIT = "#2c3049";     // every visible corridor, both sides equally
 const TORCH_COLOR = { r: 255, g: 140, b: 60 };
 
 const FLOOR_LIST = Object.values(MAZE.floors);
-const CORRIDOR_FLOOR_KEYS = ["upVert", "upHoriz", "downVert", "downHoriz"];
+const CORRIDOR_FLOOR_KEYS = ["entry", "upVert", "upHoriz", "downVert", "downHoriz"];
 
 // Torches only ever sit on the long horizontal stretches, same restriction
 // level 1 uses — 2 evenly-spaced pairs for a wide corridor, 1 centered
@@ -66,6 +66,7 @@ function randomizeFork() {
 }
 
 function resetToStart(isDeath) {
+  if (isDeath) Music.noteDeath();
   state.player.x = MAZE.start.x;
   state.player.y = MAZE.start.y;
   if (isDeath) state.progress = 0;

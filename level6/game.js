@@ -22,7 +22,6 @@ const WALL_HITS_TO_UNLOCK = 3; // bump into the electrified wall this many times
 
 const FLOOR_LIT = "#2c3049";
 const TORCH_COLOR = { r: 255, g: 140, b: 60 };
-const CONFETTI_COLORS = ["#ff6b6b", "#ffd166", "#ff9e4a", "#8affc1", "#c792ff"];
 
 const FLOOR_LIST = Object.values(MAZE.floors);
 const RANDOM_SCUFF_RECT_KEYS = ["aVert", "aHoriz", "aVert2", "bVert", "bHoriz", "bHoriz2"];
@@ -57,7 +56,6 @@ const state = {
   tellSoundPlayed: false,
   deflateTimer: 0,
   deflated: false,
-  confetti: [],
   // wallHitCount is permanent once it reaches WALL_HITS_TO_UNLOCK (the
   // wall never re-locks after that). wallWasBlocked tracks the PREVIOUS
   // frame's contact state so a hit only counts on the rising edge of
@@ -98,30 +96,11 @@ function triggerFakeVictory() {
   state.phase = "fakeVictory";
   state.deflateTimer = 0;
   state.deflated = false;
-  state.confetti = [];
-  for (let i = 0; i < 28; i++) {
-    const ang = Math.random() * Math.PI * 2;
-    const speed = 60 + Math.random() * 140;
-    state.confetti.push({
-      x: state.player.x, y: state.player.y,
-      vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed - 80,
-      color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
-      life: 1, rot: Math.random() * Math.PI * 2, vrot: (Math.random() - 0.5) * 8,
-    });
-  }
   SFX.fanfare();
 }
 
 function updateFakeVictory(dt) {
   state.deflateTimer += dt;
-  for (const p of state.confetti) {
-    p.vy += 260 * dt;
-    p.x += p.vx * dt; p.y += p.vy * dt;
-    p.rot += p.vrot * dt;
-    if (state.deflateTimer > DEFLATE_TROMBONE_AT - 0.05) p.life -= dt * 1.3;
-  }
-  state.confetti = state.confetti.filter((p) => p.life > 0);
-
   if (!state.deflated && state.deflateTimer >= DEFLATE_TROMBONE_AT) {
     SFX.sadTrombone();
     Engine.playFallScream();
@@ -131,7 +110,6 @@ function updateFakeVictory(dt) {
   if (state.deflateTimer >= DEFLATE_RESET_AT) {
     state.player.x = MAZE.start.x;
     state.player.y = MAZE.start.y;
-    state.confetti = [];
     state.tellDwell = 0;
     state.tellSoundPlayed = false;
     state.wallHitCount = 0; // full reset -- three fresh hits needed again
@@ -268,18 +246,6 @@ function drawExits() {
     : { color: "rgba(255,255,255,0.35)", glow: false });
 }
 
-function drawConfetti() {
-  for (const p of state.confetti) {
-    ctx.save();
-    ctx.globalAlpha = Math.max(0, p.life);
-    ctx.translate(p.x, p.y);
-    ctx.rotate(p.rot);
-    ctx.fillStyle = state.deflateTimer > DEFLATE_TROMBONE_AT ? "#888a92" : p.color;
-    ctx.fillRect(-3, -3, 6, 6);
-    ctx.restore();
-  }
-}
-
 function drawPlayer() {
   let sy = 1, sx = 1, jx = 0, jy = 0, fillColor = "#eee", ringColor = "rgba(220,220,230,0.9)";
   if (state.phase === "fakeVictory" && state.deflateTimer > DEFLATE_TROMBONE_AT) {
@@ -324,27 +290,9 @@ function render() {
     drawDecor();
     drawSecretWall();
     drawExits();
-    drawConfetti();
     drawPlayer();
     drawElectrify();
   });
-
-  if (state.phase === "fakeVictory" && state.deflateTimer < DEFLATE_TROMBONE_AT) {
-    ctx.save();
-    ctx.font = "bold 28px system-ui, sans-serif";
-    ctx.fillStyle = "rgba(255,255,255,0.9)";
-    ctx.textAlign = "center";
-    ctx.fillText("YOU ESCAPED!", state.player.x, state.player.y - FOG_RADIUS - 16);
-    ctx.restore();
-  } else if (state.phase === "fakeVictory") {
-    ctx.save();
-    const p = Math.min(1, (state.deflateTimer - DEFLATE_TROMBONE_AT) / 0.5);
-    ctx.font = `${Math.max(10, 28 - p * 18)}px system-ui, sans-serif`;
-    ctx.fillStyle = `rgba(200,200,210,${0.9 - p * 0.7})`;
-    ctx.textAlign = "center";
-    ctx.fillText("...oh.", state.player.x, state.player.y - FOG_RADIUS - 16);
-    ctx.restore();
-  }
 }
 
 Engine.startLoop(update, render);

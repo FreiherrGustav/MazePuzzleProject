@@ -68,6 +68,7 @@ const state = {
 };
 
 function resetToStart() {
+  Music.noteDeath();
   rerollPuzzle();
   state.location = "hub";
   state.currentRoomIdx = null;
@@ -346,10 +347,13 @@ function update(dt) {
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
 
+// The hidden north path stays visually hidden (pure black, no shape) even
+// once unlocked and walkable -- same "hidden means literally invisible,
+// not just undecorated" convention every other hidden corridor in this
+// project uses. Only currentHubFloorList() below cares whether it's
+// actually earned yet; drawing never does.
 function drawHubFloors() {
-  const floors = { ...MAZE.floors };
-  if (!state.unlocked) delete floors[MAZE.northBranchKey];
-  Engine.drawFloors(ctx, floors, { hiddenKeys: MAZE.hiddenFloorKeys, litColor: FLOOR_LIT });
+  Engine.drawFloors(ctx, MAZE.floors, { hiddenKeys: [...MAZE.hiddenFloorKeys, MAZE.northBranchKey], litColor: FLOOR_LIT });
 }
 
 function drawTorches() {
@@ -404,7 +408,7 @@ function drawSconces() {
 // near one, facing the gap, always does) read as an actual bounded room
 // rather than a featureless colored plane running off into the distance.
 function drawMinotaurRoomFloor() {
-  if (state.currentRoomIdx !== state.minotaurRoomIdx) return;
+  if (state.currentRoomIdx !== state.minotaurRoomIdx || !state.minotaurRevealTriggered) return;
   const floor = currentRoom().minotaurPatrol.floor;
   ctx.fillStyle = FLOOR_LIT;
   ctx.fillRect(floor.x, floor.y, floor.w, floor.h);
@@ -414,7 +418,7 @@ function drawMinotaurRoomFloor() {
 }
 
 function drawMinotaurVignette() {
-  if (!minotaurGlimpse || state.currentRoomIdx !== state.minotaurRoomIdx) return;
+  if (!minotaurGlimpse || state.currentRoomIdx !== state.minotaurRoomIdx || !state.minotaurRevealTriggered) return;
   Minotaur.draw(ctx, minotaurGlimpse);
 }
 let minotaurGlimpse = null;
@@ -455,9 +459,24 @@ function drawEatenSequence() {
   Tiger.drawEaten(ctx, state.player, progress, PLAYER_R);
 }
 
+// The expanding black hole/portal opening beneath the player -- present
+// in every other level with a floor/portal trap (level21, level25, etc.)
+// but missing here: this level's own version only ever shrank/rotated/
+// faded the player figure, with no actual dark portal ever drawn opening
+// underneath them, for either trap type (floor or portal -- both share
+// this same sequence, only the SFX cue differs, same as every other
+// level with this trap trio).
 function drawFallingSequence() {
   if (state.phase !== "falling") return;
   const p = Math.min(1, state.fallTimer / FALL_DURATION);
+
+  const holeR = PLAYER_R * (1.5 + p * 3);
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, p * 2.5);
+  ctx.fillStyle = "#000";
+  ctx.beginPath(); ctx.arc(state.player.x, state.player.y, holeR, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+
   ctx.save();
   ctx.globalAlpha = Math.max(0, 1 - p);
   ctx.translate(state.player.x, state.player.y);
@@ -482,15 +501,28 @@ function drawHubScene() {
   drawPlayer();
 }
 
-function drawRoomScene() {
-  drawMinotaurRoomFloor();
+// Split into "near" (this small room itself -- always drawn through the
+// ordinary player-carried torch fog, exactly like every other room) and
+// "far" (the Minotaur's own floor + sprite, across the gap -- drawn once,
+// separately, at a flat alpha equal to the reveal's own progress). Keeping
+// these as two distinct passes, composited only once each, is what avoids
+// the double-exposure seam a single shared drawRoomScene() used to produce
+// when render()'s old two-pass reveal technique re-drew the far wall a
+// second time inside the small "stay crisp near the player" circle --
+// visible as a stray extra wall segment wherever that circle happened to
+// reach across the gap.
+function drawNearRoomScene() {
   drawRoomFloors();
   drawSconces();
-  drawMinotaurVignette();
   drawTiger();
   drawPlayer();
   drawEatenSequence();
   drawFallingSequence();
+}
+
+function drawFarRoomScene() {
+  drawMinotaurRoomFloor();
+  drawMinotaurVignette();
 }
 
 function drawEscapeFloors() {
@@ -505,43 +537,36 @@ function drawEscapeScene() {
 
 function render() {
   // The escape room is noFog, same "always fully visible, no fog-of-war"
-  // convention level24-32's own finale rooms already use -- skip the fog
-  // wrapper entirely rather than passing an oversized radius.
+  // convention level25-33's own finale rooms already use -- Engine.renderNoFog
+  // handles the flat fill plus a screen-edge vignette (so it still reads as
+  // a lit room, not an undecorated rectangle) instead of the player-carried
+  // torch gradient.
   if (state.location === "escape") {
-    ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
-    ctx.fillStyle = "#000";
-    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-    drawEscapeScene();
+    Engine.renderNoFog(ctx, CANVAS_W, CANVAS_H, drawEscapeScene);
     return;
   }
-  const reveal = state.location === "room" ? minotaurRevealProgress() : 0;
-  if (reveal > 0) {
-    // Two passes, not a growing hard-edged circle: a dim background pass
-    // covering the whole canvas at the current reveal's own alpha (the
-    // "transparency effect... gradually coming up"), then the ordinary
-    // small fog circle drawn on top at full opacity, so what's right
-    // around the player always stays crisp while the rest of the room
-    // (Minotaur included, wherever he's currently patrolling) softly
-    // materializes behind it over MINOTAUR_REVEAL_FADE_SEC.
-    ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
-    ctx.fillStyle = "#000";
-    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-    ctx.save();
-    ctx.globalAlpha = reveal;
-    drawRoomScene();
-    ctx.restore();
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(state.player.x, state.player.y, FOG_RADIUS, 0, Math.PI * 2);
-    ctx.clip();
-    drawRoomScene();
-    ctx.restore();
-    return;
-  }
+  // The near room always renders through the ordinary player-carried torch
+  // fog, exactly like every other room in the level. The Minotaur's own
+  // far scene, when in his room, is composited separately on top at a flat
+  // alpha equal to the reveal's own progress -- a one-way latch that only
+  // ever grows, regardless of the player's current distance from it -- so
+  // it never regresses, and it's only ever drawn once per frame (no second
+  // pass re-drawing it inside a "stay crisp near the player" circle, which
+  // used to create a visible stray extra wall wherever that circle reached
+  // across the gap).
   Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, state.player, FOG_RADIUS, () => {
     if (state.location === "hub") drawHubScene();
-    else drawRoomScene();
+    else drawNearRoomScene();
   });
+  if (state.location === "room") {
+    const reveal = minotaurRevealProgress();
+    if (reveal > 0) {
+      ctx.save();
+      ctx.globalAlpha = reveal;
+      drawFarRoomScene();
+      ctx.restore();
+    }
+  }
 }
 
 Engine.startLoop(update, render);

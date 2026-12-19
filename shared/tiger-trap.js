@@ -164,6 +164,12 @@ const Tiger = (() => {
     if (!tiger.chasing) {
       tiger.chasing = true;
       playWakeCue();
+      // One shared wake point for every level that uses this module, so
+      // it's the natural hook for shared/stats.js's "the beast has
+      // crossed your path N times" counter -- fires on every wake, not
+      // just a catch, same as Music.setIntense(true) below only fires on
+      // an actual catch.
+      if (typeof Stats !== "undefined") Stats.recordTigerEncounter();
     }
 
     const dx = player.x - tiger.x, dy = player.y - tiger.y;

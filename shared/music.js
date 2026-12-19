@@ -43,7 +43,19 @@ const Music = (() => {
     { file: "maze puzzle theme 3 - 3rd theme.mp3" },
     { file: "maze puzzle theme 4 - second theme.mp3" },
   ];
-  const INTENSE_TRACK = { file: "maze puzzle theme 2-2 - fast.mp3" };
+  // Two interchangeable "fast" tracks -- whichever gets picked, picked
+  // fresh at random every time setIntense(true) actually activates (not
+  // once per page), so two intense moments in the same level don't
+  // necessarily play the same one.
+  const INTENSE_TRACKS = [
+    { file: "maze puzzle theme 2-2 - fast.mp3" },
+    { file: "maze puzzle theme fast 1.mp3" },
+  ];
+  // Same file engine-core.js's own fireWinBeat() plays on a win -- MUSIC_DIR
+  // sits one level up from every level folder, same as engine-core.js's own
+  // victoryClipPath construction, just computed independently here so this
+  // file doesn't need to reach into Engine's internals for it.
+  const victoryClipPath = MUSIC_DIR + encodeURIComponent("maze puzzle victory 1 .mp3");
 
   const MASTER_VOLUME = 0.32; // real mixed/mastered tracks read far louder per unit gain than the old bare oscillators did -- tune here if it still sits wrong against a level's own SFX
   const FADE_IN_DUR = 1.4;
@@ -73,6 +85,38 @@ const Music = (() => {
   const RESUME_KEY = "sf_music_resume_v1";
   const RESUME_ELIGIBLE_RATIO = 0.5;
   const RESUME_CROSSFADE_DUR = 1.4; // matches FADE_IN_DUR's own "arriving at a level" weight, just picking back up mid-track instead of from the top
+
+  // Victory-clip handoff: "Next Trial"/"Play again" navigate immediately
+  // now (see engine-core.js's wireWinButtons()) rather than blocking on the
+  // victory clip finishing, so it stashes {elapsed: <seconds into the clip>}
+  // here right before navigating. The ambient score on the page that loads
+  // stays silent, and a freshly-created copy of the same victory clip picks
+  // up right where the last page's cut off, continuing across the
+  // navigation instead of vanishing. Only once THAT clip's own timeline
+  // reaches VICTORY_CROSSFADE_MARK_SEC does the ambient score actually
+  // crossfade in (immediately, if the elapsed time stashed was already
+  // past the mark) -- so the win always gets to breathe for a few seconds
+  // before the next level's score arrives, however long the click-through
+  // and page load actually took.
+  const VICTORY_RESUME_KEY = "sf_victory_resume_v1";
+  const VICTORY_CROSSFADE_MARK_SEC = 5;
+  const VICTORY_CROSSFADE_DUR = 1.4;
+  const VICTORY_VOLUME = 0.6; // matches engine-core.js's own fireWinBeat() volume -- the handoff shouldn't have an audible jump in loudness
+
+  // Intro -> Trial I continuity: the opening sequence's own theme (root
+  // index.html/game.js, which manages it directly via a plain <audio>
+  // element and deliberately doesn't load this file) shouldn't just vanish
+  // the instant the player crosses into level1 -- its own triggerExit()
+  // stashes {elapsed} here right before navigating (same shape as
+  // wireWinButtons' own stashVictoryContinuation in engine-core.js), and
+  // start() below picks it up: a fresh copy of the same intro clip
+  // continues from that position, and only once IT reaches its own natural
+  // end (not a fixed time mark, unlike the victory handoff above -- the
+  // request was explicitly "wait for conclusion") does the ambient score
+  // actually fade in.
+  const INTRO_RESUME_KEY = "sf_intro_resume_v1";
+  const introClipPath = MUSIC_DIR + encodeURIComponent("maze puzzle Intro.mp3");
+  const INTRO_VOLUME = 0.55; // matches the intro's own in-game volume (root game.js's fadeAudioTo target)
 
   // Ducking -- unchanged from before: levels with their own proximity audio
   // cues (a guiding hum, three tone voices, etc.) call duckForCue(0..1)
@@ -184,6 +228,101 @@ const Music = (() => {
     }
   }
 
+  // Reads back whatever wireWinButtons() stashed right before navigating
+  // (see VICTORY_RESUME_KEY above), consuming it immediately so it can
+  // only ever apply to the very next start().
+  function consumeVictoryResume() {
+    try {
+      const raw = sessionStorage.getItem(VICTORY_RESUME_KEY);
+      sessionStorage.removeItem(VICTORY_RESUME_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (typeof parsed.elapsed !== "number" || !(parsed.elapsed >= 0)) return null;
+      return parsed;
+    } catch (e) {
+      return null; // sessionStorage unavailable/corrupted -- start() just falls back to a normal start, no continuation
+    }
+  }
+
+  // Reads back whatever the intro's own triggerExit() stashed (see
+  // INTRO_RESUME_KEY above), consuming it immediately so it can only ever
+  // apply to the very next start().
+  function consumeIntroResume() {
+    try {
+      const raw = sessionStorage.getItem(INTRO_RESUME_KEY);
+      sessionStorage.removeItem(INTRO_RESUME_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (typeof parsed.elapsed !== "number" || !(parsed.elapsed >= 0)) return null;
+      return parsed;
+    } catch (e) {
+      return null; // sessionStorage unavailable/corrupted -- start() just falls back to a normal start, no continuation
+    }
+  }
+
+  // Keeps the opening sequence's theme audible across the page transition
+  // into level1: a fresh Audio() of the same intro clip, seeked to pick up
+  // where the last page's copy left off (the currentTime-before-metadata
+  // dance mirrors loadTrack()'s own resume handling above). `onEnded` (the
+  // ambient score's own fade-in) fires only once this clip reaches its own
+  // natural end -- no time-based mark like beginVictoryHandoff() above,
+  // since the intro theme should always get to play all the way through
+  // before the ambient score arrives.
+  // level1's autoplay attempt fires from a DOMContentLoaded listener (see
+  // engine-core.js's own best-effort autoplay block), which browsers do
+  // NOT treat as a user gesture -- unlike beginVictoryHandoff() above,
+  // whose autoplay attempt rides a navigation that a real button click
+  // just triggered. If a stricter browser blocks this clip's play() call
+  // outright, waiting on its 'ended' event would wait forever and the
+  // score would stay silent indefinitely (the exact "music cut off
+  // entering the first trial" symptom this guards against) -- so a
+  // rejected play() calls onEnded() immediately instead, skipping the
+  // literal continuation but never leaving the score stuck silent.
+  function beginIntroHandoff(introResume, onEnded) {
+    const clip = new Audio(introClipPath);
+    clip.volume = INTRO_VOLUME;
+    clip.currentTime = introResume.elapsed;
+    clip.addEventListener("loadedmetadata", () => { clip.currentTime = introResume.elapsed; }, { once: true });
+    let settled = false;
+    function settle(fn) { if (settled) return; settled = true; fn(); }
+    clip.addEventListener("ended", () => settle(onEnded), { once: true });
+    clip.play().catch(() => settle(onEnded));
+  }
+
+  // Keeps the just-won level's victory clip audible across the page
+  // transition: a fresh Audio() of the same file, seeked to pick up where
+  // the last page's copy left off (the currentTime-before-metadata dance
+  // mirrors loadTrack()'s own resume handling above), playing at the same
+  // volume engine-core.js's own fireWinBeat() used. `onMarkReached` (the
+  // ambient score's own fade-in) fires the instant this clip's timeline
+  // actually reaches VICTORY_CROSSFADE_MARK_SEC -- immediately, if the
+  // elapsed time stashed by the previous page was already past the mark --
+  // and only then does this clip start fading itself out, over
+  // VICTORY_CROSSFADE_DUR, so the two never just abruptly swap.
+  function beginVictoryHandoff(victoryResume, onMarkReached) {
+    const clip = new Audio(victoryClipPath);
+    clip.volume = VICTORY_VOLUME;
+    clip.currentTime = victoryResume.elapsed;
+    clip.addEventListener("loadedmetadata", () => { clip.currentTime = victoryResume.elapsed; }, { once: true });
+    clip.play().catch(() => {});
+
+    let fading = false;
+    let fadeStart = 0;
+    (function tick() {
+      if (!fading && (clip.currentTime >= VICTORY_CROSSFADE_MARK_SEC || clip.ended)) {
+        fading = true;
+        fadeStart = performance.now();
+        onMarkReached();
+      }
+      if (fading) {
+        const t = Math.min(1, (performance.now() - fadeStart) / (VICTORY_CROSSFADE_DUR * 1000));
+        clip.volume = VICTORY_VOLUME * (1 - t);
+        if (t >= 1) { clip.pause(); return; }
+      }
+      requestAnimationFrame(tick);
+    })();
+  }
+
   // Crossfades to whichever deck is passed in (already playing or just
   // loaded) over `dur` seconds, then pauses every other deck once silent --
   // pausing (never resetting currentTime here) is what lets a paused
@@ -230,8 +369,12 @@ const Music = (() => {
   // playing through it from there. But if the PREVIOUS level's own
   // fadeOutAndStop() left a resume record (won while under
   // RESUME_ELIGIBLE_RATIO through its track), that same track picks back
-  // up from that position instead, crossfading in over RESUME_CROSSFADE_DUR
-  // rather than starting at full volume -- see RESUME_KEY above.
+  // up from that position instead. Either way, the deck itself loads (and
+  // starts playing internally) right away -- what's actually gated is
+  // when it becomes AUDIBLE: immediately, normally, but held silent and
+  // deferred to beginVictoryHandoff()'s own timing if the previous page's
+  // "Next Trial"/"Play again" click stashed a victory clip still playing
+  // (see VICTORY_RESUME_KEY above).
   function start() {
     if (started) return;
     if (AMBIENT_TRACKS.length === 0) return;
@@ -239,26 +382,37 @@ const Music = (() => {
     ensureContext();
     if (ctx.state === "suspended") ctx.resume();
 
+    const victoryResume = consumeVictoryResume();
+    const introResume = consumeIntroResume(); // always consumed so a stale stash can't leak into some later, unrelated start() -- the two paths just never both apply to the same page load in practice
     const resume = consumeResumeInfo();
     mode = "ambient";
     activeDeckId = "A";
+    decks.A.gain.gain.value = 0;
+    decks.B.gain.gain.value = 0;
     if (resume) {
       rotationIdx = resume.trackIndex;
-      decks.A.gain.gain.value = 0;
-      decks.B.gain.gain.value = 0;
       loadTrack("A", AMBIENT_TRACKS[rotationIdx], { startAt: resume.position });
-      crossfadeTo("A", RESUME_CROSSFADE_DUR);
     } else {
       rotationIdx = Math.floor(Math.random() * AMBIENT_TRACKS.length);
-      decks.A.gain.gain.value = 1;
-      decks.B.gain.gain.value = 0;
       loadTrack("A", AMBIENT_TRACKS[rotationIdx]);
     }
 
     stopped = false;
-    masterGain.gain.cancelScheduledValues(ctx.currentTime);
-    masterGain.gain.setValueAtTime(0.0001, ctx.currentTime);
-    masterGain.gain.exponentialRampToValueAtTime(MASTER_VOLUME, ctx.currentTime + FADE_IN_DUR);
+    const ambientFadeDur = resume ? RESUME_CROSSFADE_DUR : FADE_IN_DUR;
+    function beginAmbientFadeIn() {
+      const now = ctx.currentTime;
+      masterGain.gain.cancelScheduledValues(now);
+      masterGain.gain.setValueAtTime(0.0001, now);
+      masterGain.gain.exponentialRampToValueAtTime(MASTER_VOLUME, now + ambientFadeDur);
+      crossfadeTo("A", ambientFadeDur);
+    }
+    if (victoryResume) {
+      beginVictoryHandoff(victoryResume, beginAmbientFadeIn);
+    } else if (introResume) {
+      beginIntroHandoff(introResume, beginAmbientFadeIn);
+    } else {
+      beginAmbientFadeIn();
+    }
 
     pollTimer = setInterval(pollTick, POLL_MS);
   }
@@ -306,21 +460,45 @@ const Music = (() => {
     duckGain.gain.setTargetAtTime(gainMult, ctx.currentTime, 0.3);
   }
 
+  // Fires once, the instant the currently-playing intense track reaches
+  // its own natural end (see setIntense(true)'s own 'ended' listener
+  // below) -- NOT a blind timer. An earlier version of this used a fixed
+  // INTENSE_MAX_DURATION_MS safety timeout instead, which cut the track
+  // off mid-play (audibly "randomly" reverting to ambient) regardless of
+  // the track's own length or whether the level's own trigger condition
+  // was still active. Letting the track play through in full and reverting
+  // exactly on its own 'ended' event is both simpler and correct: it can
+  // never loop forever (the track isn't set to loop -- see loadTrack()
+  // below), so noteDeath()/notePlayerMoved()'s own death-streak escalation
+  // still can't get stuck playing intense indefinitely, but nothing ever
+  // cuts it short before its conclusion either.
+  function handleIntenseEnded() {
+    if (mode !== "intense") return; // already reverted for some other reason (a death's own respawn, etc.) -- nothing to do
+    setIntense(false);
+  }
+
   // Swaps to/from the "fast" secondary track -- a level's own call, for
   // whatever in-level moment (a chase, a countdown) it decides warrants a
-  // more intense cue. active=true crossfades onto a freshly-restarted
-  // INTENSE_TRACK (looping, since how long the moment lasts isn't known in
-  // advance); active=false crossfades back to the ambient track that was
-  // paused mid-track when intense started, resuming it exactly where it
-  // left off rather than restarting the rotation. Calling either state
-  // redundantly (already active/already inactive) is a harmless no-op.
+  // more intense cue, or noteDeath()/notePlayerMoved()'s own death-streak
+  // escalation below. active=true crossfades onto a freshly-restarted,
+  // randomly-picked member of INTENSE_TRACKS -- played once through, not
+  // looped, so it always has a natural conclusion (see
+  // handleIntenseEnded() above) rather than needing an arbitrary cutoff;
+  // active=false (whether called by a level directly, e.g. a death's own
+  // respawn, or by the track finishing on its own) crossfades back to the
+  // ambient track that was paused mid-track when intense started, resuming
+  // it exactly where it left off rather than restarting the rotation.
+  // Calling either state redundantly (already active/already inactive) is
+  // a harmless no-op.
   function setIntense(active) {
     if (!started || stopped) return;
     if (active) {
       if (mode === "intense") return;
       mode = "intense";
       const targetDeck = otherDeck(activeDeckId);
-      loadTrack(targetDeck, INTENSE_TRACK, { loop: true });
+      const track = INTENSE_TRACKS[Math.floor(Math.random() * INTENSE_TRACKS.length)];
+      loadTrack(targetDeck, track);
+      decks[targetDeck].audio.addEventListener("ended", handleIntenseEnded, { once: true });
       crossfadeTo(targetDeck, INTENSE_CROSSFADE_DUR);
     } else {
       if (mode !== "intense") return;
@@ -331,7 +509,77 @@ const Music = (() => {
     }
   }
 
-  return { start, fadeOutAndStop, duckForCue, setIntense };
+  // Death-streak escalation, layered on top of whatever level-specific
+  // conditions already call setIntense() directly (a chase, a skull-trap
+  // proximity, whatever) -- this is a second, independent trigger, not a
+  // replacement. A simple in-memory counter, reset for free every time
+  // this module reloads (a genuine "Play again"/new-level page load), so
+  // it naturally means "deaths on THIS attempt at this level," never
+  // carrying over.
+  //
+  // Every level that has a real death calls noteDeath() from its own
+  // respawn function the instant a death happens (see each level's own
+  // resetToStart()/resetAfterDeath()/resetToStageZero()/
+  // resetPositionOnly()). From the 2nd death on, this doesn't switch the
+  // score immediately -- it arms a pending flag instead, and every level's
+  // OWN existing Music.setIntense(false) call (already part of that same
+  // respawn) still puts the score back to ambient right away, same as
+  // before this existed. notePlayerMoved(true) is what actually fires the
+  // escalation, the instant the player takes their first step afterward --
+  // called every frame, for every level, from Engine.initInput()'s own
+  // getMoveVec() (see engine-core.js), so no level needs to call this
+  // itself. The crossfade this produces (via setIntense(true)'s own
+  // INTENSE_CROSSFADE_DUR) reads as the score reacting to the player
+  // moving again, not to the death itself.
+  const DEATH_STREAK_THRESHOLD = 2;
+  let deathCount = 0;
+  let pendingIntenseOnMove = false;
+
+  function noteDeath() {
+    deathCount += 1;
+    if (deathCount >= DEATH_STREAK_THRESHOLD) pendingIntenseOnMove = true;
+    // Also the one place every level's own death funnels through, so it's
+    // the natural hook for the lifetime death counter shared/stats.js
+    // keeps for the narrative-fragment features -- guarded since stats.js
+    // is an independent, optional module or load order isn't guaranteed.
+    if (typeof Stats !== "undefined") Stats.recordDeath();
+  }
+
+  function notePlayerMoved(isMoving) {
+    if (!isMoving || !pendingIntenseOnMove) return;
+    if (!started || stopped) return; // not ready yet -- stays armed for the next real movement tick
+    pendingIntenseOnMove = false;
+    setIntense(true);
+  }
+
+  // Best-effort recovery for the one case start() can get itself stuck
+  // silent: its own autoplay attempt (used for the intro/victory
+  // continuation paths above, both of which fire from a non-gesture
+  // context -- a DOMContentLoaded listener, or a navigation microtask)
+  // gets blocked by a strict browser, leaving the currently active deck
+  // paused with no code left anywhere that will ever retry it (start()
+  // itself already ran, and calling it again is a guaranteed no-op behind
+  // its own `started` guard). The very first REAL gesture the player makes
+  // on the page is a trusted event a `.play()` call can reliably ride, so
+  // this just double-checks the active deck actually caught on and, if
+  // not, gives it that one retry. A harmless no-op the overwhelming
+  // majority of the time (the ordinary click-gated Music.start() call
+  // already succeeds on its own).
+  function ensurePlaying() {
+    if (!started || stopped || !ctx) return;
+    if (ctx.state === "suspended") ctx.resume();
+    const active = activeDeckId && decks[activeDeckId];
+    if (active && active.audio.paused) active.audio.play().catch(() => {});
+  }
+  try {
+    window.addEventListener("pointerdown", ensurePlaying);
+    window.addEventListener("keydown", ensurePlaying);
+  } catch (e) {
+    // no window -- this file loaded somewhere without a real DOM (a test
+    // harness, say); nothing to recover, nothing to attach to
+  }
+
+  return { start, fadeOutAndStop, duckForCue, setIntense, noteDeath, notePlayerMoved };
 })();
 
 /* ============================================================================

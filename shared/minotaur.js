@@ -474,6 +474,10 @@ const Minotaur = (() => {
         if (m.noticeTimer >= (opts.noticeDelay || 3)) {
           m.noticed = true;
           speak(m, opts.returningEncounter ? returningHelloAudio : helloAudio);
+          // One shared "an encounter began" point across every level that
+          // uses this module -- the natural hook for shared/stats.js's
+          // own encounter counter.
+          if (typeof Stats !== "undefined") Stats.recordMinotaurEncounter();
         }
       } else {
         m.phraseTimer -= dt;

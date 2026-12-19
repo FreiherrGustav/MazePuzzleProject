@@ -296,11 +296,29 @@ function alphaHex(a) {
 // instead of the naturally darker colors (brown, green) getting the
 // intended vividness while the naturally bright ones blow straight to
 // white.
+//
+// That alone wasn't the whole fix, though: it only bounds a SINGLE puff's
+// own brightest channel, not what happens once multiple of the 5 puffs
+// below overlap. Each puff's radius (0.42x the room's larger dimension)
+// is bigger than half this room's own width, and the drift/wobble range
+// is small relative to that radius, so in a room this narrow most or all
+// 5 puffs overlap substantially near the center almost all the time --
+// "lighter" blending adds each one's contribution on top of the last, so
+// a channel that colorIntensityScale() bounded to a safe ceiling for ONE
+// puff still gets multiplied by however many puffs happen to be stacked
+// there, pushing it toward 255 anyway (confirmed live: magenta's mist
+// still had a washed-out near-white core even with colorIntensityScale()
+// in place, exactly the bug this comment used to only half-explain).
+// PUFF_STACK_SAFETY divides the per-puff alpha down further so the
+// worst case (all PUFFS puffs fully overlapping) reproduces roughly the
+// SAME target ceiling a single puff already aimed for, instead of
+// silently multiplying it by the overlap count.
 const MIST_INTENSITY_TARGET = 0.62; // the "brightest channel after scaling" every color is normalized toward
+const PUFF_STACK_SAFETY = 2.5; // a middle ground between "1 puff visible in isolation" and "all 5 fully overlapping" -- bounding for the true worst case (5) left the effect too faint to read as a color at all
 function colorIntensityScale(hex) {
   const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
   const maxChannel = Math.max(r, g, b) / 255;
-  return Math.min(1, MIST_INTENSITY_TARGET / maxChannel);
+  return Math.min(1, MIST_INTENSITY_TARGET / maxChannel) / PUFF_STACK_SAFETY;
 }
 
 // A revealed room's own colored mist -- several soft, slowly-drifting

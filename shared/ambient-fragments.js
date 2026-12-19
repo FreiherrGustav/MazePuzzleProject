@@ -12,7 +12,7 @@
 const AmbientFragments = (() => {
   const ENABLED = true;
 
-  const SHOW_CHANCE = 0.35; // rare/occasional -- a discovery, not a fixture
+  const SHOW_CHANCE = 0.85; // frequent -- a near-fixture of the hub, not a rare easter egg
   const STORAGE_KEY = "sf_fragments_seen_v1"; // isolated to this feature only, no other project state lives here
   const FADE_IN_MS = 2400;
 

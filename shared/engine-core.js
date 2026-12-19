@@ -127,7 +127,21 @@ const Engine = (() => {
     // level already followed, now centralized instead of re-derived per file.
     function getMoveVec() {
       const kv = computeKeyVec();
-      return (kv.x !== 0 || kv.y !== 0) ? kv : stickVec;
+      const vec = (kv.x !== 0 || kv.y !== 0) ? kv : stickVec;
+      // Every level already calls this once per frame to drive its own
+      // player movement, so it's a free, universal hook for Music's own
+      // death-streak escalation (see shared/music.js's noteDeath()/
+      // notePlayerMoved()) -- no level needs to call this itself.
+      const isMoving = vec.x !== 0 || vec.y !== 0;
+      if (typeof Music !== "undefined" && Music.notePlayerMoved) {
+        Music.notePlayerMoved(isMoving);
+      }
+      // Same free per-frame hook, for shared/stats.js's own approximate
+      // "paces walked" flavor counter.
+      if (typeof Stats !== "undefined" && Stats.recordStepTick) {
+        Stats.recordStepTick(isMoving);
+      }
+      return vec;
     }
 
     return { getMoveVec };
@@ -246,6 +260,29 @@ const Engine = (() => {
   // the clip.
   // ==========================================================================
 
+  // Every ordinary corridor-scale level just hardcodes FOG_RADIUS=130 in
+  // its own game.js. The room+rocks family (levels 13-18) shares one much
+  // bigger room (400x260) that 130 doesn't come close to covering from its
+  // own center, so those levels compute their own FOG_RADIUS from that
+  // room's rect instead -- see this function. Any future level built
+  // around a similarly (or differently) large room just needs to call
+  // this with ITS OWN room rect in its own maze-data.js to get a fog halo
+  // sized to match automatically, rather than a developer having to
+  // notice the mismatch and hand-tune a bigger magic number themselves.
+  // Half the room's own diagonal (so the fog reaches every corner from
+  // center) plus a margin (so a sliver of whatever's just past the walls
+  // -- a corridor mouth, a torch -- still peeks in too), floored at the
+  // project's own baseline 130 so this only ever GROWS the halo for a
+  // bigger room, never shrinks it for a smaller one.
+  const BASELINE_FOG_RADIUS = 130;
+  function fogRadiusForRoom(rect, opts) {
+    opts = opts || {};
+    const margin = opts.margin != null ? opts.margin : 30;
+    const min = opts.min != null ? opts.min : BASELINE_FOG_RADIUS;
+    const halfDiagonal = Math.hypot(rect.w, rect.h) / 2;
+    return Math.max(min, halfDiagonal + margin);
+  }
+
   // How far beyond fogRadius a torch's own glow can still faintly bleed
   // through -- see the distant-torch-glow block below.
   const TORCH_BLEED_RANGE = 90;
@@ -258,20 +295,38 @@ const Engine = (() => {
   // and rooms not yet close enough to fully reveal. Omit it (every
   // existing call site, unchanged) and this is a no-op -- the fog renders
   // exactly as it always has.
+  // "Slightly bigger, same proportions" halo -- every caller keeps passing
+  // its own unchanged FOG_RADIUS constant; the enlargement (and the
+  // torch-bleed threshold that has to track it) lives in this one place.
+  const FOG_HALO_SCALE = 1.15;
+
   function renderWithFog(ctx, canvasW, canvasH, player, fogRadius, drawScene, opts) {
     opts = opts || {};
+    const radius = fogRadius * FOG_HALO_SCALE;
     ctx.clearRect(0, 0, canvasW, canvasH);
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, canvasW, canvasH);
 
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(player.x, player.y, fogRadius, 0, Math.PI * 2);
-    ctx.clip();
-
+    // Drawn unclipped, then dimmed by the torch-light gradient below --
+    // same end result as the old hard circular clip (nothing beyond
+    // radius ever shows, since the gradient's last stop is opaque
+    // black and a canvas radial gradient holds that color past its own
+    // outer radius too), but with a gradual falloff approaching the edge
+    // instead of a crisp cutoff.
     drawScene();
 
-    ctx.restore();
+    // Torch-carried falloff: full brightness at the player's own position,
+    // a slight dim beginning almost immediately, then a steady fade the
+    // rest of the way out to fully opaque black at the halo's edge --
+    // reads as a torch the player is holding, not a flashlight cutting a
+    // clean circle. Purely a paint-order change: fogRadius itself, and
+    // every distance/trigger check built on it elsewhere, is untouched.
+    const grad = ctx.createRadialGradient(player.x, player.y, 0, player.x, player.y, radius);
+    grad.addColorStop(0, "rgba(0,0,0,0)");
+    grad.addColorStop(0.25, "rgba(0,0,0,0.15)");
+    grad.addColorStop(1, "rgba(0,0,0,1)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, canvasW, canvasH);
 
     if (opts.torches && opts.torches.length) {
       const c = opts.torchColor || DEFAULT_TORCH_COLOR;
@@ -279,8 +334,8 @@ const Engine = (() => {
       ctx.globalCompositeOperation = "lighter";
       for (const t of opts.torches) {
         const d = Math.hypot(t.x - player.x, t.y - player.y);
-        if (d <= fogRadius || d > fogRadius + TORCH_BLEED_RANGE) continue;
-        const falloff = 1 - (d - fogRadius) / TORCH_BLEED_RANGE;
+        if (d <= radius || d > radius + TORCH_BLEED_RANGE) continue;
+        const falloff = 1 - (d - radius) / TORCH_BLEED_RANGE;
         const alpha = 0.35 * falloff * falloff; // faint, and fades fast near the outer edge
         const r = 30;
         const grad = ctx.createRadialGradient(t.x, t.y, 0, t.x, t.y, r);
@@ -292,16 +347,47 @@ const Engine = (() => {
       ctx.restore();
     }
 
-    ctx.strokeStyle = "rgba(255,255,255,0.12)";
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(player.x, player.y, fogRadius, 0, Math.PI * 2); ctx.stroke();
+    // No hard-edge ring drawn anymore -- a crisp boundary line would fight
+    // the soft torch-light falloff above; the gradient's own fade is the
+    // only edge cue now.
 
     // Polish pass: the animated grayscale pixel-noise vignette border (see
-    // drawPolishVignette below). Drawn last, after the fog clip/restore
-    // above, so it's a stable frame around the whole canvas rather than
-    // something the circular fog clip or the player's position affects.
+    // drawPolishVignette below). Drawn last, after the fog gradient above,
+    // so it's a stable frame around the whole canvas rather than something
+    // the fog or the player's position affects.
     // The one guarded call in this whole function that isn't original --
     // everything else above is untouched.
+    if (POLISH_ENABLED) drawPolishVignette(ctx, canvasW, canvasH);
+  }
+
+  // A handful of rooms across the project (escape-room finales, mostly)
+  // are deliberately "noFog" -- fully lit, no player-carried torch, so the
+  // whole space reads at once instead of through a moving circle. Left
+  // completely flat, though, that read as an undecorated rectangle rather
+  // than a genuinely LIT room. This gives it the same torch-light falloff
+  // renderWithFog's own gradient uses (identical stop values), just
+  // centered on the canvas itself and reaching all the way out to the
+  // farthest corner -- so the fade stays concentrated at the very edges/
+  // corners of the screen (a straight edge's midpoint only dims partway,
+  // a true corner goes fully dark) rather than eating into the room's own
+  // interior, since these rooms are built to fit inside the canvas with
+  // margin to spare.
+  function renderNoFog(ctx, canvasW, canvasH, drawScene) {
+    ctx.clearRect(0, 0, canvasW, canvasH);
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, canvasW, canvasH);
+
+    drawScene();
+
+    const cx = canvasW / 2, cy = canvasH / 2;
+    const radius = Math.hypot(cx, cy);
+    const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+    grad.addColorStop(0, "rgba(0,0,0,0)");
+    grad.addColorStop(0.25, "rgba(0,0,0,0.15)");
+    grad.addColorStop(1, "rgba(0,0,0,1)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, canvasW, canvasH);
+
     if (POLISH_ENABLED) drawPolishVignette(ctx, canvasW, canvasH);
   }
 
@@ -834,9 +920,12 @@ const Engine = (() => {
     const now = performance.now() / 1000;
     for (const t of torches) {
       const seed = ((t.x * 12.9898 + t.y * 78.233) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
-      const flicker = Math.sin(now * 0.7 + seed) * 0.55
-                     + Math.sin(now * 1.6 + seed * 1.7) * 0.3
-                     + Math.sin(now * 0.35 + seed * 0.4) * 0.2;
+      // Frequencies scaled up 2.5x from the original (0.7/1.6/0.35) --
+      // same three-wave shape and ~1px total swing, just fast enough to
+      // actually read as a flicker instead of a barely-perceptible drift.
+      const flicker = Math.sin(now * 1.75 + seed) * 0.55
+                     + Math.sin(now * 4.0 + seed * 1.7) * 0.3
+                     + Math.sin(now * 0.875 + seed * 0.4) * 0.2;
       const r = 22 + flicker;
       const grad = ctx.createRadialGradient(t.x, t.y, 0, t.x, t.y, r);
       grad.addColorStop(0, `rgba(${c.r},${c.g},${c.b},0.55)`);
@@ -905,41 +994,40 @@ const Engine = (() => {
 
   const LAST_LEVEL = 32;
 
+  // At the end of every chapter except the first, "Next Trial" returns to
+  // the opening sequence's own room (root index.html) instead of going
+  // straight to the next level -- see that page's own RETURN_MODE, which
+  // reads this same query param and runs a chapter-specific puzzle there
+  // before letting the player continue on to the level named on the right.
+  // Only chapters 2, 3, and 4 have a built return-room puzzle so far (see
+  // root game.js) -- 28/32 are deliberately left on the normal
+  // straight-to-next-level path until those get built too.
+  const RETURN_ROOM_AFTER_LEVEL = { 12: "return=2", 18: "return=3", 25: "return=4" };
+
   function nextLevelHref() {
     const m = location.pathname.match(/\/level(\d+)\//);
     if (!m) return "level2/index.html"; // currently on the root level (level 1)
     const n = parseInt(m[1], 10);
+    if (RETURN_ROOM_AFTER_LEVEL[n]) return `../index.html?${RETURN_ROOM_AFTER_LEVEL[n]}`;
     return n >= LAST_LEVEL ? "../levels.html" : `../level${n + 1}/index.html`;
   }
 
-  // Lets the victory clip (see the polish pass's fireWinBeat(), which
-  // stashes it on Engine._victoryAudio) go out on its own terms instead of
-  // being cut off mid-note by the page navigating away underneath it. If
-  // there's meaningfully more than NEXT_ACTION_FADE_MS left, gives it a
-  // quick courtesy fade-out first; otherwise just waits for it to finish
-  // naturally (capped by a safety timeout in case 'ended' never fires --
-  // a stalled load, an autoplay block, whatever). If the clip isn't
-  // playing at all (polish pass disabled, already finished, never
-  // started), `action` runs immediately -- this never adds a delay that
-  // wasn't already implied by real audio still playing.
-  const NEXT_ACTION_FADE_MS = 900;
-  function afterVictoryClip(action) {
+  // Stashes the victory clip's (see the polish pass's fireWinBeat(), which
+  // stashes it on Engine._victoryAudio) current position so the page
+  // that's about to load can pick a fresh copy of it up from exactly here
+  // -- see Music.js's own VICTORY_RESUME_KEY/beginVictoryHandoff(), which
+  // reads this the instant the next page calls Music.start(). Never
+  // delays the click itself: the button's own action (reload, or
+  // navigating to the next level) always runs immediately afterward, on
+  // the same tick.
+  const VICTORY_RESUME_KEY = "sf_victory_resume_v1";
+  function stashVictoryContinuation() {
     const clip = Engine._victoryAudio;
-    if (!clip || clip.paused || clip.ended) { action(); return; }
-    const remaining = (clip.duration || 0) - clip.currentTime;
-    if (isFinite(remaining) && remaining * 1000 > NEXT_ACTION_FADE_MS) {
-      const startVol = clip.volume;
-      const t0 = performance.now();
-      (function fadeOut() {
-        const t = Math.min(1, (performance.now() - t0) / NEXT_ACTION_FADE_MS);
-        clip.volume = startVol * (1 - t);
-        if (t < 1) requestAnimationFrame(fadeOut); else action();
-      })();
-    } else {
-      let done = false;
-      const finish = () => { if (!done) { done = true; action(); } };
-      clip.addEventListener("ended", finish, { once: true });
-      setTimeout(finish, Math.max(0, remaining * 1000) + 150);
+    if (!clip || clip.paused || clip.ended) return;
+    try {
+      sessionStorage.setItem(VICTORY_RESUME_KEY, JSON.stringify({ elapsed: clip.currentTime }));
+    } catch (e) {
+      // sessionStorage unavailable -- the next page just starts its ambient score normally, no continuation
     }
   }
 
@@ -948,13 +1036,15 @@ const Engine = (() => {
     if (restartBtn) restartBtn.addEventListener("click", () => {
       if (restartBtn.disabled) return;
       restartBtn.disabled = true;
-      afterVictoryClip(() => location.reload());
+      stashVictoryContinuation();
+      location.reload();
     });
     const nextBtn = document.getElementById("nextLevelBtn");
     if (nextBtn) nextBtn.addEventListener("click", () => {
       if (nextBtn.disabled) return;
       nextBtn.disabled = true;
-      afterVictoryClip(() => { location.href = nextLevelHref(); });
+      stashVictoryContinuation();
+      location.href = nextLevelHref();
     });
   }
 
@@ -963,7 +1053,7 @@ const Engine = (() => {
     initInput,
     initInteract,
     startLoop,
-    renderWithFog,
+    renderWithFog, renderNoFog, fogRadiusForRoom,
     triggerScreenShake, applyScreenShake,
     spawnDust, updateDust, drawDust,
     drawPlayer: defaultDrawPlayer,
@@ -975,6 +1065,82 @@ const Engine = (() => {
     drawOrb, drawFloors, drawScuffs, drawTorches, drawDecor,
     torchesForHorizCorridor, randomScuffsForRect,
   };
+})();
+
+// ============================================================================
+// Victory-clip continuity: best-effort autoplay immediately on page load,
+// no click required, when this load followed a "Next Trial"/"Play again"
+// click (see wireWinButtons()'s stash above, and Music.js's own
+// beginVictoryHandoff() which actually consumes it). That click is itself
+// a user gesture, and some browsers (Chrome especially) still honor it as
+// "transient activation" for the very next page's own first autoplay
+// attempt, immediately after a same-tab, gesture-driven navigation --
+// letting the continuing clip pick up with essentially no silent gap,
+// rather than waiting for the player to click again on the new page.
+// Waits for DOMContentLoaded, not a setTimeout(...,0) -- a script tag's
+// FETCH is async even though execution order is preserved, so a timer
+// queued this early can fire in the gap while a LATER script (game.js,
+// which declares the global `function unlockAudio() {}` this needs) is
+// still being fetched; DOMContentLoaded is the actual guarantee that
+// every synchronous script in the document has finished executing.
+// Where the browser doesn't allow an autoplay attempt with no fresh
+// gesture yet (stricter policies, a cold visit with no continuation
+// pending, whatever), this is a silent no-op -- unlockAudio()'s own
+// pointerdown/keydown listeners remain the fallback, completely
+// unaffected by whether this attempt succeeded.
+try {
+  // "sf_intro_resume_v1" is the opening sequence's own equivalent stash
+  // (see root index.html/game.js's stashIntroContinuation(), and Music.js's
+  // beginIntroHandoff() which consumes it) -- same "was this page reached
+  // by a same-tab, gesture-driven navigation that left something playing"
+  // shape as the victory-clip case above, so it rides the same best-effort
+  // autoplay attempt.
+  if (sessionStorage.getItem("sf_victory_resume_v1") || sessionStorage.getItem("sf_intro_resume_v1")) {
+    window.addEventListener("DOMContentLoaded", () => {
+      if (typeof window.unlockAudio === "function") window.unlockAudio();
+    }, { once: true });
+  }
+} catch (e) {
+  // sessionStorage unavailable -- falls back to the normal click-to-start flow
+}
+
+// ============================================================================
+// Win-triggered stats + lore passage -- deliberately its OWN observer,
+// separate from the polish pass below, so shared/stats.js's lifetime
+// counters and shared/lore-passages.js's end-of-chapter interruption keep
+// working even if POLISH_ENABLED is ever switched off (that flag is for
+// cosmetic flourish -- title cards, screen flash -- not for this). Same
+// "watch #winPanel lose its hidden class" contract the polish pass's own
+// win-beat relies on (see that block's own comment below for why this is
+// safe to hook uniformly across every level with zero per-level changes).
+//
+// The `typeof Stats` check deliberately lives INSIDE the observer
+// callback, not at setup time: this whole file is the FIRST of several
+// <script> tags (stats.js loads right after it), so at the moment this
+// IIFE itself runs, Stats genuinely doesn't exist yet even though it will
+// by the time a real win happens -- gating setup on its presence here
+// would silently skip creating the observer at all (the exact bug this
+// comment is here to prevent regressing back into).
+// ============================================================================
+(function initWinStats() {
+  try {
+    const winPanel = document.getElementById("winPanel");
+    if (!winPanel) return;
+    let fired = false;
+    const observer = new MutationObserver(() => {
+      if (fired || winPanel.classList.contains("hidden")) return;
+      if (typeof Stats === "undefined") return; // shouldn't happen by real win-time, but never throw if it did
+      fired = true;
+      const levelNum = Stats.currentLevelNumber();
+      const flawless = Stats.recordLevelWin(levelNum);
+      if (Stats.isChapterEnd(levelNum) && typeof LorePassages !== "undefined") {
+        LorePassages.show(levelNum, Stats.getSnapshot(), flawless);
+      }
+    });
+    observer.observe(winPanel, { attributes: true, attributeFilter: ["class"] });
+  } catch (e) {
+    // Never let this break a level's own win flow.
+  }
 })();
 
 // ============================================================================

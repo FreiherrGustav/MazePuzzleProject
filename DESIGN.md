@@ -4,7 +4,7 @@ A series of browser-based maze/puzzle levels. Plain HTML5 Canvas 2D + Web
 Audio API, **no build step, no bundler, no external dependencies**. Every
 level is `python -m http.server`-able as-is. This doc exists so a fresh
 Claude session (or a human) can get oriented without re-reading 32 levels
-of source (31 numbered levels plus one hidden bonus, level32).
+of source (31 numbered levels plus one hidden bonus, level33).
 
 ## Directory layout
 
@@ -15,7 +15,7 @@ single-fork-prototype/
   shared/tiger-trap.js   # opt-in predator hazard (see below) -- used by most levels from 13 onward
   Sounds/               # tiger-trap.js's mp3 sound-effect files (roars, meows, screams, chomp, burp)
   index.html, style.css, maze-data.js, audio.js, game.js   # Level 1 (root) -- "The Fork"
-  level2/ .. level32/   # same 4-file pattern per level -- level32 is a hidden/bonus level,
+  level2/ .. level33/   # same 4-file pattern per level -- level33 is a hidden/bonus level,
                         # excluded from levels.html and from the "Next Level" chain (LAST_LEVEL=31)
 ```
 
@@ -51,7 +51,7 @@ in its HTML for this.
 
 **Interact input** — `Engine.initInteract()` returns `{ takeBackward(),
 takeForward(), setInteractUIVisible(bool) }`, a second action fully
-decoupled from movement (level 28 is the first to use it): Q = one
+decoupled from movement (level 29 is the first to use it): Q = one
 "backward" tick, E = one "forward" tick, filtering `event.repeat` (the
 standard `KeyboardEvent` auto-repeat flag) so holding a key produces
 exactly one tick, not a stream — no extra debounce logic needed. Touch
@@ -80,11 +80,11 @@ fog's hard edge but still within `TORCH_BLEED_RANGE` (90px) bleed a faint,
 distance-falloff glow through the darkness — a "something's out there"
 anchor toward a corridor or room not yet close enough to fully reveal,
 drawn additively (`globalCompositeOperation: "lighter"`) after the normal
-clipped scene, never inside the fog circle itself. Level 26/27 pass this;
+clipped scene, never inside the fog circle itself. Level 27/28 pass this;
 every other level's call is untouched and renders exactly as before.
 
 **Screen shake** — `Engine.triggerScreenShake(magnitude, durationSec)` at
-the moment of a hard impact (level 26/27: the Minotaur's charge landing on
+the moment of a hard impact (level 27/28: the Minotaur's charge landing on
 a wall, a floor-collapse trap giving way), `Engine.applyScreenShake(ctx)`
 at the very top of a level's own `render()` (inside its own
 `ctx.save()`/`ctx.restore()`, before any drawing) every frame — a tiny
@@ -153,10 +153,10 @@ by hand whenever a new level is appended at the end of the sequence —
 every level's own `game.js` just calls `Engine.wireWinButtons()` once
 (replacing what used to be each level's own `document.getElementById(
 "restartBtn").addEventListener(...)` line) and never needs to know what
-comes after it. `LAST_LEVEL` is currently 31, deliberately — level32
+comes after it. `LAST_LEVEL` is currently 31, deliberately — level33
 ("Ask the Other Statue," see its own entry below) exists and is fully
 playable at its own URL, but is intentionally left out of both this
-chain and `levels.html`'s own listing, so level31's own "Next Level"
+chain and `levels.html`'s own listing, so level32's own "Next Level"
 loops back to the hub rather than advancing into it.
 
 **Background score** (`shared/music.js` + `shared/music-data.js`) — a
@@ -206,7 +206,7 @@ this, opt-in per level: `Music.setFilterOpenness(closeness)` (0 = muffled,
 `FILTER_MUFFLED_CUTOFF` 800Hz; 1 = bright, `FILTER_OPEN_CUTOFF` 16000Hz,
 glided via `setTargetAtTime` rather than snapped) lets a level dim the
 score into the background everywhere else and let it open up right at the
-moment an existing proximity cue of its own peaks — level 26/27 call it
+moment an existing proximity cue of its own peaks — level 27/28 call it
 every frame from `updateHumCue()` with the same closeness value already
 driving their guiding tone(s), pinned fully open whenever the Minotaur is
 sharing the player's own current room. The filter is always in the chain
@@ -220,15 +220,15 @@ existed.
 An opt-in prop, same IIFE-and-global convention as `Tiger`/`Minotaur` —
 the first consumer of `Engine.initInteract()`, and the player's first way
 to affect the world other than walking into something. First user: level
-28's two ring dials; level 29's own Polar Grid reuses the identical
+29's two ring dials; level 30's own Polar Grid reuses the identical
 widget for a very different puzzle shape (see each level's own numbered
 entry below for how their targets/win conditions differ).
 
 - `DialPedestal.spawn(pos, opts)` — `{x, y, n, step, pos: 0, r, active:
-  false}`. `opts.n` is the ring size (8 for level 28's dials, matching the
+  false}`. `opts.n` is the ring size (8 for level 29's dials, matching the
   real dial-face art's own 8 wedges — originally 9 with a plain
   tick-mark face before the real art was swapped in), `opts.step` how
-  many ring positions one tick advances (always 1 for both of level 28's
+  many ring positions one tick advances (always 1 for both of level 29's
   pedestals — the widget's own `.pos` is always the honest, literal
   notch it's pointing at, ticking exactly one visible notch per press; a
   level giving a pedestal a bigger step is still a supported, if
@@ -244,7 +244,7 @@ entry below for how their targets/win conditions differ).
   real tick. Placement is the *level's* own responsibility, not enforced
   here: pedestals sharing a room must sit far enough apart that their
   radii never overlap, so the player can never be in range of two at
-  once — level 28 places its two 224px apart against an 80px radius
+  once — level 29 places its two 224px apart against an 80px radius
   each.
 - `DialPedestal.draw(ctx, pedestal)` — a small pedestal base plus a
   dial-face, and a pointer at the position — derived straight from
@@ -334,10 +334,10 @@ entry below for how their targets/win conditions differ).
   symbol. `opts.tint`, if set, goes further and recolors the sprite's OWN
   visible pixels, via `source-atop` (touches only whatever alpha is
   already on canvas at that point — safe with the halo off, since then
-  that's exactly the icon's own silhouette and nothing more). Level 28 is
+  that's exactly the icon's own silhouette and nothing more). Level 29 is
   the one caller that uses either: `blur: 0` (no halo, ever) plus `tint`
   ramping from near-black to white as a live dial position nears its
-  hidden target (see its own numbered entry below); level 29 never
+  hidden target (see its own numbered entry below); level 30 never
   overrides any of them and gets the plain default halo with its own
   baked-in tint untouched.
 - `DialPedestal.drawGhostNeedle(ctx, x, y, angleFromUp, opts)` — just the
@@ -346,8 +346,8 @@ entry below for how their targets/win conditions differ).
   its own base at `(x,y)`. Unlike the live pedestal's own needle (which
   always points at a real, meaningful ring position — `draw()`'s
   `pedestal.pos`), this angle is whatever the caller hands it; nothing
-  here ties it to any actual ring value. Level 29 is the only caller.
-- Level 29's hidden-room clues pair `drawGhostSymbol` (big, primary,
+  here ties it to any actual ring value. Level 30 is the only caller.
+- Level 30's hidden-room clues pair `drawGhostSymbol` (big, primary,
   "this is the target") with `drawGhostNeedle` (small, showing a turn) as
   their entire hint: no accompanying number or text label anywhere, the
   two ghost images together ARE the clue.
@@ -357,7 +357,7 @@ entry below for how their targets/win conditions differ).
 An opt-in hazard, not part of the core engine every level needs — a global
 `Tiger` object (same IIFE-and-global convention as `Engine`/`MAZE`/`SFX`).
 A level wires it in itself; nothing here assumes any particular room/maze
-structure. First (and currently only) user: level 18's wrong rooms.
+structure. First (and currently only) user: level 19's wrong rooms.
 
 - `Tiger.preload()` — constructs the `Audio` elements for every sound file
   in `Sounds/` (roar ×3, meow ×2, scream ×2, chomp ×1, burp ×1). Call once
@@ -486,8 +486,8 @@ structure. First (and currently only) user: level 18's wrong rooms.
   call per frame) — always safe to call alongside whatever a level already
   does for its own player.
 - `Tiger.reset(tiger)` — snaps a tiger back to dormant at its home
-  position. Exported for reuse but not currently called by level 18 itself
-  (see below — level 18 rebuilds its tiger set from scratch each restart
+  position. Exported for reuse but not currently called by level 19 itself
+  (see below — level 19 rebuilds its tiger set from scratch each restart
   rather than resetting individual objects in place); still useful for a
   level that wants a lighter-weight "just re-arm this one" reset instead.
 
@@ -501,11 +501,11 @@ corridor they just arrived through (using the exit's `toSide` to know which
 way "behind" is). Since the tiger is strictly faster, that gap can only
 shrink over time, transition after transition, however many rooms the
 chase crosses — never a free reset the player could exploit by repeatedly
-ducking through doorways. See level 18's `game.js`
+ducking through doorways. See level 19's `game.js`
 (`relocateChasingTiger()`, called from `update()` right after a room
 transition whenever `state.chasingTiger` is set) for the concrete pattern
 — any level adding a tiger should follow the same shape. A level owns a
-single "which tiger is currently chasing" reference (level 18:
+single "which tiger is currently chasing" reference (level 19:
 `state.chasingTiger`) rather than tracking hazards strictly per-room, since
 a woken tiger is no longer tied to the room it started in.
 
@@ -563,46 +563,46 @@ unnumbered door), while level 16 reuses only the geometry for something
 entirely different: a fixed ten-color sequence with no rocks, buttons, or
 traps of any kind, the hidden rooms serving purely as (permanently, once
 found) informational clues rather than a single correct-vs-wrong choice;
-levels 18-21 are a fourth sub-family (a branching maze
-where the solving principle, not a hidden object, is the puzzle); level 22
+levels 19-22 are a fourth sub-family (a branching maze
+where the solving principle, not a hidden object, is the puzzle); level 23
 is a fifth sub-family of one so far — a lazily-generated wandering maze
 with no solving principle at all (its lights are pure decoration), where
 the actual challenge is a single
 scripted stealth encounter triggered by the player's own movement
-history. Level 23 reuses that same lazily-generated wandering shape and
+history. Level 24 reuses that same lazily-generated wandering shape and
 adds a second, independent mechanic on top — a locked door that only
-springs open if the player stands still, followed by the level 22 tiger
+springs open if the player stands still, followed by the level 23 tiger
 encounter run in reverse (moving keeps it asleep; stopping wakes it).
-Level 24 starts in that same wandering shape too, but turns it into a
+Level 25 starts in that same wandering shape too, but turns it into a
 prologue for something else entirely: a scripted, four-stage light-coded
-gauntlet (reusing level 20/21's own light-count-to-direction table) where
+gauntlet (reusing level 21/22's own light-count-to-direction table) where
 every dead end throughout the whole level is a portal, and whether a given
 portal helps or kills is never visible — only whether it was reached by
-going the one indicated direction or not. Level 25 is a sixth sub-family
+going the one indicated direction or not. Level 26 is a sixth sub-family
 of one — not a new mechanic but a deliberate composite: one four-corner
 hub sends the player down four independent, previously-established
-room-chain paths (level 21's light-count code, level 19's direct
-pointing-torches code, level 20's inverted pointing-torches code, and an
+room-chain paths (level 22's light-count code, level 20's direct
+pointing-torches code, level 21's inverted pointing-torches code, and an
 uncoded decorative-lights approach corridor), each terminating in a
 different borrowed set piece (a level-16-style color reveal, a
 level-13/16-style numeral reveal, a new patrolling-Minotaur hazard, and a
 repurposed Atmosphere Factory room), with the four paths' own discoveries
 gating a single electrified door via AND rather than any one path solving
-the level alone. Level 26 is a direct sequel to level 25 rather than an
+the level alone. Level 27 is a direct sequel to level 26 rather than an
 eighth sub-family of its own: one straight sequence of four rooms (instead
-of level 25's four-way branch), each an uncoded plain-diagonal room whose
+of level 26's four-way branch), each an uncoded plain-diagonal room whose
 correct exit is signaled by sound instead of light — a single high-pitched
 guiding hum (reviving levels 4-7's pitch-guides-the-path idea, via the same
-proximity-crossfade technique level 21's void-bridge hum already uses),
+proximity-crossfade technique level 22's void-bridge hum already uses),
 with wrong exits rolling the usual tiger/floor/portal/nowhere wrong-turn
-grab bag. It ends in level 25's own Minotaur room, reused as a base, with
+grab bag. It ends in level 26's own Minotaur room, reused as a base, with
 one new mechanic layered on: bump the Minotaur three times and it charges
 in a straight line from wherever the player was standing, through the
 room's own wall — one of the room's three non-entry walls secretly hides a
 path to the escape orb, with no corridor there at all (not merely
 invisible) until the Minotaur's charge lands on that exact wall and breaks
 it open; two failed charges start that wall's corridor humming too, as a
-hint. Level 27 continues the pair once more, reworked into a tone-lock
+hint. Level 28 continues the pair once more, reworked into a tone-lock
 puzzle: room0 opens onto three tones (high/mid/low) plus one silent
 option, whichever tone the player first picks locks in, and following
 that same tone three times in a row is what actually opens the Minotaur's
@@ -615,7 +615,7 @@ the ENTRY side itself (a normal wall everywhere else in this project, made
 chargeable here via `shared/minotaur.js`'s new
 `opts.allowEntryCharge`/`opts.onEntryCharge`), which doesn't crash the
 Minotaur into anything — it runs it clean through into an entirely
-separate second `MAZE` object (level 23/24's own
+separate second `MAZE` object (level 24/25's own
 swap-the-whole-maze-for-a-new-stage technique, reused rather than trying
 to hang a spatially-connected new area off an already 4-sided room): a
 blind, unlit 3-room chain with no light or sound code of any kind, which
@@ -626,7 +626,7 @@ to see which of each room's exits it takes, three times over, to reach the
 real escape orb; any wrong turn or trap in either stage restarts the whole
 level from a freshly-rerolled beginning, so both the tone-lock path AND
 the 3-room route are different every attempt — the literal mechanism
-behind "only the Minotaur can find the correct path." Level 28 is a
+behind "only the Minotaur can find the correct path." Level 29 is a
 seventh sub-family of one, and the first to need a genuinely new engine
 capability: a decoupled "interact" action (`Engine.initInteract()`, Q/E
 or two touch buttons, one tick per press, no auto-repeat) driving
@@ -652,17 +652,17 @@ at them anyway. The skull wedge is excluded from ever being a real
 target for either dial, and dialing (skull, skull) and leaving it there
 for 1.5s springs a punishment instead: level 13's own red pulsing
 collapse overlay, reused verbatim over a much shorter window, alongside
-`Engine.playUhOh()`. Level 29 is a direct sibling rather than an eighth
+`Engine.playUhOh()`. Level 30 is a direct sibling rather than an eighth
 sub-family of its own: the exact same widget, wired into a considerably
 more elaborate puzzle instead — a `gateStep`-multiplied indirection gates
 two sequential doors across three paths in a later room, and critically,
 the whole assignment (which ring position opens which door, and which
 path is the real exit) rerolls fresh on every death, not just once — a
 deliberate, documented exception to this project's usual "rolled-once
-state survives a reset" rule (one level 28 deliberately does NOT
+state survives a reset" rule (one level 29 deliberately does NOT
 share — its own combination is a genuine lock, not a rescrambled one),
 so the room can never be solved from memory, only re-derived each time
-from two hidden-room hints computed live off the current roll. Level 30
+from two hidden-room hints computed live off the current roll. Level 31
 is a ninth sub-family of one — a cardinal-direction-only light relay
 spread across a real room graph rather than one fully-visible room (an
 earlier version put the whole beam path in a single room, which made
@@ -675,18 +675,18 @@ from a fixed emitter all the way to a final receiver that needs three
 simultaneous inputs — two of them permanently latched "crystals" (once
 the live beam reaches one, it stays activated even after the player
 walks away to configure a different branch), the third a genuinely live
-beam arriving from the main chain. Level 31 is a direct sibling rather
+beam arriving from the main chain. Level 32 is a direct sibling rather
 than a tenth sub-family of its own: the same room-graph beam relay,
 `connect()` plumbing, and lookup-table prism rotation, reused for a
 different shape of puzzle — one long six-prism chain to discover and
 hold, rather than three simultaneous inputs — with a new hazard (two of
 its five decoy prisms are "death trap" prisms that arm permanently once
-the live beam hits them, killing the player on a later bump). Level 32
+the live beam hits them, killing the player on a later bump). Level 33
 — hidden/bonus, outside the normal numbered progression (see its own
 entry below) — is a tenth sub-family of one — a single-room logic
 puzzle (Knights and Knaves, physicalized) where the whole challenge is
 deducing that the answer given is always the wrong one. All 32 levels
-(31 numbered, plus level32) share the fog-of-war, floor-union collision,
+(31 numbered, plus level33) share the fog-of-war, floor-union collision,
 and (as of the engine retrofit) the shared draw primitives.
 
 1. **The Fork.** Same base geometry as every other level in this
@@ -776,7 +776,7 @@ and (as of the engine retrofit) the shared draw primitives.
    (makes an electrified wall passable + starts a 4s collapse countdown
    to the escape orb), 6 falseCollapse (same alarm/countdown, but the
    wall never opens — a trap), 2 death (instant), 1 tiger (reuses
-   `shared/tiger-trap.js` as-is — same wake/catch cues as levels 18-20 —
+   `shared/tiger-trap.js` as-is — same wake/catch cues as levels 19-21 —
    with one new twist: entering the room starts a 2s warm-up timer
    (`TIGER_WAKE_DELAY`) instead of waking the tiger immediately; the
    timer resets to 0 the instant the player leaves the room's own
@@ -1023,7 +1023,69 @@ and (as of the engine retrofit) the shared draw primitives.
    + 2 death + 1 tiger (same 1s-warm-up tiger trap as level 13, minus
    the "3 death" entry 13's original ratio used — one of those three
    became the tiger slot here too).
-18. **No Left Turns.** A third sub-family — the trick lives in the maze's
+18. **The Empty Rooms.** A hybrid of the two paradigms this project hasn't
+   combined before: level 13/15/17's single shared big room with 10 hidden
+   doors, but every door now leads to a real, independently-rendered small
+   room (same shape as a level28-33 4-way dead-end room, recentered locally
+   at (450,325)) instead of a button/trap dropped into the shared frame.
+   The hub itself keeps `hiddenRoomsList()`'s own `button` proximity-circle
+   trigger rather than the generic `connect()`/`checkExits()` side+threshold
+   system — that system can't tell two exits on the same cardinal side
+   apart, the same failure mode confirmed this session with level32's
+   original detour bug, and level15's own button-circle pattern already
+   solves it correctly for a case with multiple same-side doors.
+
+   Every destination room has 3 sconces, one per non-entrance wall (the far
+   wall plus the 2 perpendiculars) — reusing `Engine.drawTorches()` and the
+   project's own lit-torch color verbatim, so a lit sconce is indistinguishable
+   from any other hub torch. At most one of the 3 is unlit per room, rolled
+   fresh every attempt; a missing sconce is genuinely gone, not a dark/"out"
+   variant. Which wall (if any) is missing tells the player which hub side
+   to try next: a missing perpendicular wall points at that compass's hub
+   side; a missing far wall (the one opposite the entrance) points back at
+   the *same* hub side just came from; all three lit points at the
+   *opposite* hub side. This is resolved dynamically at entry
+   (`resolveHint()`), not from a pre-baked solution chain — whether a given
+   room counts as correct this trip is just "does its hub side match
+   `state.hintSide`," and the very first room entered is always free since
+   no hint exists yet. Chaining 4 correct entries in a row unlocks a hidden
+   path at the hub's own top-center (`NORTH_DOOR`, built the same
+   not-in-the-floor-union-until-earned way as level15's own Invisible Door)
+   into a real, separately-rendered escape room (`noFog`, same
+   `isEscapeRoom` shape level25-33's own finale rooms use) with its own
+   orb. A wrong entry risks that specific room's own independently-rolled
+   trap (the same tiger/floor/portal trio every dead end in this project
+   uses); an empty roll is simply harmless, exactly like every other dead
+   end — a wrong-but-trap-free room costs nothing but a walk back.
+
+   One room also hides an unreachable glimpse of the Minotaur — a teaser,
+   not a real destination. Every one of the 10 rooms computes its own
+   Minotaur-room geometry (cheap), but only the room `state.minotaurRoomIdx`
+   designates actually spawns and draws him: guaranteed to be whichever room
+   is the 3rd one entered each attempt (not the 1st or 2nd), so the
+   encounter never depends on the randomized hint chain happening to route
+   through a fixed slot. That room's far wall opens onto a genuine gap one
+   corridor-width wide (`MINOTAUR_GAP`, an honest void, not a bent or hidden
+   connector) onto a second room floored the same lit color as every other
+   floor in the level, deliberately larger than the canvas in both the
+   direction it recedes and the direction it spans (`MINOTAUR_ROOM_DEPTH`/
+   `MINOTAUR_ROOM_SPAN`) so `Minotaur.update()`'s own default patrol mode —
+   4 waypoints scattered across the whole floor, inset well past his own
+   30px collision radius so `Engine.resolveFloor` never strands him a few
+   px short of one — can genuinely carry him off-screen and back, exactly
+   like levels 26-28's own Minotaur, rather than pacing a static prop
+   confined to whatever's on screen. Reaching the room's own center starts
+   a one-way timed reveal (`state.minotaurRevealTriggered`/
+   `...Timer`, reset fresh on every room entry): once triggered, a
+   4.5-second fade only ever counts up, even if the player immediately
+   backs away, rendered as two passes of the same scene — the whole room at
+   `globalAlpha` equal to the fade's progress underneath, then the same
+   scene again at full opacity clipped to the ordinary small fog circle
+   around the player on top — so the room's far reaches (and the Minotaur,
+   even at the edge of his own oversized floor) gradually materialize while
+   the player's immediate surroundings stay crisp throughout, and the
+   reveal never snaps back once it's begun.
+19. **No Left Turns.** A third sub-family — the trick lives in the maze's
    own branching structure, not in a hidden object or a counting clue.
    Standard free movement (no special input handling at all — reused
    `Engine.initInput()`/`Engine.resolveFloor()` exactly like every other
@@ -1097,15 +1159,15 @@ and (as of the engine retrofit) the shared draw primitives.
    branch (right or wrong) behaves identically as a real room transition
    and the only difference is the subtle, post-entry visual tell.
 
-19. **Follow the Light.** A second room-chain-with-tigers level (reuses
-   level 18's `shared/tiger-trap.js` as-is), but with a completely
+20. **Follow the Light.** A second room-chain-with-tigers level (reuses
+   level 19's `shared/tiger-trap.js` as-is), but with a completely
    different navigation rule and a fresh randomization layer: instead of
-   level 18's fixed "always turn clockwise," which direction is correct
+   level 19's fixed "always turn clockwise," which direction is correct
    at each junction is rolled fresh every page load, and the room you're
    currently standing in — not a memorized rule — tells you which way to
    go. Torch placement is the signal: `pointingTorches(hub, side)` puts
    both torches flanking one side (correct-path rooms only, aimed at
-   whichever exit continues the path); `diagonalTorches(hub)` (level 18's
+   whichever exit continues the path); `diagonalTorches(hub)` (level 19's
    default NW+SE placement) means "no hint," used for both the blind
    first room and every wrong room — the same tell doing double duty as
    "you haven't chosen yet" and "you chose wrong," distinguishable only by
@@ -1119,13 +1181,13 @@ and (as of the engine retrofit) the shared draw primitives.
    0-5. Every wrong branch leads to its own terminal room (13 across a
    typical maze — 3 off room 0, 2 off each of rooms 1-5), independently
    assigned one of three fates at load time: a tiger trap (identical
-   mechanic to level 18's, including the guaranteed catch via
-   gap-preserving cross-room following — see level 18's entry above for
+   mechanic to level 19's, including the guaranteed catch via
+   gap-preserving cross-room following — see level 19's entry above for
    why that's what actually makes the catch certain), a floor-collapse
    trap (new this level — see below), or nothing (genuinely safe,
    freely backtrackable). None of the three gets its own visual tell;
    the room looks like any other wrong room (diagonal torches, smaller/
-   darker per level 18's convention) until you're standing in it and
+   darker per level 19's convention) until you're standing in it and
    find out.
 
    After room 5's correct exit: two straight corridor rooms (built from
@@ -1158,7 +1220,7 @@ and (as of the engine retrofit) the shared draw primitives.
    immediate, unavoidable "falling" phase — a descending slide-whistle
    SFX (`SFX.fallWhistle()`, a fast exponential pitch ramp from 1200Hz to
    90Hz) plus a comic shrink/spin/fade of the player into a growing dark
-   hole (`drawFallingSequence` in level 19's `game.js`, deliberately not
+   hole (`drawFallingSequence` in level 20's `game.js`, deliberately not
    built on any shared pose clock, same self-containment principle as
    `Tiger.drawEaten`). No real floor-removal physics — like every other
    trap in this project, it's a scripted death-then-respawn sequence,
@@ -1166,13 +1228,13 @@ and (as of the engine retrofit) the shared draw primitives.
 
    Maze topology (which side is correct at each junction) and trap-type
    assignment both re-roll on every death (`buildMaze()` in
-   `level19/maze-data.js` is called again from `resetAfterDeath()`, not
+   `level20/maze-data.js` is called again from `resetAfterDeath()`, not
    just once at page load) — a deliberate reversal of the original design
-   (which held them fixed for the session, level-18-tiger-style); playtesting
+   (which held them fixed for the session, level-19-tiger-style); playtesting
    showed a re-rolled layout per life reads as "the maze is alive," not
    "the maze is unlearnable," so the fixed-per-session version was dropped.
    `Tiger.reset` (exported by the shared module for exactly this kind of
-   reuse, though not called by level 18 itself) resets each trap tiger's
+   reuse, though not called by level 19 itself) resets each trap tiger's
    dormant/chasing state alongside the fresh maze.
 
    The final room also drops fog of war entirely (see `render()`'s early
@@ -1182,14 +1244,14 @@ and (as of the engine retrofit) the shared draw primitives.
    spawn point behind the player was invisible, which read as an unfair
    ambush rather than a race the player could see coming and beat.
 
-20. **Against the Light.** Level 19 with one rule inverted: both torches
+21. **Against the Light.** Level 20 with one rule inverted: both torches
    flanking a side still means "the light is on this side," but the
    correct exit is now `OPPOSITE[indicated]`, not `indicated` itself.
    Everything else — geometry, room-chain plumbing, trap-type roll, the
    two straight final corridors, the race-tiger finale, reroll-on-death,
-   no-fog-in-the-final-room — is `level19`'s code untouched; only the
-   middle section of `level20/maze-data.js`'s `buildMaze()` (rooms 1-5)
-   differs from `level19/maze-data.js`. Room 0 stays exactly as before
+   no-fog-in-the-final-room — is `level20`'s code untouched; only the
+   middle section of `level21/maze-data.js`'s `buildMaze()` (rooms 1-5)
+   differs from `level20/maze-data.js`. Room 0 stays exactly as before
    (diagonal, uninformative torches — a blind first guess), since there's
    no "indicated side" there to invert.
 
@@ -1260,7 +1322,7 @@ and (as of the engine retrofit) the shared draw primitives.
    through the mandatory backtrack — passing across dozens of trials
    spanning every valid `backtrackIndex` (3, 4, and 5).
 
-21. **Four Corners.** Level 20's room-chain architecture (geometry, the
+22. **Four Corners.** Level 21's room-chain architecture (geometry, the
    wrong-room trap-type roll gated by `TRAP_MIN_DISTANCE`, the two
    straight final corridors, the race-tiger finale, reroll-on-death,
    no-fog-in-the-final-room) with the torch mechanic replaced entirely —
@@ -1276,7 +1338,7 @@ and (as of the engine retrofit) the shared draw primitives.
    the same diagonal treatment. Because the code is a direct, truthful
    read with no trick to invert, `correctSide` for rooms 1-5 is chosen
    freely from all three non-entry sides (no "turn only" restriction
-   level 20 needed to keep its false-detour to exactly one junction).
+   level 21 needed to keep its false-detour to exactly one junction).
 
    The second hazard is unrelated to the lights: `corridor2` (the second-
    to-last room — a straight pass-through room identical in shape to
@@ -1328,7 +1390,7 @@ and (as of the engine retrofit) the shared draw primitives.
    axis-aligned version's lateral offset did.
 
    It also gets an audio cue — a soft persistent hum
-   (`SFX.setBridgeCue(closeness, pan)` in `level21/audio.js`, same
+   (`SFX.setBridgeCue(closeness, pan)` in `level22/audio.js`, same
    persistent-oscillator-with-a-gain-bus technique as level 11's
    `hiddenExitVoice`) that gets louder the closer the player is to the
    bridge's centerline (`distToSegment`) and pans toward whichever side
@@ -1354,7 +1416,7 @@ and (as of the engine retrofit) the shared draw primitives.
    default path (ignoring the diagonal) reliably falls and triggers
    `"falling"` within a handful of frames.
 
-**Wrong turns in levels 19-21 open into a small branching "little maze,"
+**Wrong turns in levels 20-22 open into a small branching "little maze,"
 not a single dead-end room or corridor.** Originally, EVERY wrong branch
 off a junction in this sub-family was one terminal room — you could stand
 at any junction and know which sides were "obviously" wrong by pure
@@ -1388,7 +1450,7 @@ punish you." Every room in a subtree, junction or leaf, keeps `makeRoom()`'s
 default plain diagonal (NW+SE, "no hint") torches — never overridden — so
 the lights snapping back to their uninformative placement the instant
 you're off the correct path holds automatically no matter how the subtree
-branches. Level 18 doesn't get this treatment — its wrong rooms already
+branches. Level 19 doesn't get this treatment — its wrong rooms already
 aren't a process-of-elimination puzzle (the rule there is a fixed "always
 turn clockwise," not "read the room"), so branching its dead ends wouldn't
 address the same problem. Verified via a Node harness that BFS-walks the
@@ -1401,12 +1463,12 @@ each level's actual `MAZE.rooms` too — real 4-exit intersections (entry +
 3 branches) show up alongside simple 1-exit dead ends and 2-exit
 pass-throughs in the same maze.
 
-22. **Sneak Past the Tiger.** A genuinely different architecture from
+23. **Sneak Past the Tiger.** A genuinely different architecture from
    every level before it: 16-19 all pre-build their ENTIRE room graph in
    one `buildMaze()` call, because they need to know the whole thing
    upfront (a correct path to light, trap-type rolls gated by distance,
    etc). This level has no correct path — every room's 1-4 corner lights
-   (same visual language as level 21's `cornerLights`) are pure decoration
+   (same visual language as level 22's `cornerLights`) are pure decoration
    — and the only thing that matters is a runtime counter `game.js` keeps
    of cumulative RIGHT turns the player has made while wandering (not
    consecutive — a right turn made ten minutes and several backtracks ago
@@ -1423,7 +1485,7 @@ pass-throughs in the same maze.
    only the next one out), rolls the same even three-way `trapType` split
    every other level's dead/wrong rooms use: 1/3 tiger, 1/3 floor-collapse,
    1/3 genuinely empty, same "ambush the instant you're standing in it"
-   convention as levels 13/18-20's own dead-end tiger traps and identical
+   convention as levels 13/19-21's own dead-end tiger traps and identical
    floor-collapse mechanics — that first-room-off-start exception forces
    "empty" unconditionally, so the player's very first step out of the
    start always gets a genuine look around before any hazard can appear,
@@ -1439,7 +1501,7 @@ pass-throughs in the same maze.
    dead-ending, deliberately biased so almost every junction really is a
    real 4-way intersection, per the request that most paths should lead to
    another one rather than the shallower dead-end-heavy trees levels
-   17-19 use. (A branching-heavy tree built all at once, rather than only
+   17-20 use. (A branching-heavy tree built all at once, rather than only
    as far as the player actually explores, would be computationally
    enormous at this density — lazy generation is what makes that density
    affordable at all.) Turn direction is computed relative to the heading
@@ -1497,7 +1559,7 @@ pass-throughs in the same maze.
    The tiger's dormant pose is new: `Tiger.drawSleeping(ctx, tiger, t)` in
    `shared/tiger-trap.js` (alongside `draw`/`drawEaten`, reusing the same
    `getSpriteCanvas()` pixel art — this is a genuinely reusable addition
-   to the shared module, not level-22-only code, even though only level 22
+   to the shared module, not level-23-only code, even though only level 23
    calls it so far). "Curled in" legs and body come from a uniform
    vertical squash (`SLEEP_CURL` 0.62) rather than touching the sprite's
    actual pixel grid — squashing pulls the leg rows up underneath the body
@@ -1515,7 +1577,7 @@ pass-throughs in the same maze.
    the collapse-overlay pulse in levels 13, 14, and 16) for anything meant
    to loop smoothly rather than snap.
 
-   No purr sample exists in `Sounds/`, so `SFX.purr()` in `level22/audio.js`
+   No purr sample exists in `Sounds/`, so `SFX.purr()` in `level23/audio.js`
    synthesizes one instead — a low triangle oscillator with a ~28Hz sine
    LFO riding its own frequency (the rhythmic "buzz" a real purr has, not
    a flat drone), firing once the instant the player first steps into the
@@ -1570,7 +1632,7 @@ pass-throughs in the same maze.
    of leaving it at center. Fixed by moving the spawn/activate check out
    of `checkExits()` entirely and into its own step in `update()`, keyed
    off whatever room the player is ALREADY standing in this frame (exactly
-   levels 13/18-20's own "dormant tiger tied to a room, wakes the instant
+   levels 13/19-21's own "dormant tiger tied to a room, wakes the instant
    you're found in it" pattern, evaluated a frame after the transition
    itself rather than mid-transition) — `relocateChasingTiger` then only
    ever runs for a tiger that was genuinely already chasing before this
@@ -1581,13 +1643,13 @@ pass-throughs in the same maze.
    in the entry branch — and visibly closes that gap frame by frame from
    there, instead of starting on top of the player.
 
-23. **Hold Still, Then Run.** Level 22's lazy-generation room-chain shape
+24. **Hold Still, Then Run.** Level 23's lazy-generation room-chain shape
    reused wholesale — rooms are ordinary 4-way hubs (entry plus up to 3
    further branches), generated one at a time exactly when the player is
    about to step into a not-yet-built one, via `MAZE.ensureRoom` — with a
-   second, independent mechanic layered on top, unrelated to level 22's own
+   second, independent mechanic layered on top, unrelated to level 23's own
    right-turn-counter boss room (there's no turn counting here at all). As
-   in level 21, every room's 1-4 corner lights are ambient and meaningless
+   in level 22, every room's 1-4 corner lights are ambient and meaningless
    (`ambientLights`), with one deliberate exception per the request: room0,
    the very start, keeps the plain 2-torch NW+SE diagonal placement every
    other undecorated room in this project defaults to (`diagonalTorches`)
@@ -1620,7 +1682,7 @@ pass-throughs in the same maze.
    which builds the whole rest of the level eagerly, right then, rather
    than waiting for `ensureRoom` to lazily fill it in later — the same
    "buildMaze() already knows exactly what belongs here" reasoning level
-   20 uses for its own boss room's tiger-then-final-room tail. The chain is
+   21 uses for its own boss room's tiger-then-final-room tail. The chain is
    one plain, trap-free pass-through corridor, then a room with a sleeping
    tiger at its hub center (`isTigerRoom`), then the escape orb's own room
    straight through the tiger room's far wall (`isFinalRoom`, same shape
@@ -1678,18 +1740,18 @@ pass-throughs in the same maze.
    longer matters in practice now that returning to try again is always
    possible.
 
-   The tiger room itself inverts level 21's own sneak-past-the-tiger
+   The tiger room itself inverts level 22's own sneak-past-the-tiger
    mechanic rather than reusing it: "instead of having to sneak past the
    tiger, this time you have to run past the tiger and it won't wake up."
    `room.quarterTrigger` marks the point 25% of the way from the room's own
    entry spawn to its far spawn along whichever axis the player is
-   traveling (computed once, at generation time, the same way level 21's
+   traveling (computed once, at generation time, the same way level 22's
    `midTrigger` marks its own 50% point) — before that line, the player is
    held to `EARLY_ZONE_SPEED_MULT` (0.5x `MAX_SPEED`), a real, mechanical
    speed cap rather than just a suggestion, giving "players can not run in
    the very first part of the room" concrete teeth even though this
    engine has no other run/sneak speed distinction anywhere else. Past that
-   line, full speed is available, and the wake condition inverts level 21's
+   line, full speed is available, and the wake condition inverts level 22's
    entirely: ANY single frame with zero movement input wakes the tiger
    (`!playerMoved`, no hold-duration grace period in either direction),
    while continuous movement at any point past the line keeps it asleep —
@@ -1699,14 +1761,14 @@ pass-throughs in the same maze.
    `Tiger.update()`/`relocateChasingTiger` guaranteed-catch chase every
    other trap tiger in this project already uses — fleeing back through the
    entry branch doesn't help once it's hunting, same as everywhere else.
-   The tiger's dormant pose reuses `Tiger.drawSleeping` verbatim (level 22's
+   The tiger's dormant pose reuses `Tiger.drawSleeping` verbatim (level 23's
    own addition to the shared module), and its purr on first entering the
    room plays the real `sleeping tiger purr.mp3` sample instead of level
-   21's synthesized version, since this room only ever exists once per
+   22's synthesized version, since this room only ever exists once per
    life and a real sample fit the sound the request specifically named.
    Both this tiger room and the final orb room past it drop fog of war
    entirely, same "a run/race challenge only works if you can actually see
-   it and judge distance" reasoning level 21/22's own finales use.
+   it and judge distance" reasoning level 22/23's own finales use.
 
    Verified via direct state manipulation: forcing `roomsGeneratedCount` to
    4 and generating reliably produces exactly one locked exit among that
@@ -1738,7 +1800,7 @@ pass-throughs in the same maze.
    parent room, walked back in, confirmed the lock had re-armed, waited it
    out again for real, and reached the solution corridor.
 
-24. **Portal Progression.** Level 23's lazy wandering-maze shape (level 21's
+25. **Portal Progression.** Level 24's lazy wandering-maze shape (level 22's
    own `ensureRoom` technique) reused for exactly one purpose: giving the
    player somewhere genuine to explore before the level reveals what it
    actually is. `state.stage` (0-4) is the level's real spine, and it's a
@@ -1751,8 +1813,8 @@ pass-throughs in the same maze.
 
    **Stage 0** is the wandering maze itself: every room, uniformly, shows
    the plain 2-torch diagonal ("upon first entering the level, the lights
-   in every room are the standard diagonal" — deliberately NOT level 21/
-   21's own per-room random ambient scheme, since there's no "meaningless
+   in every room are the standard diagonal" — deliberately NOT level 22/
+   22's own per-room random ambient scheme, since there's no "meaningless
    hint" fiction to maintain here). Dead-end alcoves roll a trap type same
    as ever, except a brand new fourth option, `portal`, is weighted well
    above the original even three-way tiger/floor/empty split (0.4/0.2/0.2/
@@ -1777,7 +1839,7 @@ pass-throughs in the same maze.
    consecutive exits taken in the identical compass direction
    (`sameDirectionStreak`), and consecutive turns in the same rotational
    direction (`turnStreakCount`/`turnStreakDir`, using the same clockwise
-   `DIR_INDEX` formula level 21/22's own right-turn counters already
+   `DIR_INDEX` formula level 22/23's own right-turn counters already
    establish — a right turn is one step clockwise from the heading that
    led into the current room, a left turn one step counter-clockwise; a
    straight-through neither extends nor breaks a turn streak already in
@@ -1803,7 +1865,7 @@ pass-throughs in the same maze.
    longer tied to the stage number. `buildGuidedStage(stageNum)` rolls a
    fresh `lightCount` (1-4) independently every time a stage is built,
    feeding it through the exact same `DIRECTION_FOR_LIGHT_COUNT` table
-   level 20/21 already established (1=W, 2=N, 3=E, 4=S) to pick that
+   level 21/22 already established (1=W, 2=N, 3=E, 4=S) to pick that
    stage's one safe direction — so the sequence a player actually sees
    across a full run is whatever four (or fewer, on a restart) directions
    happened to roll, not a fixed W/N/E/S march. Only roomA — the room the
@@ -1840,7 +1902,7 @@ pass-throughs in the same maze.
    Both play the identical falling-hole visual (`drawFallingSequence`,
    copied verbatim from every other level's own comic collapse), so
    there's no visual tell between a portal that's about to help you and
-   one that's about to kill you — same "not visibly so" ethos level 23's
+   one that's about to kill you — same "not visibly so" ethos level 24's
    locked door already established for this family. The only thing that
    differs is the SOUND: `triggerFall()` keeps the usual
    `SFX.fallWhistle()` + `Engine.playFallScream()` pairing (a genuine
@@ -1899,27 +1961,27 @@ pass-throughs in the same maze.
    roll, not a fixed W/N/E/S march — through their respective portals
    reliably reaches the real final room and wins.
 
-25. **The Minotaur's Maze.** A composite level rather than a new mechanic
+26. **The Minotaur's Maze.** A composite level rather than a new mechanic
    of its own: `room0` is the only room in the whole level with all four
    corner lights lit at once (every other room's light state means
    something specific; this one just marks "the choice point"), and its
    four sides lead to four independent, borrowed-mechanic paths, each a
    3-room (or, for the fourth, 4-room) light-coded chain terminating in
    its own set piece:
-   - **Path A** reuses level 21's light-COUNT code (1=W, 2=N, 3=E, 4=S)
+   - **Path A** reuses level 22's light-COUNT code (1=W, 2=N, 3=E, 4=S)
      verbatim, including its wrong-turn tiger/floor traps. Its dead end,
      after a 2s dwell, reveals one color from the Atmosphere Factory's own
      ten-color palette via the same drifting-mist technique level 16 uses
      for its hidden-room reveals — just one fixed puff-set instead of
      per-room, since there's only ever one color to show here.
-   - **Path B** reuses level 19's direct pointing-torches code (two
+   - **Path B** reuses level 20's direct pointing-torches code (two
      lights flank the correct exit). Its dead end, after a 2s dwell,
      reveals a Roman numeral I-X — the same ring numbering levels 13/16
      already use for their ten hidden branch rooms.
-   - **Path C** reuses level 20's inverted pointing-torches code (two
+   - **Path C** reuses level 21's inverted pointing-torches code (two
      lights flank a side, the correct exit is the OPPOSITE side,
      restricted to a left/right turn so "straight ahead" is never the
-     false read — level 20's own constraint, reused unchanged). It
+     false read — level 21's own constraint, reused unchanged). It
      terminates in a large, fog-free room holding a new hazard,
      `shared/minotaur.js`: a patrolling NPC (drawn from the real
      `minotaur.png` reference art, mirrored to face its direction of
@@ -1991,32 +2053,32 @@ pass-throughs in the same maze.
    still triggers `"dying"`, room0 always shows exactly 4 torches, and
    the door's contact zone still stuns while locked).
 
-26. **The Minotaur's Charge.** A direct sequel to level 25 (`shared/
+27. **The Minotaur's Charge.** A direct sequel to level 26 (`shared/
    minotaur.js` is the one shared file this level and the last both load),
    not a new set piece: `room0` -> `p1` -> `p2` -> `p3` is one straight
    4-room chain (`buildChain`'s shape generalized to a single path instead
-   of level 25's four-way branch), every room lit only with the plain
-   uncoded diagonal pair (`diagonalTorches`) rather than any of level 25's
+   of level 26's four-way branch), every room lit only with the plain
+   uncoded diagonal pair (`diagonalTorches`) rather than any of level 26's
    light codes, since the "which exit is correct" tell here is audio —
    `state.correctSide` per room, revealed by a single high-pitched guiding
-   hum (`SFX.setHumCue`, level 26/audio.js) that fades in on proximity to
+   hum (`SFX.setHumCue`, level 27/audio.js) that fades in on proximity to
    that one corridor's centerline and is silent everywhere else, reviving
    levels 4-7's pitch-guides-the-path idea via the exact proximity-
-   crossfade/pan technique level 21's own void-bridge hum (`setBridgeCue`)
+   crossfade/pan technique level 22's own void-bridge hum (`setBridgeCue`)
    already established — just one voice instead of a dual up/down pair.
-   Every other exit in each room spawns level 21/25's own `makeWrongRoom`
+   Every other exit in each room spawns level 22/26's own `makeWrongRoom`
    wrong-turn mini-maze verbatim, with one addition to its trap-type roll:
-   `"portal"` (level 24's flavor, played back through the level's own
+   `"portal"` (level 25's flavor, played back through the level's own
    `SFX.portalFallCue` — the real `Ah portal fall.mp3` sample — instead of
    the plain `fallWhistle`) alongside the existing tiger/floor/nowhere
    outcomes.
 
-   `p3`'s correct exit leads into `minotaurRoom`, level 25's Path-C room
+   `p3`'s correct exit leads into `minotaurRoom`, level 26's Path-C room
    reused as this level's own base (same patrol waypoints, same "notices
    you"/phrase chatter), with one new mechanic layered on top —
    `shared/minotaur.js`'s opt-in charge state machine
    (`opts.chargeEnabled`/`opts.hub`/`opts.entrySide`/`opts.onCrash`, added
-   without changing level 25's own unparameterized calls at all). Bumping
+   without changing level 26's own unparameterized calls at all). Bumping
    the Minotaur a 3rd time (instead of just another "annoyed" line) reads
    the direction from the Minotaur to wherever the player is currently
    standing and sends it through `"pause"` (a brief telegraph) ->
@@ -2039,22 +2101,22 @@ pass-throughs in the same maze.
    — `resolveSolid` still shoves the player out of the Minotaur's body
    mid-charge exactly like an ordinary bump, it just doesn't restart the
    bump count while the Minotaur is mid-sequence. `state.wallBroken`
-   persists across death like level 25's own door conditions do; the
+   persists across death like level 26's own door conditions do; the
    Minotaur's own bump/charge counters reset each life, the same way
    Tiger's chase state already resets. Beyond the opened wall: a plain
    fog-free room with the level's escape orb, no further mechanic.
 
-27. **The Minotaur's Escape.** Stage 0 (`buildStage0()` in
-   `level27/maze-data.js`) replaces level 26's single hum with a
+28. **The Minotaur's Escape.** Stage 0 (`buildStage0()` in
+   `level28/maze-data.js`) replaces level 27's single hum with a
    tone-lock puzzle: `room0` opens onto three tones (high/mid/low,
    `TONE_FREQ`, each its own persistent proximity-cued voice —
-   `SFX.setToneCue` in `level27/audio.js`, three independent copies of
-   level 21/26's own single guiding hum) plus one silent option. Whichever
+   `SFX.setToneCue` in `level28/audio.js`, three independent copies of
+   level 22/27's own single guiding hum) plus one silent option. Whichever
    tone the player first picks locks in (`exit.tone`, read the instant
    that exit is actually crossed) — every following room offers that SAME
    tone again (continuing correctly), a random OTHER tone (always a
    trap), and silence (a trap at first). Only room0's own 3-way fork is
-   genuinely lazy (`MAZE.ensureRoom`, level 20/22/24's own technique) —
+   genuinely lazy (`MAZE.ensureRoom`, level 21/23/25's own technique) —
    there's real ambiguity there, so only the ONE tone the player actually
    picks ever gets built. From that instant on, the entire rest of that
    branch is fully determined (`decideRoomBody`, recursive), so it's just
@@ -2075,7 +2137,7 @@ pass-throughs in the same maze.
    crumble-able, and each one is a guaranteed hazard
    (`rollGuaranteedTrap()`: tiger/floor/portal, never "nowhere") built
    eagerly via the usual `connect()` and then stripped back out of
-   `minotaurRoom` alone into `room.wallConnections[side]` — level 26's
+   `minotaurRoom` alone into `room.wallConnections[side]` — level 27's
    single `hiddenConnection` trick, just applied three times
    (`finalizeMinotaurEntry`, called exactly once, the moment the one real
    branch reaches it, since which compass side that'll be isn't known
@@ -2087,14 +2149,14 @@ pass-throughs in the same maze.
    does.
 
    Landing a charge on any of the three trap sides still falls/gets up and
-   calls `onCrash(side)` exactly like level 26 (splicing that side's
+   calls `onCrash(side)` exactly like level 27 (splicing that side's
    stashed floor+exit back into `minotaurRoom`, opening a corridor onto a
    trap and nothing else). Landing on the entry side is different: no
    crash, no fall — `shared/minotaur.js` runs the charge clean through the
    doorway (pushing 40px past it rather than stopping short, so it visibly
    carries through) and hands off to a new `"leading"` mode, which the
    module itself treats as a total no-op in `update()` — from that instant
-   on, `level27/game.js` owns the Minotaur's position, facing, and walk
+   on, `level28/game.js` owns the Minotaur's position, facing, and walk
    cycle directly, calling only `Minotaur.draw()`.
 
    `advanceStage()` is where that hand-off actually happens: it swaps
@@ -2121,7 +2183,7 @@ pass-throughs in the same maze.
    win — there is no other way to know the stage 1 route, by design.
 
    Any trap or wrong turn, in either stage, calls `resetToStageZero()` —
-   level 24's own "any mistake restarts everything" contract, rerolling a
+   level 25's own "any mistake restarts everything" contract, rerolling a
    brand new stage 0 from scratch (discarding the old Minotaur instance
    outright rather than resetting it in place, since its `leadRoomId`
    would otherwise point at rooms that no longer exist). Since stage 1
@@ -2130,17 +2192,17 @@ pass-throughs in the same maze.
    also the entire mechanism behind "the Minotaur's path will be random":
    every fresh attempt gets an unrelated new route on both ends.
 
-28. **Hot and Cold.** A direct sibling of level 29's own Polar Grid,
+29. **Hot and Cold.** A direct sibling of level 30's own Polar Grid,
    built from the exact same `shared/dial-pedestal.js` widget but stripped
    down to a genuine hot/cold guessing game instead — no gating, no
    reroll-per-death, no hidden-room hints, and a completely different
    feedback channel: two rooms give the player LIVE, continuous, visual
-   proximity readouts instead of a one-time revealed clue. `level28/maze-
+   proximity readouts instead of a one-time revealed clue. `level29/maze-
    data.js`'s targets are rolled once per fresh page load and never
    touched again by `resetAfterDeath()` — a real combination lock, not a
    rescrambled one, since erasing what the player has already learned
    from hot/cold feedback on every retry would defeat the entire
-   mechanic (the opposite design choice from level 29's own deliberate
+   mechanic (the opposite design choice from level 30's own deliberate
    exception, made for the opposite reason).
 
    **Room 1 (Entrance)** is completely plain — no hidden side-rooms, no
@@ -2149,9 +2211,9 @@ pass-throughs in the same maze.
    from room 3 are the entire tutorial.
 
    **Room 2 (The Dials)** holds the identical two `shared/dial-pedestal.js`
-   pedestals as level 29's own room 2 — same 8-position rings, same
+   pedestals as level 30's own room 2 — same 8-position rings, same
    224px spacing, same `step: 1`. The one thing deliberately NOT carried
-   over is `gateStep`: that concept existed purely to support level 29's
+   over is `gateStep`: that concept existed purely to support level 30's
    own door-gating indirection, and this level's win condition is a
    direct `pedestal.pos === target` comparison with nothing to invert
    through, so importing an unused multiplier would only add confusion,
@@ -2241,19 +2303,19 @@ pass-throughs in the same maze.
    to restore the player/room/dials while leaving `MAZE.innerTarget`/
    `outerTarget` completely untouched.
 
-29. **The Polar Grid.** A straight 4-room sequence
-   (`room1` -> `room2` -> `room3` -> `room4`, `level29/maze-data.js`)
+30. **The Polar Grid.** A straight 4-room sequence
+   (`room1` -> `room2` -> `room3` -> `room4`, `level30/maze-data.js`)
    whose puzzle answer is deliberately NOT session-persistent — see the
    file's own header comment for why this is an intentional exception to
    this project's usual "rolled-once state survives a reset" rule.
    Unlike the wrong-turn-maze levels, room geometry itself never changes
    — `rerollPuzzle()` only mutates the puzzle *assignment* on top of a
    fixed 4-room shape, so there's no "swap the whole MAZE" needed the way
-   levels 23/24/27 use for their own multi-stage designs.
+   levels 24/25/28 use for their own multi-stage designs.
 
    **Room 1 (Entrance)** has two hidden side-rooms (the project's
    standard `hiddenKeys` "invisible but walkable" convention, same
-   technique level 25/26's own hidden corridors use), each holding a
+   technique level 26/27's own hidden corridors use), each holding a
    dwell-tell clue — the ROOT level's own secret-wall-crack detection,
    reused verbatim (`TELL_RANGE` 55px, `TELL_STATIONARY_SPEED` 20px/s,
    `TELL_DWELL_SEC` 0.6s, against each clue room's own `tellAnchor`
@@ -2330,10 +2392,10 @@ pass-throughs in the same maze.
    for every target to remain reachable (3 and 1 both are, with 8; 2
    would NOT have been — confirmed by brute-force check, not assumed).
    Nothing in the room explains what they do; the only feedback is
-   `SFX.gearsSettleCue()` (`level29/audio.js`) — the real ~13s "ancient
+   `SFX.gearsSettleCue()` (`level30/audio.js`) — the real ~13s "ancient
    mechanical gears" sample, decoded once into an `AudioBuffer` purely so
    it can be started `buffer.duration - 2` seconds in (the same
-   `decodeAudioData` technique level 24's own `portalFallCue` already
+   `decodeAudioData` technique level 25's own `portalFallCue` already
    uses for real-sample playback), so only its own last ~2 seconds ever
    play, once `SETTLE_DELAY` (1.0s) has passed with no further tick.
 
@@ -2374,7 +2436,7 @@ pass-throughs in the same maze.
    near the hub center) every other wrong-turn room in this project
    uses — no bespoke kill-trigger code needed here at all.
 
-   **Room 4 (Escape Room)** is level 25/26/27's own escape-room shape
+   **Room 4 (Escape Room)** is level 26/27/28's own escape-room shape
    verbatim — its hub, orb, and `noFog` are built once, at boot, but its
    entrance corridor is NOT: since the safe path can be any of room3's
    three sides, `rerollPuzzle()` re-cuts that single opening every reroll
@@ -2392,7 +2454,7 @@ pass-throughs in the same maze.
    connecting the arrival spawn point to it, which is what read as "the
    entrance is missing."
 
-30. **The Atmosphere Plant Lock** (Light-Frequency Relay). Redesigned from
+31. **The Atmosphere Plant Lock** (Light-Frequency Relay). Redesigned from
    an earlier single-room version whose whole beam path was visible at
    once — too easy, the correct combination readable by eye. Now every
    beam-bending object lives in its OWN room, reachable only by walking
@@ -2593,8 +2655,8 @@ pass-throughs in the same maze.
    bump-triggering is a different interaction style on purpose, for
    variety.
 
-   **The audio layer** reuses level 26/27's own `SFX.setToneCue` shape
-   verbatim (`makeToneVoice` is unchanged from level 27's own) — three
+   **The audio layer** reuses level 27/28's own `SFX.setToneCue` shape
+   verbatim (`makeToneVoice` is unchanged from level 28's own) — three
    persistent tone voices, now named for what they actually represent
    here: `S` (the live main-chain input, exactly as live as the visual
    trace — confirmed directly: with the right crystal already sticky-lit
@@ -2623,7 +2685,7 @@ pass-throughs in the same maze.
    correctly and that a wide-and-early detour around prism A's own hub
    reaches room3 with zero bumps registered.
 
-31. **The Long Relay.** Built directly on level30's own room shapes and
+32. **The Long Relay.** Built directly on level31's own room shapes and
    beam-relay mechanics (the identical `makeHub`/`branchRect`/`connect()`
    plumbing, the same lookup-table prism rotation, the same fixed
    single-corridor entrance) but a different shape of puzzle: not "light
@@ -2634,7 +2696,7 @@ pass-throughs in the same maze.
    convergence requirement.
 
    **The room graph.** `room1` (Entrance, a single corridor north, exactly
-   like level30's own `room1`) holds the fixed light generator, always
+   like level31's own `room1`) holds the fixed light generator, always
    firing north. Each of the six solution prisms sits in its own genuine
    4-path junction room (`room2`..`room7`), and every pair of adjacent
    solution prisms is separated by a plain single-corridor buffer room
@@ -2648,10 +2710,10 @@ pass-throughs in the same maze.
    project's usual tiger/floor/portal trio. `receiverRoom` is reached only
    via prism F's own correct exit, and holds the actual receiver the six-
    prism trace has to reach live, every frame, for the vault to open —
-   matching level30's "vault, once blown open, stays open," even though
+   matching level31's "vault, once blown open, stays open," even though
    getting there in the first place has no sticky shortcut anywhere along
    the chain. `escapeRoom` exists at boot, wired in only once solved,
-   exactly like level30's own.
+   exactly like level31's own.
 
    **Five decoy prisms, two of them death traps.** Every decoy prism is
    otherwise harmless — bumping it just rotates it, like any prism, with
@@ -2669,22 +2731,22 @@ pass-throughs in the same maze.
    dead end still uses, since nothing about a plain trap was ever
    telegraphed the way an already-glowing-red prism was.
 
-   **Everything else reuses level30 verbatim:** the same lookup-table
+   **Everything else reuses level31 verbatim:** the same lookup-table
    reflection rule and `simulateBeam()` global-relay shape (just a longer
    chain, hence `MAX_HOPS` raised to 40 for headroom), the same
    corridor-length local beam segment, the same white "beam once solved"
    treatment of the whole chain, and the same bump-trigger discipline for
    prisms.
 
-32. **Ask the Other Statue** *(hidden/bonus — not in `levels.html`, not
+33. **Ask the Other Statue** *(hidden/bonus — not in `levels.html`, not
    reachable via any level's "Next Level" chain since `LAST_LEVEL` stays
-   31; fully built and directly playable at its own `level32/index.html`
+   31; fully built and directly playable at its own `level33/index.html`
    URL, just no longer part of the numbered progression).* A tenth
    sub-family of one — the Knights and
    Knaves riddle, built up from first principles across three rooms
    instead of dropped on the player pre-assembled. `state.roomId`
    ("room1"/"room2"/"room3") selects which room's floors/statues/tokens
-   are live, same room-chain convention levels 18-21 use, except here all
+   are live, same room-chain convention levels 19-22 use, except here all
    three rooms reuse the *identical* `ROOM`/`ENTRY_VERT` template
    (`MAZE.rooms.room1/2/3` in `maze-data.js`) rather than each occupying a
    different patch of the coordinate space — harmless, since only one is

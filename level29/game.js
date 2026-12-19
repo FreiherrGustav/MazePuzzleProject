@@ -79,6 +79,7 @@ const state = {
 // the entire mechanic. Death only sends the player back to try the SAME
 // combination again.
 function resetAfterDeath() {
+  Music.noteDeath();
   state.player.x = MAZE.start.x; state.player.y = MAZE.start.y;
   state.roomId = MAZE.startRoomId;
   state.phase = "playing";
@@ -306,10 +307,7 @@ function drawScene() {
 function render() {
   const room = currentRoom();
   if (room.noFog) {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = "#000";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    drawScene();
+    Engine.renderNoFog(ctx, canvas.width, canvas.height, drawScene);
     drawSkullTrapOverlay();
     return;
   }

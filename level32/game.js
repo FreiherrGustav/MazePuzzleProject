@@ -215,6 +215,7 @@ function triggerElectrify() {
 // trapped dead end was ever telegraphed, so wiping real puzzle progress
 // for finding one would just be punishing, not fair.
 function resetPositionOnly() {
+  Music.noteDeath();
   state.player.x = MAZE.start.x; state.player.y = MAZE.start.y;
   state.roomId = MAZE.startRoomId;
   state.phase = "playing";
@@ -602,10 +603,7 @@ function drawScene() {
 function render() {
   const room = currentRoom();
   if (room.noFog) {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = "#000";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    drawScene();
+    Engine.renderNoFog(ctx, canvas.width, canvas.height, drawScene);
     return;
   }
   Engine.renderWithFog(ctx, canvas.width, canvas.height, state.player, FOG_RADIUS, drawScene, {

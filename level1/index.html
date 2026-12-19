@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Trial I — The Threshold of Janus</title>
+<link rel="stylesheet" href="style.css?v=1" />
+<style>
+  #levelsLink {
+    position: absolute; top: 14px; left: 14px; z-index: 5;
+    color: rgba(255,255,255,0.35); font: 13px system-ui, sans-serif; text-decoration: none;
+  }
+  #levelsLink:hover { color: rgba(255,255,255,0.7); }
+</style>
+</head>
+<body>
+  <div id="app">
+    <a href="../levels.html" id="levelsLink">&larr; Trials</a>
+    <canvas id="game" width="1000" height="650"></canvas>
+
+    <div id="stickZone">
+      <div id="stickBase"><div id="stickKnob"></div></div>
+    </div>
+
+    <div id="winPanel" class="hidden">
+      <h2>You escaped.</h2>
+      <button id="restartBtn">Play again</button>
+      <button id="nextLevelBtn">Next Trial</button>
+    </div>
+  </div>
+
+  <script src="../shared/engine-core.js?v=50"></script>
+  <script src="../shared/stats.js?v=1"></script>
+  <script src="../shared/fragments.js?v=1"></script>
+  <script src="../shared/music-data.js?v=1"></script>
+  <script src="../shared/music-data-2.js?v=1"></script>
+  <script src="../shared/music.js?v=28"></script>
+  <script src="../shared/gameplay-fragments.js?v=4"></script>
+  <script src="../shared/lore-passages.js?v=3"></script>
+  <script src="maze-data.js?v=3"></script>
+  <script src="audio.js?v=2"></script>
+  <script src="game.js?v=5"></script>
+</body>
+</html>

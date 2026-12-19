@@ -98,6 +98,7 @@ function spawnTrapTigers() {
 spawnTrapTigers();
 
 function resetAfterDeath() {
+  Music.noteDeath();
   MAZE = buildMaze(); // fresh topology + trap-type rolls + bridge position every life
   state.player.x = MAZE.start.x; state.player.y = MAZE.start.y;
   state.roomId = MAZE.startRoomId;

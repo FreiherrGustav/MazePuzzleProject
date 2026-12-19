@@ -129,6 +129,7 @@ MAZE.hiddenRooms.forEach((room, i) => {
 });
 
 function resetToStart() {
+  Music.noteDeath();
   state.player.x = MAZE.start.x;
   state.player.y = MAZE.start.y;
   state.phase = "playing";
