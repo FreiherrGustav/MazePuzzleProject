@@ -32,7 +32,7 @@ const SFX = (() => {
   // below publishes it as the shell's bridge clip for Music.start() to pick up.
   const shell = shellBridge();
   const introMusicAudio = shell
-    ? new window.parent.Audio(MUSIC_DIR + encodeURIComponent("maze puzzle Intro.mp3"))
+    ? new window.parent.Audio(new URL(MUSIC_DIR + encodeURIComponent("maze puzzle Intro.mp3"), document.baseURI).href)
     : new Audio(MUSIC_DIR + encodeURIComponent("maze puzzle Intro.mp3"));
   introMusicAudio.preload = "auto";
   introMusicAudio.volume = 0; // game.js fades this in itself once Phase 2 begins

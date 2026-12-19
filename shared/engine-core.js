@@ -1343,7 +1343,7 @@ try {
         const VICTORY_FADE_IN_MS = 400;
         const VICTORY_VOLUME = 0.6;
         const shell = shellBridge();
-        const victory = shell ? new window.parent.Audio(victoryClipPath) : new Audio(victoryClipPath);
+        const victory = shell ? new window.parent.Audio(new URL(victoryClipPath, document.baseURI).href) /* absolute: the shell's document would resolve a relative path against play.html, not this page */ : new Audio(victoryClipPath);
         if (shell) shell.clip = { kind: "victory", audio: victory };
         victory.volume = 0;
         victory.play().catch(() => {});
