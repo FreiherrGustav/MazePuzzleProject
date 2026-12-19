@@ -134,7 +134,7 @@ const Music = (() => {
   // request was explicitly "wait for conclusion") does the ambient score
   // actually fade in.
   const INTRO_RESUME_KEY = "sf_intro_resume_v1";
-  const introClipPath = MUSIC_DIR + encodeURIComponent("maze puzzle Intro.mp3");
+  const introClipPath = MUSIC_DIR + encodeURIComponent("maze puzzle Intro faster.mp3");
   const INTRO_VOLUME = 0.55; // matches the intro's own in-game volume (root game.js's fadeAudioTo target)
 
   // Ducking -- unchanged from before: levels with their own proximity audio
