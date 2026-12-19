@@ -1,0 +1,182 @@
+{
+ "canvasHeight": 650,
+ "defaultCanvasWidth": 900,
+ "baseModules": [
+  "engine-core",
+  "stats",
+  "fragments",
+  "music-data",
+  "music-data-2",
+  "music"
+ ],
+ "tailModules": [
+  "gameplay-fragments",
+  "lore-passages"
+ ],
+ "levels": {
+  "1": {
+   "title": "Trial I — The Threshold of Janus",
+   "canvasWidth": 1000
+  },
+  "2": {
+   "title": "Trial II — The False Horizon",
+   "canvasWidth": 1000
+  },
+  "3": {
+   "title": "Trial III — Subterranean Passage",
+   "canvasWidth": 1000
+  },
+  "4": {
+   "title": "Trial IV — The Twin Seals",
+   "canvasWidth": 1000
+  },
+  "5": {
+   "title": "Trial V — The Shifting Altar",
+   "canvasWidth": 1000
+  },
+  "6": {
+   "title": "Trial VI — Trial of Fortitude",
+   "canvasWidth": 1000
+  },
+  "7": {
+   "title": "Trial VII — Echoes of the Abyss"
+  },
+  "8": {
+   "title": "Trial VIII — The Ouroboros"
+  },
+  "9": {
+   "title": "Trial IX — The Unseen Sensor"
+  },
+  "10": {
+   "title": "Trial X — Harmonic Vault"
+  },
+  "11": {
+   "title": "Trial XI — The Concealed Vein"
+  },
+  "12": {
+   "title": "Trial XII — The Silent Covenant"
+  },
+  "13": {
+   "title": "Trial XIII — The Lithic Cipher",
+   "modules": [
+    "tiger-trap"
+   ]
+  },
+  "14": {
+   "title": "Trial XIV — Beacon of Opar",
+   "modules": [
+    "tiger-trap"
+   ]
+  },
+  "15": {
+   "title": "Trial XV — The Oracle's Decoy",
+   "modules": [
+    "tiger-trap"
+   ]
+  },
+  "16": {
+   "title": "Trial XVI — The Vault of Mars"
+  },
+  "17": {
+   "title": "Trial XVII — Perimeter of the Ancients",
+   "modules": [
+    "tiger-trap"
+   ]
+  },
+  "18": {
+   "title": "Trial XVIII — Chamber of Whispers",
+   "modules": [
+    "tiger-trap",
+    "minotaur"
+   ]
+  },
+  "19": {
+   "title": "Trial XIX — The Sunwise Path",
+   "modules": [
+    "tiger-trap"
+   ]
+  },
+  "20": {
+   "title": "Trial XX — Way of the Twin Torches",
+   "modules": [
+    "tiger-trap"
+   ]
+  },
+  "21": {
+   "title": "Trial XXI — The Inverted Compass",
+   "modules": [
+    "tiger-trap"
+   ]
+  },
+  "22": {
+   "title": "Trial XXII — The Quadrant Vault",
+   "modules": [
+    "tiger-trap"
+   ]
+  },
+  "23": {
+   "title": "Trial XXIII — The Stalking Shadow",
+   "modules": [
+    "tiger-trap"
+   ]
+  },
+  "24": {
+   "title": "Trial XXIV — Patience of the Hunter",
+   "modules": [
+    "tiger-trap"
+   ]
+  },
+  "25": {
+   "title": "Trial XXV — The Rift Gauntlet",
+   "modules": [
+    "tiger-trap"
+   ]
+  },
+  "26": {
+   "title": "Trial XXVI — Labyrinth of the Bull",
+   "modules": [
+    "tiger-trap",
+    "minotaur"
+   ]
+  },
+  "27": {
+   "title": "Trial XXVII — The Horns of Ruin",
+   "modules": [
+    "tiger-trap",
+    "minotaur"
+   ]
+  },
+  "28": {
+   "title": "Trial XXVIII — The Beast's Guidance",
+   "modules": [
+    "tiger-trap",
+    "minotaur"
+   ]
+  },
+  "29": {
+   "title": "Trial XXIX — The Caloric Dial",
+   "modules": [
+    "dial-pedestal"
+   ]
+  },
+  "30": {
+   "title": "Trial XXX — The Zenith Alignment",
+   "modules": [
+    "dial-pedestal",
+    "tiger-trap"
+   ]
+  },
+  "31": {
+   "title": "Trial XXXI — The Prism Lock"
+  },
+  "32": {
+   "title": "Trial XXXII — The Refracted Chain",
+   "modules": [
+    "tiger-trap"
+   ]
+  },
+  "33": {
+   "title": "Trial XXXIII — Ask the Other Statue"
+  }
+ }
+}

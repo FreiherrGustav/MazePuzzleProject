@@ -2911,3 +2911,15 @@ pass-throughs in the same maze.
 - The room+rocks family's `maze-data.js` (ROOM rect + `hiddenRoomsList()`)
   is ~90% identical across levels 9-11 — a shared layout generator would
   remove that copy-paste if more variants are planned.
+
+## Level pages are generated
+
+`levelN/index.html` (N = 1–33) are generated — don't hand-edit them. The source of truth is
+`tools/levels.json` (per-level title, canvas width, extra shared modules such as `tiger-trap` /
+`minotaur` / `dial-pedestal`) and the template in `tools/build-levels.mjs`.
+
+- After editing ANY level or shared `.js`/`.css` file: `node tools/build-levels.mjs`
+  (cache-busting `?v=` values are content hashes, so nothing is bumped by hand).
+- `node tools/build-levels.mjs --check` exits non-zero if any page is out of date.
+- New level: add an entry to `tools/levels.json`, create `levelN/{maze-data,audio,game}.js` + `style.css`, run the script.
+- The root `index.html` (waiting room) is not generated yet and still uses manual `?v=N`.
