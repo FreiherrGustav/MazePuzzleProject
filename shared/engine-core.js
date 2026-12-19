@@ -44,6 +44,16 @@ const POLISH_ENABLED = true;
 // Everything is exposed on one global `Engine` object, matching how MAZE
 // and SFX are already referenced.
 
+// play.html (the seamless-audio shell) exposes window.__shell to the game
+// pages it hosts in its iframe; null on a standalone page. Audio elements
+// built through the shell's own Audio constructor belong to the shell's
+// document, so they keep playing when this page navigates away -- see
+// shared/music.js's "Shell mode" section for the consuming side.
+function shellBridge() {
+  try { return window.parent !== window && window.parent.__shell ? window.parent.__shell : null; }
+  catch (e) { return null; }
+}
+
 const Engine = (() => {
   // ==========================================================================
   // Collision — identical floor-rect-union approach every level already used.
@@ -1022,6 +1032,7 @@ const Engine = (() => {
   // the same tick.
   const VICTORY_RESUME_KEY = "sf_victory_resume_v1";
   function stashVictoryContinuation() {
+    if (shellBridge()) return; // inside play.html the clip itself outlives this page -- nothing to stash (see shellBridge())
     const clip = Engine._victoryAudio;
     if (!clip || clip.paused || clip.ended) return;
     try {
@@ -1095,7 +1106,10 @@ try {
   // by a same-tab, gesture-driven navigation that left something playing"
   // shape as the victory-clip case above, so it rides the same best-effort
   // autoplay attempt.
-  if (sessionStorage.getItem("sf_victory_resume_v1") || sessionStorage.getItem("sf_intro_resume_v1")) {
+  // Inside the shell there's no stash to look for, but every page it hosts
+  // should (re)start the score on load -- the shell's engine decides what
+  // that actually means (see Music's reenter()).
+  if (shellBridge() || sessionStorage.getItem("sf_victory_resume_v1") || sessionStorage.getItem("sf_intro_resume_v1")) {
     window.addEventListener("DOMContentLoaded", () => {
       if (typeof window.unlockAudio === "function") window.unlockAudio();
     }, { once: true });
@@ -1328,7 +1342,9 @@ try {
         // navigating out from under it mid-note.
         const VICTORY_FADE_IN_MS = 400;
         const VICTORY_VOLUME = 0.6;
-        const victory = new Audio(victoryClipPath);
+        const shell = shellBridge();
+        const victory = shell ? new window.parent.Audio(victoryClipPath) : new Audio(victoryClipPath);
+        if (shell) shell.clip = { kind: "victory", audio: victory };
         victory.volume = 0;
         victory.play().catch(() => {});
         const fadeInStart = performance.now();

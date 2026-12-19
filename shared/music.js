@@ -28,6 +28,25 @@
 // just needs its own setXxx(active) function alongside setIntense (or that
 // function generalized to take a track id, if there end up being several).
 const Music = (() => {
+  // Seamless-audio shell (play.html): when this page is running inside that
+  // shell's iframe, the shell already owns ONE long-lived Music engine (its
+  // own copy of this file) -- so instead of building a second engine here
+  // (which would die with this page, restarting the score on every
+  // navigation), just bind to the shell's and tell it a new page began.
+  // Stats' death counter lives in THIS page's realm, so noteDeath() is
+  // wrapped to keep feeding it. Standalone pages (no shell) fall through
+  // to the normal engine below, completely unchanged.
+  const shellMusic = (() => {
+    try { return window.parent !== window && window.parent.__shell ? window.parent.__shell.Music : null; }
+    catch (e) { return null; }
+  })();
+  if (shellMusic) {
+    shellMusic.beginPage();
+    return Object.assign({}, shellMusic, {
+      noteDeath() { shellMusic.noteDeath(); if (typeof Stats !== "undefined") Stats.recordDeath(); },
+    });
+  }
+
   // Every level lives at single-fork-prototype/<level>/ -- Music/ is a
   // sibling of every level folder, same convention shared/tiger-trap.js's
   // SOUND_DIR and engine-core.js's victory-clip path already use.
@@ -135,6 +154,12 @@ const Music = (() => {
   let masterGain = null;
   let started = false;
   let stopped = true;
+  // Shell mode (only ever true inside play.html's own copy of this engine,
+  // see enableShell()): this engine outlives every level page, so start()
+  // can be called many times -- once per page, gated by pageFresh (set by
+  // beginPage() from each new page's own binding, see the top of this IIFE).
+  let shellMode = false;
+  let pageFresh = false;
 
   // Two decks (A/B), each a persistent <audio> element wrapped once via
   // createMediaElementSource (that call only works once per element, so
@@ -363,6 +388,112 @@ const Music = (() => {
     }
   }
 
+  // ---- Shell mode ---------------------------------------------------------
+  // The shell holds at most one in-flight "bridge" clip (the intro theme, or
+  // a just-won level's victory clip) in window.__shell.clip as
+  // {kind, audio}; the page that created it set it, and since the Audio
+  // element itself belongs to the shell's document it keeps playing right
+  // through the iframe's navigation -- no sessionStorage stash, no fresh copy
+  // seeked to a saved position, no audible seam.
+  function takeShellClip() {
+    if (!shellMode || !window.__shell) return null;
+    const clip = window.__shell.clip;
+    window.__shell.clip = null;
+    return clip && clip.audio && !clip.audio.ended ? clip : null;
+  }
+
+  // Same two timings as beginVictoryHandoff()/beginIntroHandoff() above, but
+  // driven by the live element rather than a copy: a victory clip lets the
+  // ambient score in once it reaches VICTORY_CROSSFADE_MARK_SEC (then fades
+  // itself out); the intro clip plays out to its natural end first.
+  function beginSharedClipHandoff(clip, onReady) {
+    const a = clip.audio;
+    if (a.ended || a.paused) { onReady(); return; }
+    if (clip.kind === "intro") {
+      let done = false;
+      const go = () => { if (done) return; done = true; onReady(); };
+      a.addEventListener("ended", go, { once: true });
+      a.addEventListener("pause", go, { once: true });
+      return;
+    }
+    const startVol = a.volume;
+    let fading = false, fadeStart = 0;
+    (function tick() {
+      if (!fading && (a.currentTime >= VICTORY_CROSSFADE_MARK_SEC || a.ended || a.paused)) {
+        fading = true; fadeStart = performance.now(); onReady();
+      }
+      if (fading) {
+        const t = Math.min(1, (performance.now() - fadeStart) / (VICTORY_CROSSFADE_DUR * 1000));
+        a.volume = startVol * (1 - t);
+        if (t >= 1) { a.pause(); return; }
+      }
+      requestAnimationFrame(tick);
+    })();
+  }
+
+  // A new level page called start() on an engine that's already running.
+  // Still playing (an ordinary transition, a mid-level restart): do nothing
+  // audible -- that continuity IS the feature (only an intense interlude is
+  // put back to ambient, since a fresh attempt starts calm). Stopped by the
+  // previous level's win: bring the score back the way the sessionStorage
+  // resume used to -- same track from where it paused if it was still under
+  // RESUME_ELIGIBLE_RATIO, otherwise a freshly-rolled track.
+  function reenter() {
+    if (ctx.state === "suspended") ctx.resume();
+    const sharedClip = takeShellClip();
+    if (!stopped) {
+      if (mode === "intense") setIntense(false);
+      if (!pollTimer) pollTimer = setInterval(pollTick, POLL_MS);
+      return;
+    }
+    stopped = false;
+    const cur = decks[activeDeckId] && decks[activeDeckId].audio;
+    const ratio = cur && cur.duration ? cur.currentTime / cur.duration : NaN;
+    const resumeSame = !!cur && !isNaN(ratio) && ratio < RESUME_ELIGIBLE_RATIO;
+    mode = "ambient";
+    crossfadeInProgress = false;
+    function beginAmbientFadeIn() {
+      const dur = resumeSame ? RESUME_CROSSFADE_DUR : FADE_IN_DUR;
+      const now = ctx.currentTime;
+      masterGain.gain.cancelScheduledValues(now);
+      masterGain.gain.setValueAtTime(0.0001, now);
+      masterGain.gain.exponentialRampToValueAtTime(MASTER_VOLUME, now + dur);
+      if (resumeSame) {
+        cur.play().catch(() => {});
+        crossfadeTo(activeDeckId, dur);
+      } else {
+        rotationIdx = Math.floor(Math.random() * AMBIENT_TRACKS.length);
+        const next = otherDeck(activeDeckId);
+        loadTrack(next, AMBIENT_TRACKS[rotationIdx]);
+        crossfadeTo(next, dur);
+      }
+    }
+    if (sharedClip) beginSharedClipHandoff(sharedClip, beginAmbientFadeIn);
+    else beginAmbientFadeIn();
+    pollTimer = setInterval(pollTick, POLL_MS);
+  }
+
+  function beginPage() {
+    pageFresh = true;
+    deathCount = 0;
+    pendingIntenseOnMove = false;
+  }
+
+  function enableShell() { shellMode = true; }
+
+  // Read-only snapshot for tests/reviewers (nothing in the game calls this).
+  function state() {
+    const d = activeDeckId && decks[activeDeckId];
+    return {
+      started, stopped, mode, shellMode, rotationIdx, activeDeckId,
+      ctxState: ctx ? ctx.state : null,
+      masterGain: masterGain ? +masterGain.gain.value.toFixed(3) : null,
+      track: d ? decodeURIComponent(d.audio.src.split("/").pop()) : null,
+      position: d ? +d.audio.currentTime.toFixed(2) : null,
+      paused: d ? d.audio.paused : null,
+    };
+  }
+
   // A level calls this once, from the same user-gesture unlock that calls
   // SFX.start(). Normally picks a random point in the ambient rotation (so
   // a fresh page load doesn't always open on the same track) and starts
@@ -376,12 +507,19 @@ const Music = (() => {
   // "Next Trial"/"Play again" click stashed a victory clip still playing
   // (see VICTORY_RESUME_KEY above).
   function start() {
-    if (started) return;
     if (AMBIENT_TRACKS.length === 0) return;
+    if (started) {
+      if (!(shellMode && pageFresh)) return;
+      pageFresh = false;
+      reenter();
+      return;
+    }
+    pageFresh = false;
     started = true;
     ensureContext();
     if (ctx.state === "suspended") ctx.resume();
 
+    const sharedClip = takeShellClip();
     const victoryResume = consumeVictoryResume();
     const introResume = consumeIntroResume(); // always consumed so a stale stash can't leak into some later, unrelated start() -- the two paths just never both apply to the same page load in practice
     const resume = consumeResumeInfo();
@@ -406,7 +544,9 @@ const Music = (() => {
       masterGain.gain.exponentialRampToValueAtTime(MASTER_VOLUME, now + ambientFadeDur);
       crossfadeTo("A", ambientFadeDur);
     }
-    if (victoryResume) {
+    if (sharedClip) {
+      beginSharedClipHandoff(sharedClip, beginAmbientFadeIn);
+    } else if (victoryResume) {
       beginVictoryHandoff(victoryResume, beginAmbientFadeIn);
     } else if (introResume) {
       beginIntroHandoff(introResume, beginAmbientFadeIn);
@@ -433,7 +573,9 @@ const Music = (() => {
     try {
       const audio = mode === "ambient" && activeDeckId ? decks[activeDeckId].audio : null;
       const ratio = audio && audio.duration ? audio.currentTime / audio.duration : NaN;
-      if (audio && !isNaN(ratio) && ratio < RESUME_ELIGIBLE_RATIO) {
+      if (shellMode) {
+        // nothing to persist -- this engine (and its paused deck) survives into the next page
+      } else if (audio && !isNaN(ratio) && ratio < RESUME_ELIGIBLE_RATIO) {
         sessionStorage.setItem(RESUME_KEY, JSON.stringify({ trackIndex: rotationIdx, position: audio.currentTime }));
       } else {
         sessionStorage.removeItem(RESUME_KEY);
@@ -444,7 +586,7 @@ const Music = (() => {
     masterGain.gain.cancelScheduledValues(now);
     masterGain.gain.setValueAtTime(masterGain.gain.value, now);
     masterGain.gain.exponentialRampToValueAtTime(0.0001, now + FADE_OUT_DUR);
-    setTimeout(() => { Object.values(decks).forEach((d) => d.audio.pause()); }, FADE_OUT_DUR * 1000 + 100);
+    setTimeout(() => { if (!stopped) return; Object.values(decks).forEach((d) => d.audio.pause()); }, FADE_OUT_DUR * 1000 + 100);
   }
 
   // `closeness` 0 (no guiding cue nearby -- full, normal presence) -> 1
@@ -579,7 +721,7 @@ const Music = (() => {
     // harness, say); nothing to recover, nothing to attach to
   }
 
-  return { start, fadeOutAndStop, duckForCue, setIntense, noteDeath, notePlayerMoved };
+  return { start, fadeOutAndStop, duckForCue, setIntense, noteDeath, notePlayerMoved, beginPage, enableShell, ensurePlaying, state };
 })();
 
 /* ============================================================================

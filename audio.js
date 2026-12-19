@@ -26,7 +26,14 @@ const SFX = (() => {
   doorAudio.preload = "auto";
   doorAudio.volume = 0.85;
 
-  const introMusicAudio = new Audio(MUSIC_DIR + encodeURIComponent("maze puzzle Intro.mp3"));
+  // Inside play.html (see shellBridge() in engine-core.js) the intro theme is
+  // built from the SHELL's Audio constructor so it keeps playing, as one
+  // continuous element, across the navigation into level1 -- introMusic()
+  // below publishes it as the shell's bridge clip for Music.start() to pick up.
+  const shell = shellBridge();
+  const introMusicAudio = shell
+    ? new window.parent.Audio(MUSIC_DIR + encodeURIComponent("maze puzzle Intro.mp3"))
+    : new Audio(MUSIC_DIR + encodeURIComponent("maze puzzle Intro.mp3"));
   introMusicAudio.preload = "auto";
   introMusicAudio.volume = 0; // game.js fades this in itself once Phase 2 begins
 
@@ -46,6 +53,7 @@ const SFX = (() => {
   // Music.start() does, once the player actually gets there.
   function introMusic() {
     playFromStart(introMusicAudio);
+    if (shell) shell.clip = { kind: "intro", audio: introMusicAudio };
     return introMusicAudio;
   }
 

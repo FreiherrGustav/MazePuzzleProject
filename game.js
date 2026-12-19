@@ -273,6 +273,7 @@ function updateFog(dt, isMoving) {
 // started there, so the existing paused/ended guard already covers it.
 const INTRO_RESUME_KEY = "sf_intro_resume_v1";
 function stashIntroContinuation() {
+  if (shellBridge()) return; // inside play.html the intro element itself continues -- nothing to stash
   if (!introMusicAudio || introMusicAudio.paused || introMusicAudio.ended) return;
   try {
     sessionStorage.setItem(INTRO_RESUME_KEY, JSON.stringify({ elapsed: introMusicAudio.currentTime }));
