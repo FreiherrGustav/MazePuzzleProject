@@ -1,3 +1,7 @@
 # Throwaway low-fi audio previews generated for manual listening review —
 # not part of the runtime, regenerated on demand by whichever script made them.
 scripts/*-preview.wav
+
+# Audio analysis tool: dependencies and generated reports
+tools/audio-analysis/node_modules/
+tools/audio-analysis/out/
