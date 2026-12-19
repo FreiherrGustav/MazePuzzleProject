@@ -178,5 +178,9 @@
   "33": {
    "title": "Trial XXXIII — Ask the Other Statue"
   }
+ },
+ "canvasHeightVmin": {
+  "900": "69.4vmin",
+  "1000": "62.4vmin"
  }
 }

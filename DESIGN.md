@@ -2921,5 +2921,5 @@ pass-throughs in the same maze.
 - After editing ANY level or shared `.js`/`.css` file: `node tools/build-levels.mjs`
   (cache-busting `?v=` values are content hashes, so nothing is bumped by hand).
 - `node tools/build-levels.mjs --check` exits non-zero if any page is out of date.
-- New level: add an entry to `tools/levels.json`, create `levelN/{maze-data,audio,game}.js` + `style.css`, run the script.
+- New level: add an entry to `tools/levels.json`, create `levelN/{maze-data,audio,game}.js`, run the script. Styling is shared (`shared/level.css`); canvas height comes from `canvasHeightVmin` in `levels.json`.
 - The root `index.html` (waiting room) is not generated yet and still uses manual `?v=N`.

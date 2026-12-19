@@ -26,9 +26,9 @@ canvas#game {
   box-shadow: 0 0 60px rgba(0,0,0,0.6);
   touch-action: none;
   max-width: 96vmin;
-  max-height: 69.4vmin;
+  max-height: var(--canvas-h);
   width: 96vmin;
-  height: 69.4vmin;
+  height: var(--canvas-h);
 }
 
 #stickZone {

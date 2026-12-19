@@ -37,8 +37,9 @@ function page(n, lv) {
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>${lv.title}</title>
-<link rel="stylesheet" href="style.css?v=${ver(`${dir}/style.css`)}" />
+<link rel="stylesheet" href="../shared/level.css?v=${ver("shared/level.css")}" />
 <style>
+  :root { --canvas-h: ${cfg.canvasHeightVmin[width] || cfg.canvasHeightVmin[cfg.defaultCanvasWidth]}; }
   #levelsLink {
     position: absolute; top: 14px; left: 14px; z-index: 5;
     color: rgba(255,255,255,0.35); font: 13px system-ui, sans-serif; text-decoration: none;
