@@ -37,10 +37,15 @@ const SFX = (() => {
   introMusicAudio.preload = "auto";
   introMusicAudio.volume = 0; // game.js fades this in itself once Phase 2 begins
 
-  function playFromStart(audio) {
-    audio.currentTime = 0;
+  function playFromStart(audio, offset) {
+    audio.currentTime = offset || 0;
     audio.play().catch(() => {});
   }
+
+  // The intro mp3 opens with ~0.8s of digital silence (first audible sound at
+  // ~1.0s, measured with tools/audio-analysis) -- skipped by starting
+  // playback just before the first sound, so the choir enters ~0.9s sooner.
+  const INTRO_START_OFFSET = 0.9;
 
   function pulse() { playFromStart(pulseAudio); }
   function doorUnlock() { playFromStart(doorAudio); }
@@ -52,7 +57,7 @@ const SFX = (() => {
   // right after: no other music takes over until level1's own
   // Music.start() does, once the player actually gets there.
   function introMusic() {
-    playFromStart(introMusicAudio);
+    playFromStart(introMusicAudio, INTRO_START_OFFSET);
     if (shell) shell.clip = { kind: "intro", audio: introMusicAudio };
     return introMusicAudio;
   }
