@@ -59,12 +59,17 @@ const GameplayFragments = (() => {
   // doesn't fire "3 paces" moments into a fresh level).
   function dynamicCandidates(s) {
     const list = [];
-    if (s.deaths > 0) list.push("You have died in this place " + s.deaths + " times now.");
-    if (s.tigerEncounters > 0) list.push("The beast has crossed your path " + s.tigerEncounters + " times.");
-    if (s.minotaurEncounters > 0) list.push("Something else has taken notice of you " + s.minotaurEncounters + " times.");
-    if (s.steps >= 200) list.push("You have walked some " + s.steps.toLocaleString() + " paces since this began.");
-    if (s.levelsCompletedCount > 0) list.push(s.levelsCompletedCount + " of " + s.totalLevels + " trials lie behind you.");
-    if (s.flawlessCompletions > 0) list.push("Not one of your " + s.flawlessCompletions + " clean passages has been acknowledged.");
+    const pl = Stats.pl;
+    if (s.deaths > 0) list.push("You have died in this place " + s.deaths + " " + pl(s.deaths, "time", "times") + " now.");
+    if (s.tigerEncounters > 0) list.push("The beast has crossed your path " + s.tigerEncounters + " " + pl(s.tigerEncounters, "time", "times") + ".");
+    if (s.minotaurEncounters > 0) list.push("Something else has taken notice of you " + s.minotaurEncounters + " " + pl(s.minotaurEncounters, "time", "times") + ".");
+    if (s.paces >= 70) list.push("You have walked some " + s.paces.toLocaleString() + " " + pl(s.paces, "pace", "paces") + " since this began.");
+    if (s.levelsCompletedCount > 0) list.push(s.levelsCompletedCount + " of " + s.totalLevels + " " + pl(s.levelsCompletedCount, "trial lies", "trials lie") + " behind you.");
+    if (s.flawlessCompletions > 0) {
+      list.push(s.flawlessCompletions === 1
+        ? "Your one clean passage has not been acknowledged."
+        : "Not one of your " + s.flawlessCompletions + " clean passages has been acknowledged.");
+    }
     return list;
   }
 

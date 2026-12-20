@@ -38,9 +38,10 @@ const LorePassages = (() => {
   // wink at the player or the fourth wall; the dread is that no one is
   // winking back.
   function plural(n) { return n === 1 ? "" : "s"; }
+  const pl = (n, one, many) => (typeof Stats !== "undefined" && Stats.pl) ? Stats.pl(n, one, many) : (n === 1 ? one : (many === undefined ? one + "s" : many));
 
   function openingLine(s) {
-    return "The trial demands " + num(s.totalLevels) + " offerings. You have laid " + num(s.levelsCompletedCount) + " upon the altar.";
+    return "The trial demands " + num(s.totalLevels) + " " + pl(s.totalLevels, "offering", "offerings") + ". You have laid " + num(s.levelsCompletedCount) + " upon the altar.";
   }
 
   // A small fixed library of ledger-entry lines, one per tracked stat,
@@ -61,7 +62,7 @@ const LorePassages = (() => {
     return "The Minotaur awaits you in the deep. He speaks his ancient name " + num(s.minotaurEncounters) + " time" + plural(s.minotaurEncounters) + " now, unchanged, bound to a ritual he did not design and cannot break.";
   }
   function lineSteps(s) {
-    return "You have measured " + num(s.steps) + " steps across the dust. The gods do not count your progress by distance, but by how many times you rise after the vault closes.";
+    return "You have measured " + num(s.paces) + " " + pl(s.paces, "pace", "paces") + " across the dust. The gods do not count your progress by distance, but by how many times you rise after the vault closes.";
   }
   function lineFlawless(s) {
     return num(s.flawlessCompletions) + " time" + plural(s.flawlessCompletions) + " you walked without stain. The rest of the path is still paying its debt.";
@@ -79,7 +80,7 @@ const LorePassages = (() => {
       p.push(quiet("No name has been given to whoever keeps this ledger. None has been asked for."));
     } else if (levelNum === 12) {
       p.push(plain(openingLine(s)));
-      if (s.steps >= 200) p.push(plain(lineSteps(s)));
+      if (s.paces >= 70) p.push(plain(lineSteps(s)));
       p.push(quiet("Whether the tally amuses anyone has not been disclosed. It seldom is."));
     } else if (levelNum === 18) {
       p.push(plain(openingLine(s)));
@@ -91,7 +92,7 @@ const LorePassages = (() => {
       p.push(plain(openingLine(s)));
       if (s.tigerEncounters > 0) p.push(plain(lineTiger(s)));
       if (s.deaths > 0) p.push(plain(lineDeaths(s)));
-      if (s.steps >= 200) p.push(quiet(lineSteps(s)));
+      if (s.paces >= 70) p.push(quiet(lineSteps(s)));
     } else if (levelNum === 28) {
       p.push(plain(openingLine(s)));
       if (s.minotaurEncounters > 0) {
@@ -106,7 +107,7 @@ const LorePassages = (() => {
       if (s.deaths > 0) p.push(plain(lineDeaths(s)));
       if (s.tigerEncounters > 0) p.push(plain(lineTiger(s)));
       if (s.minotaurEncounters > 0) p.push(plain(lineMinotaur(s)));
-      if (s.steps >= 200) p.push(plain(lineSteps(s)));
+      if (s.paces >= 70) p.push(plain(lineSteps(s)));
       if (s.flawlessCompletions > 0) p.push(quiet(lineFlawless(s)));
       p.push(quiet("Whoever has been counting has not said whether the counting is finished."));
     }
@@ -258,5 +259,21 @@ const LorePassages = (() => {
     window.addEventListener("keydown", dismiss);
   }
 
-  return { isChapterEnd, show };
+  // Preview helper: debugLedger(level, fakeStats) renders any chapter's
+  // passage with the real snapshot overridden by fakeStats, e.g.
+  //   debugLedger(18, { deaths: 1, tigerEncounters: 3, paces: 4200 })
+  // Works on any level page (it mounts into #app). Inside the play.html
+  // shell it is also exposed on the top window, so the console works there.
+  function debugLedger(level, fake) {
+    document.querySelectorAll(".lore-overlay").forEach((el) => el.remove());
+    const snap = Object.assign({}, Stats.getSnapshot(), fake || {});
+    if (fake && fake.paces !== undefined && fake.steps === undefined) snap.steps = fake.paces;
+    show(level, snap, !!(fake && fake.flawless));
+  }
+  try {
+    window.debugLedger = debugLedger;
+    if (window.parent && window.parent !== window) window.parent.debugLedger = debugLedger;
+  } catch (e) { /* cross-origin parent: standalone only */ }
+
+  return { isChapterEnd, show, debugLedger };
 })();

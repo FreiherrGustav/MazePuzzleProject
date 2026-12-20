@@ -186,6 +186,8 @@ const Tiger = (() => {
     const catchDist = (tiger.r + playerR) * CATCH_DIST_FACTOR;
     if (dist < catchDist) {
       tiger.caught = true;
+      // Lets shared/stats.js attribute the death that follows to a tiger.
+      if (typeof Stats !== "undefined" && Stats.recordTigerCatch) Stats.recordTigerCatch();
       playDeathCues();
       // Every level's tiger death routes through here, so this is the one
       // place that needs to know about the score at all -- swaps to the
