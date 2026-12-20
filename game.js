@@ -15,6 +15,11 @@ const FALL_ROTATIONS = 2.2; // slow continuous tumble over the whole fall
 const MIN_FOG = 40; // "a very small fog effect barely revealing the character" -- first-visit-only
 const MAX_FOG = 130; // the project's own baseline FOG_RADIUS -- every mode's "normal" fog level
 const STILL_SECONDS = 6;
+// The puzzle itself (fog growth + the stillness timer toward the unlock)
+// doesn't begin until this long after entering the room. The player can move
+// freely meanwhile; it just doesn't count for or against anything. Doesn't
+// lengthen STILL_SECONDS -- only delays when the clock may start.
+const PUZZLE_START_DELAY = 2;
 
 // Which chapter-end sent the player back here, if any -- read once at load.
 // null on the very first visit (title -> fall -> room, unchanged); "2" or
@@ -58,6 +63,7 @@ const state = {
   fallTimer: 0,
   player: { x: MAZE.start.x, y: MAZE.start.y },
   stillTimer: 0,
+  roomTime: 0, // seconds since entering the room; gates PUZZLE_START_DELAY
   fogRadius: MIN_FOG,
   unlocked: false,
   exiting: false,
@@ -252,6 +258,12 @@ function unlockPassage() {
 // than two separate mechanisms.
 function updateFog(dt, isMoving) {
   if (state.unlocked) return;
+  state.roomTime += dt;
+  if (state.roomTime < PUZZLE_START_DELAY) {
+    state.stillTimer = 0;
+    state.fogRadius = MIN_FOG;
+    return;
+  }
   if (isMoving) {
     state.stillTimer = 0;
     state.fogRadius += (MIN_FOG - state.fogRadius) * Math.min(1, dt * 8);
