@@ -10,3 +10,11 @@
 - `Stats.pl(n, one, many)` pluralisation helper; used in `lore-passages.js` and `gameplay-fragments.js` ("1 time", "1 offering", "1 pace", "one clean passage", "1 trial lies").
 - `debugLedger(level, fakeStats)` (in `lore-passages.js`), also exposed on the shell's top window.
 - Unchanged by design: level 28's "He has not caught you" — the Minotaur is non-lethal in all levels (see AUDIT.md).
+
+## Phase 2 — line engine
+- All ledger text moved to **shared/lore-lines.js** (46 entries): `{id, kind, slot, order, chapters, tags, when(s), weight, quiet, n, m, text}`. Header of that file documents every field, placeholder and derived key. Loaded on every level page via tools/levels.json (`lore-lines`, before `lore-passages`).
+- Placeholders: `{n}`, `{m}`, `{anyKey}` (orange numbers) and `{pl:key|one|many}`. A placeholder with no numeric value renders empty and logs one console warning.
+- **Selection** (`LorePassages.compose`): matching opening anchors, then N reactive lines (2 for levels 1/12/28, 3 for 18/25, 4 for 32) by weight, then one wildcard "absurd measure", then closing anchors. Reactive/wildcard ids shown are remembered in `sf_lore_seen_v1` and not repeated until their pool is exhausted. `debugLedger` previews never record.
+- Existing lines kept, logic fixed: the vault line is now only for structural deaths (fall/crush/trap/skull/melt/other); new cause lines for falls, crushes, fake exit and tiger kills; level 28 "He has not caught you" now only after the Minotaur has actually spoken and has 0 kills; "offerings" line plural-aware.
+- Seed lines added (all eight). "Doors regarded/trusted" uses level pages entered vs distinct levels completed. "Only {n} offerings / a clerk" fires when earlier levels were never completed (weight 6, so it usually wins when true).
+- Marked `TODO(category)` slots in the file: deaths, tiger, minotaur, paces, flawless, time, doors/returns, wildcard.

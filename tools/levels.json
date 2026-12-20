@@ -11,6 +11,7 @@
  ],
  "tailModules": [
   "gameplay-fragments",
+  "lore-lines",
   "lore-passages"
  ],
  "levels": {

@@ -5,8 +5,9 @@
 // counters. Never explains who is counting or why; the unstated idea is
 // that the player is being tallied by some unseen authority (fates, gods,
 // bureaucrats -- left deliberately open). Not self-initializing: exposes
-// {isChapterEnd, show} for shared/engine-core.js's own win-panel observer
-// to call at the right moment.
+// {isChapterEnd, show, compose, debugLedger} for shared/engine-core.js's own win-panel observer
+// to call at the right moment. All TEXT is in shared/lore-lines.js; this
+// file is only the line-selection engine and the overlay renderer.
 const LorePassages = (() => {
   // Must match shared/stats.js's own CHAPTER_ENDS exactly -- duplicated
   // rather than reaching into that module's internals, same "small
@@ -22,97 +23,104 @@ const LorePassages = (() => {
     return '<span class="lore-num">' + n.toLocaleString() + "</span>";
   }
 
-  // One hand-written passage per chapter ending, each built from whatever
-  // of the snapshot's numbers are actually meaningful yet -- a stat still
-  // at 0 this early (e.g. no tiger before level 13) is simply left out of
-  // that passage rather than printed as an awkward zero. The final
-  // passage (level 32, end of the normal progression) reads more
-  // conclusive than the rest on purpose.
+  // ---------------------------------------------------------------------
+  // LINE ENGINE. All text lives in shared/lore-lines.js (LoreLines.LINES);
+  // this file only chooses, formats and renders it.
   //
-  // Voice: the player's own numbers, read back as entries in a ledger kept
-  // by some unseen, unnamed office -- Greek fate crossed with Kafkaesque
-  // bureaucracy, never explained, never apologized for. Every passage
-  // opens on the same ritual line (offerings laid on an altar) so the
-  // recurrence itself reads as the ritual -- the player is filling out the
-  // same form every time, whether they notice or not. Nothing here should
-  // wink at the player or the fourth wall; the dread is that no one is
-  // winking back.
-  function plural(n) { return n === 1 ? "" : "s"; }
-  const pl = (n, one, many) => (typeof Stats !== "undefined" && Stats.pl) ? Stats.pl(n, one, many) : (n === 1 ? one : (many === undefined ? one + "s" : many));
+  // Each appearance is composed as:
+  //   1. every matching ANCHOR with slot "open" (sorted by order)
+  //   2. REACTIVE lines whose when() is true -- a few, weighted-random
+  //   3. one WILDCARD ("absurd measure")
+  //   4. every matching ANCHOR with slot "close"
+  // Reactive and wildcard ids shown are remembered in localStorage
+  // (sf_lore_seen_v1) and avoided until their pool is exhausted, so a replay
+  // reads differently. Anchors are the ritual and repeat on purpose.
+  // ---------------------------------------------------------------------
+  const SEEN_KEY = "sf_lore_seen_v1";
+  const REACTIVE_COUNT = { 1: 2, 12: 2, 18: 3, 25: 3, 28: 2, 32: 4 };
 
-  function openingLine(s) {
-    return "The trial demands " + num(s.totalLevels) + " " + pl(s.totalLevels, "offering", "offerings") + ". You have laid " + num(s.levelsCompletedCount) + " upon the altar.";
+  function loadSeen() {
+    try { const a = JSON.parse(localStorage.getItem(SEEN_KEY)); return Array.isArray(a) ? a : []; } catch (e) { return []; }
+  }
+  function saveSeen(a) { try { localStorage.setItem(SEEN_KEY, JSON.stringify(a)); } catch (e) { /* cosmetic */ } }
+
+  function val(spec, s) {
+    if (typeof spec === "function") return spec(s);
+    if (typeof spec === "string") return s[spec];
+    return undefined;
   }
 
-  // A small fixed library of ledger-entry lines, one per tracked stat,
-  // reused verbatim (just the number changing) across every milestone that
-  // shows them -- lifted close to the user's own mock-up text rather than
-  // paraphrased fresh per chapter. Deliberate: the SAME boilerplate
-  // recurring at every threshold, word for word except the count, reads as
-  // a form being filled out again rather than prose being freshly
-  // authored -- reinforcing the bureaucratic-ritual voice rather than
-  // undercutting it with variety for its own sake.
-  function lineDeaths(s) {
-    return num(s.deaths) + " time" + plural(s.deaths) + " the subterranean vault claimed your breath. The stone opening beneath you, the invisible flame, the corridor that exists only to deceive — each was prescribed before you ever stepped into the dark.";
-  }
-  function lineTiger(s) {
-    return "The beast of Opar has crossed your scent " + num(s.tigerEncounters) + " time" + plural(s.tigerEncounters) + ".";
-  }
-  function lineMinotaur(s) {
-    return "The Minotaur awaits you in the deep. He speaks his ancient name " + num(s.minotaurEncounters) + " time" + plural(s.minotaurEncounters) + " now, unchanged, bound to a ritual he did not design and cannot break.";
-  }
-  function lineSteps(s) {
-    return "You have measured " + num(s.paces) + " " + pl(s.paces, "pace", "paces") + " across the dust. The gods do not count your progress by distance, but by how many times you rise after the vault closes.";
-  }
-  function lineFlawless(s) {
-    return num(s.flawlessCompletions) + " time" + plural(s.flawlessCompletions) + " you walked without stain. The rest of the path is still paying its debt.";
-  }
-  const NO_SNARE = "No snare has closed on you yet. The overseers have marked this too.";
-
-  function buildParagraphs(levelNum, s, flawless) {
-    const p = [];
-    const quiet = (html) => ({ html, quiet: true });
-    const plain = (html) => ({ html, quiet: false });
-
-    if (levelNum === 1) {
-      p.push(plain(openingLine(s)));
-      p.push(s.deaths > 0 ? plain(lineDeaths(s)) : quiet(NO_SNARE));
-      p.push(quiet("No name has been given to whoever keeps this ledger. None has been asked for."));
-    } else if (levelNum === 12) {
-      p.push(plain(openingLine(s)));
-      if (s.paces >= 70) p.push(plain(lineSteps(s)));
-      p.push(quiet("Whether the tally amuses anyone has not been disclosed. It seldom is."));
-    } else if (levelNum === 18) {
-      p.push(plain(openingLine(s)));
-      p.push(s.deaths > 0 ? plain(lineDeaths(s)) : quiet(NO_SNARE));
-      if (s.tigerEncounters > 0) p.push(plain(lineTiger(s)));
-      if (s.flawlessCompletions > 0) p.push(quiet(lineFlawless(s)));
-      p.push(quiet("The ledger is kept without comment, and without pause."));
-    } else if (levelNum === 25) {
-      p.push(plain(openingLine(s)));
-      if (s.tigerEncounters > 0) p.push(plain(lineTiger(s)));
-      if (s.deaths > 0) p.push(plain(lineDeaths(s)));
-      if (s.paces >= 70) p.push(quiet(lineSteps(s)));
-    } else if (levelNum === 28) {
-      p.push(plain(openingLine(s)));
-      if (s.minotaurEncounters > 0) {
-        p.push(plain(lineMinotaur(s)));
-        p.push(plain("He has not caught you. That was never truly the arrangement."));
-      } else {
-        p.push(plain("Something vast has been sharing these halls with you. It has not yet spoken its name."));
+  const warned = {};
+  // Renders one entry's text to html. {n}/{m}/{key} -> orange number span;
+  // {pl:key|one|many} -> the right word for that value.
+  function format(entry, s) {
+    const lookup = (k) => (k === "n" ? val(entry.n, s) : k === "m" ? val(entry.m, s) : s[k]);
+    return entry.text.replace(/\{(\w+)(?::([^}]*))?\}/g, (whole, key, rest) => {
+      if (key === "pl") {
+        const parts = (rest || "").split("|");
+        const v = lookup(parts[0]);
+        if (!Number.isFinite(v)) { warn(entry, whole); return ""; }
+        return v === 1 ? parts[1] : parts[2];
       }
-      p.push(quiet("Whoever else is watching this has not said whether that disappoints them."));
-    } else if (levelNum === 32) {
-      p.push(plain(openingLine(s)));
-      if (s.deaths > 0) p.push(plain(lineDeaths(s)));
-      if (s.tigerEncounters > 0) p.push(plain(lineTiger(s)));
-      if (s.minotaurEncounters > 0) p.push(plain(lineMinotaur(s)));
-      if (s.paces >= 70) p.push(plain(lineSteps(s)));
-      if (s.flawlessCompletions > 0) p.push(quiet(lineFlawless(s)));
-      p.push(quiet("Whoever has been counting has not said whether the counting is finished."));
-    }
+      const v = lookup(key);
+      if (!Number.isFinite(v)) { warn(entry, whole); return ""; }
+      return num(v);
+    });
+  }
+  function warn(entry, token) {
+    const k = entry.id + token;
+    if (warned[k] || typeof console === "undefined") return;
+    warned[k] = true;
+    console.warn("[lore] " + entry.id + ": placeholder " + token + " has no numeric value");
+  }
 
-    return p;
+  function applies(entry, levelNum, s) {
+    if (entry.chapters !== "*" && (!Array.isArray(entry.chapters) || entry.chapters.indexOf(levelNum) === -1)) return false;
+    if (!entry.when) return true;
+    try { return !!entry.when(s); } catch (e) { return false; }
+  }
+
+  // Weighted draw of `count` entries from `pool`, avoiding anything in
+  // `seen`; when the unseen remainder runs out the pool's seen marks are
+  // cleared and drawing continues from the whole pool.
+  function draw(pool, count, seen, rng) {
+    const chosen = [];
+    while (chosen.length < count) {
+      let cand = pool.filter((e) => chosen.indexOf(e) === -1 && seen.indexOf(e.id) === -1);
+      if (!cand.length) {
+        const ids = pool.map((e) => e.id);
+        for (let i = seen.length - 1; i >= 0; i--) if (ids.indexOf(seen[i]) !== -1) seen.splice(i, 1);
+        cand = pool.filter((e) => chosen.indexOf(e) === -1);
+        if (!cand.length) break;
+      }
+      const total = cand.reduce((a, e) => a + (e.weight || 1), 0);
+      let r = rng() * total;
+      let pick = cand[cand.length - 1];
+      for (const e of cand) { r -= (e.weight || 1); if (r <= 0) { pick = e; break; } }
+      chosen.push(pick);
+    }
+    return chosen;
+  }
+
+  // Returns [{id, html, quiet}]. opts: {preview (don't remember), rng}
+  function compose(levelNum, snapshot, opts) {
+    opts = opts || {};
+    if (typeof LoreLines === "undefined") return [];
+    const rng = opts.rng || Math.random;
+    const s = Object.assign({}, snapshot, LoreLines.derive(snapshot));
+    const eligible = LoreLines.LINES.filter((e) => applies(e, levelNum, s));
+    const anchors = (slot) => eligible
+      .filter((e) => e.kind === "anchor" && (e.slot || "open") === slot)
+      .sort((a, b) => (a.order || 0) - (b.order || 0));
+    const seen = loadSeen();
+    const reactive = draw(eligible.filter((e) => e.kind === "reactive"), REACTIVE_COUNT[levelNum] || 2, seen, rng);
+    const wild = draw(eligible.filter((e) => e.kind === "wildcard"), 1, seen, rng);
+    const entries = [].concat(anchors("open"), reactive, wild, anchors("close"));
+    if (!opts.preview) {
+      const picked = reactive.concat(wild).map((e) => e.id);
+      saveSeen(seen.filter((id) => picked.indexOf(id) === -1).concat(picked));
+    }
+    return entries.map((e) => ({ id: e.id, html: format(e, s), quiet: !!e.quiet })).filter((p) => p.html);
   }
 
   let styleInjected = false;
@@ -173,12 +181,12 @@ const LorePassages = (() => {
   // underneath, untouched) -- dismissing just fades this away, revealing
   // the ordinary "Play again"/"Next Trial" buttons exactly as they always
   // were.
-  function show(levelNum, snapshot, flawless) {
+  function show(levelNum, snapshot, flawless, opts) {
     const app = document.getElementById("app");
     if (!app) return;
     injectStyle();
 
-    const paragraphs = buildParagraphs(levelNum, snapshot, flawless);
+    const paragraphs = compose(levelNum, snapshot, opts);
     if (!paragraphs.length) return;
 
     const overlay = document.createElement("div");
@@ -268,12 +276,12 @@ const LorePassages = (() => {
     document.querySelectorAll(".lore-overlay").forEach((el) => el.remove());
     const snap = Object.assign({}, Stats.getSnapshot(), fake || {});
     if (fake && fake.paces !== undefined && fake.steps === undefined) snap.steps = fake.paces;
-    show(level, snap, !!(fake && fake.flawless));
+    show(level, snap, !!(fake && fake.flawless), { preview: true });
   }
   try {
     window.debugLedger = debugLedger;
     if (window.parent && window.parent !== window) window.parent.debugLedger = debugLedger;
   } catch (e) { /* cross-origin parent: standalone only */ }
 
-  return { isChapterEnd, show, debugLedger };
+  return { isChapterEnd, show, compose, debugLedger };
 })();
