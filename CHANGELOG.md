@@ -18,3 +18,22 @@
 - Existing lines kept, logic fixed: the vault line is now only for structural deaths (fall/crush/trap/skull/melt/other); new cause lines for falls, crushes, fake exit and tiger kills; level 28 "He has not caught you" now only after the Minotaur has actually spoken and has 0 kills; "offerings" line plural-aware.
 - Seed lines added (all eight). "Doors regarded/trusted" uses level pages entered vs distinct levels completed. "Only {n} offerings / a clerk" fires when earlier levels were never completed (weight 6, so it usually wins when true).
 - Marked `TODO(category)` slots in the file: deaths, tiger, minotaur, paces, flawless, time, doors/returns, wildcard.
+
+## Phase 3 — new appearances
+- **Micro-entries** (`LoreLines.MICRO`, shown by `shared/lore-passages.js`): one dim italic line at the foot of the canvas, 0.5s in / 3.2s hold / 0.9s out, `pointer-events:none`, z-index below the full passage, held back while a passage is up or the tab is hidden, queue of at most two. First-time only (`sf_micro_seen_v1`): first death, first of each death cause, first tiger, first Minotaur, and the 3rd / 7th / 13th death. Fed by a new `Stats.on(fn)` event feed. Preview with `debugMicro("micro.death.7")`.
+- **Level 33 verdict**: the win now shows the same passage engine in "verdict" form -- `engine-core.js` asks `LorePassages.isChapterEnd()` (which now includes 33). Anchors that name 33; lines stay on screen (no fade-out); a table of true figures (`LoreLines.LEDGER_ROWS`); a quiet **copy ledger** button (clipboard API with a textarea fallback; clicking or pressing keys on it does not dismiss the screen); tall content scrolls. `*` anchors no longer apply to level 33.
+- **Miscount**: `LoreLines.CONFIG.miscount.enabled`, **default false**. When on, about 1 in 12 numbers (value >= 5, reactive/wildcard lines only) is off by 1-3, at most once per appearance, and the next appearance opens with a correction line. Never applies to the opening line, the ledger table, the copied ledger, or the verdict.
+- `LoreLines.CONFIG` now also holds `reactiveCount` (per level) and micro timings.
+
+## Final note — unverified items and assumptions
+Unverified:
+- The overlay and micro-entry **timing and look at full size in a visible window**. My browser pane throttles animation, so I checked structure, text and layout in screenshots, not the exact feel of the fades.
+- **Clipboard**: a real click reported "copied" and the verdict stayed up, but my tooling cannot read the clipboard back, so I did not see the pasted text. The text builder itself (`LorePassages.ledgerText`) was checked directly.
+- Death-cause attribution in real play for every level (see Phase 1), and micro-entries triggered by real tiger / Minotaur events in a full play-through (the event feed was tested by calling the recorders).
+- Other browsers; touch devices (the copy button is a normal button).
+Assumptions:
+- Micro-entries show only the first matching unseen entry per event (a first-time cause on the 3rd death shows the milestone, not both).
+- A "visit" is a level page load; "doors regarded / trusted" = visits vs distinct levels completed.
+- Players migrated from v1 will see the first-time micro-entries for death causes (their causes were not recorded), but not "first death" or "first tiger".
+- Level 33 counts as a visit and a win but is excluded from "offerings".
+- All new text is a draft written in the brief's voice and needs your edit.

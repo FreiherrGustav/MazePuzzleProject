@@ -1147,7 +1147,7 @@ try {
       fired = true;
       const levelNum = Stats.currentLevelNumber();
       const flawless = Stats.recordLevelWin(levelNum);
-      if (Stats.isChapterEnd(levelNum) && typeof LorePassages !== "undefined") {
+      if (typeof LorePassages !== "undefined" && LorePassages.isChapterEnd(levelNum)) { // chapter ends + the level-33 verdict
         LorePassages.show(levelNum, Stats.getSnapshot(), flawless);
       }
     });

@@ -252,5 +252,85 @@ const LoreLines = (() => {
     // something no one could measure, stated as settled fact.
   ];
 
-  return { LINES, derive };
+  // ======================================================================
+  // LEVEL 33 -- THE VERDICT (hidden bonus level). Same engine; these
+  // anchors replace the usual opening/closing. The ledger table and the
+  // "copy ledger" button come from LEDGER_ROWS below.
+  // ======================================================================
+  LINES.push(
+    { id: "open.33", kind: "anchor", slot: "open", chapters: [33], tags: ["verdict"],
+      text: "The trial demanded {totalLevels} {pl:totalLevels|offering|offerings}. You have laid {levelsCompletedCount} upon the altar. A thirty-third was not requested." },
+    { id: "close.33", kind: "anchor", slot: "close", order: 1, chapters: [33], quiet: true, tags: ["verdict"],
+      text: "No such trial was prescribed. It has been entered regardless." },
+    { id: "close.33.final", kind: "anchor", slot: "close", order: 2, chapters: [33], tags: ["verdict"],
+      text: "The weighing is complete. You will be informed. You will not be informed." }
+  );
+
+  // The plain table under the verdict (and the body of "copy ledger").
+  // {label, text, when?, n?, m?}. Same placeholders as LINES; values are the
+  // TRUE figures (the miscount option never touches these).
+  const LEDGER_ROWS = [
+    { label: "Offerings laid", text: "{levelsCompletedCount} of {totalLevels}" },
+    { label: "Furthest threshold", text: "{highestLevel}" },
+    { label: "Closings", text: "{deaths}" },
+    { label: "Closings by the beast", text: "{tigerKills}", when: (s) => s.tigerKills > 0 },
+    { label: "Crossings of the beast", text: "{tigerEncounters}", when: (s) => s.tigerEncounters > 0 },
+    { label: "Addresses by the Minotaur", text: "{minotaurEncounters}", when: (s) => s.minotaurEncounters > 0 },
+    { label: "Paces", text: "{paces}" },
+    { label: "Clean passages", text: "{flawlessCompletions}", when: (s) => s.flawlessCompletions > 0 },
+    { label: "Returns to weighed places", text: "{replays}", when: (s) => s.replays > 0 },
+    { label: "Thresholds crossed out of order", text: "{shortcuts}", when: (s) => s.shortcuts > 0 },
+    { label: "Time kept", text: "{minutesTotal} {pl:minutesTotal|minute|minutes}" },
+    { label: "Of which still", text: "{minutesIdle} {pl:minutesIdle|minute|minutes}", when: (s) => s.minutesIdle > 0 },
+  ];
+  // TODO(ledger): more rows if you like -- every row is one line in the table.
+
+  // ======================================================================
+  // MICRO-ENTRIES: one dim line near the foot of the play area, short fade,
+  // never blocks input. FIRST-TIME EVENTS only: each id is shown once per
+  // player, ever (sf_micro_seen_v1). Per event, the first matching entry
+  // that has not been shown wins, so list milestones before "firsts".
+  //   event: "death" | "tiger" | "minotaur"
+  //   when(e): e = {deaths, cause, causeCount} | {tigerEncounters} | {minotaurEncounters}
+  // ======================================================================
+  const MICRO = [
+    { id: "micro.death.13", event: "death", when: (e) => e.deaths === 13, text: "Thirteen. Nothing has been done about it." },
+    { id: "micro.death.7", event: "death", when: (e) => e.deaths === 7, text: "Seven. The number has been referred upward." },
+    { id: "micro.death.3", event: "death", when: (e) => e.deaths === 3, text: "Three closings. The ledger rounds up." },
+    { id: "micro.death.1", event: "death", when: (e) => e.deaths === 1, text: "A first closing. A new page has been opened." },
+    { id: "micro.cause.tiger", event: "death", when: (e) => e.cause === "tiger" && e.causeCount === 1, text: "The beast of Opar has been credited." },
+    { id: "micro.cause.fall", event: "death", when: (e) => e.cause === "fall" && e.causeCount === 1, text: "The floor was opened for you. This is recorded as hospitality." },
+    { id: "micro.cause.crush", event: "death", when: (e) => e.cause === "crush" && e.causeCount === 1, text: "The stone closed. It was punctual." },
+    { id: "micro.cause.trap", event: "death", when: (e) => e.cause === "trap" && e.causeCount === 1, text: "A snare was sprung. Its maker is not named." },
+    { id: "micro.cause.skull", event: "death", when: (e) => e.cause === "skull" && e.causeCount === 1, text: "A skull has been entered. It was already on the list." },
+    { id: "micro.cause.melt", event: "death", when: (e) => e.cause === "melt" && e.causeCount === 1, text: "Something melted. The cause has not been disclosed." },
+    { id: "micro.cause.fakeexit", event: "death", when: (e) => e.cause === "fakeExit" && e.causeCount === 1, text: "The door was believed. Both have been entered." },
+    { id: "micro.tiger.1", event: "tiger", when: (e) => e.tigerEncounters === 1, text: "The beast of Opar has been entered. It has not been told." },
+    { id: "micro.minotaur.1", event: "minotaur", when: (e) => e.minotaurEncounters === 1, text: "Something vast has spoken. It has been entered as a name." },
+    // TODO(micro): more milestones (e.g. a 25th/50th closing, a 10th tiger) or
+    // first-time events -- add an entry with its own event/when.
+  ];
+
+  // ======================================================================
+  // CONFIG -- the one place for switches and tuning.
+  // ======================================================================
+  const CONFIG = {
+    // Reactive lines drawn per appearance, by level.
+    reactiveCount: { 1: 2, 12: 2, 18: 3, 25: 3, 28: 2, 32: 4, 33: 3 },
+    micro: { enabled: true, fadeInMs: 500, holdMs: 3200, fadeOutMs: 900 },
+    // DELIBERATE MISCOUNT -- default OFF. When enabled, about 1 in 12
+    // numbers shown in reactive/wildcard lines is off by a small amount, and
+    // a correction line appears at the next appearance. The opening line,
+    // the ledger table and the level-33 verdict are never touched.
+    miscount: {
+      enabled: false,
+      chance: 1 / 12,
+      minValue: 5,        // numbers below this are never altered
+      maxOffset: 3,       // off by 1..maxOffset
+      correction: "An earlier entry gave {shown}. The figure was {truth}. The earlier entry has not been withdrawn.",
+    },
+  };
+
+  return { LINES, LEDGER_ROWS, MICRO, CONFIG, derive };
 })();
+

@@ -256,6 +256,14 @@ const Stats = (() => {
     setInterval(flush, 5000);
   }
 
+  // ---- event feed (for the micro-entries in shared/lore-passages.js) ----------
+  // on(fn) -> fn({type: "death"|"tiger"|"minotaur", ...counts}) after each record.
+  const listeners = [];
+  function on(fn) { if (typeof fn === "function") listeners.push(fn); }
+  function emit(ev) {
+    for (const fn of listeners) { try { fn(ev); } catch (e) { /* a listener must never break a record */ } }
+  }
+
   // ---- recorders ------------------------------------------------------------
   function inferCause() {
     const phase = currentPhase();
@@ -276,12 +284,13 @@ const Stats = (() => {
     e.deaths += 1;
     e.attemptDeaths += 1;
     save();
+    emit({ type: "death", cause: c, deaths: stats.deaths, causeCount: stats.deathsByCause[c] });
     return c;
   }
 
-  function recordTigerEncounter() { stats.tigerEncounters += 1; save(); }
+  function recordTigerEncounter() { stats.tigerEncounters += 1; save(); emit({ type: "tiger", tigerEncounters: stats.tigerEncounters }); }
   function recordTigerCatch() { lastTigerCatchAt = performance.now(); }
-  function recordMinotaurEncounter() { stats.minotaurEncounters += 1; save(); }
+  function recordMinotaurEncounter() { stats.minotaurEncounters += 1; save(); emit({ type: "minotaur", minotaurEncounters: stats.minotaurEncounters }); }
 
   // Called every frame by getMoveVec(). Counts real displacement while a
   // move input is held, so it is independent of refresh rate and doesn't
@@ -361,6 +370,6 @@ const Stats = (() => {
   return {
     recordDeath, recordTigerEncounter, recordTigerCatch, recordMinotaurEncounter, recordStepTick,
     recordLevelWin, beginLevel, isChapterEnd, currentLevelNumber, getSnapshot,
-    pl, CAUSES, PACE_PX,
+    pl, on, CAUSES, PACE_PX,
   };
 })();
