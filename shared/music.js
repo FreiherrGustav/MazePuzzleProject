@@ -135,6 +135,16 @@ const Music = (() => {
   // actually fade in.
   const INTRO_RESUME_KEY = "sf_intro_resume_v1";
   const introClipPath = MUSIC_DIR + encodeURIComponent("maze puzzle Intro faster.mp3");
+  // Seamless intro -> main-theme join (measured with tools/audio-analysis):
+  // the intro mp3's sound decays from ~40.0s and is silent by ~42.7s (file
+  // ends 43.4s), and the main theme opens with ~0.85s of digital silence
+  // before its first note, which then rises to full level within ~0.3s. So
+  // the main theme is held ready, paused, seeked just before its first note,
+  // and started at full volume (no fade-in) the moment the intro reaches
+  // INTRO_HANDOFF_AT_SEC -- its opening lands on the intro's fading tail.
+  const INTRO_HANDOFF_AT_SEC = 40.0;
+  const MAIN_THEME_INDEX = 0;          // AMBIENT_TRACKS[0] = "main theme"
+  const MAIN_THEME_HEAD_SKIP_SEC = 0.85;
   const INTRO_VOLUME = 0.55; // matches the intro's own in-game volume (root game.js's fadeAudioTo target)
 
   // Ducking -- unchanged from before: levels with their own proximity audio
@@ -160,6 +170,7 @@ const Music = (() => {
   // beginPage() from each new page's own binding, see the top of this IIFE).
   let shellMode = false;
   let pageFresh = false;
+  let introPending = false; // main theme is held paused, waiting for the intro to reach its handoff point -- ensurePlaying() must not start it early
 
   // Two decks (A/B), each a persistent <audio> element wrapped once via
   // createMediaElementSource (that call only works once per element, so
@@ -348,6 +359,61 @@ const Music = (() => {
     })();
   }
 
+  // Holds the main theme ready on deck A (paused, seeked past its leading
+  // silence, preloading) and starts it at FULL volume the instant the intro
+  // clip `introEl` reaches INTRO_HANDOFF_AT_SEC -- no fade-in, no crossfade;
+  // the intro's own natural decay is the only fade. `fallbackFadeIn` is the
+  // old gentle fade-in, used only if the intro isn't actually playing
+  // (autoplay blocked, paused, already over) so the score never stays silent.
+  function beginIntroSeamless(introEl, fallbackFadeIn) {
+    rotationIdx = MAIN_THEME_INDEX;
+    const deck = decks.A;
+    deck.audio.src = MUSIC_DIR + encodeURIComponent(AMBIENT_TRACKS[rotationIdx].file);
+    deck.audio.loop = false;
+    deck.audio.preload = "auto";
+    deck.audio.currentTime = MAIN_THEME_HEAD_SKIP_SEC;
+    deck.audio.addEventListener("loadedmetadata", () => { if (deck.audio.paused) deck.audio.currentTime = MAIN_THEME_HEAD_SKIP_SEC; }, { once: true });
+    deck.audio.load();
+
+    let done = false;
+    introPending = true;
+    function go() {
+      if (done) return; done = true; introPending = false;
+      const now = ctx.currentTime;
+      masterGain.gain.cancelScheduledValues(now);
+      masterGain.gain.setValueAtTime(MASTER_VOLUME, now);
+      decks.A.gain.gain.cancelScheduledValues(now);
+      decks.A.gain.gain.setValueAtTime(1, now);
+      deck.audio.currentTime = Math.max(deck.audio.currentTime, MAIN_THEME_HEAD_SKIP_SEC);
+      deck.audio.play().catch(() => {});
+    }
+    if (introEl.ended || introEl.paused) {
+      done = true; introPending = false; // intro not audibly playing -- plain gentle start instead
+      deck.audio.currentTime = 0;
+      deck.audio.play().catch(() => {});
+      fallbackFadeIn();
+      return;
+    }
+    // A short setInterval, not requestAnimationFrame: rAF stops entirely in a
+    // background tab, which would let the handoff slip far past its mark.
+    const watch = setInterval(() => {
+      const at = isFinite(introEl.duration) ? Math.min(INTRO_HANDOFF_AT_SEC, introEl.duration - 3) : INTRO_HANDOFF_AT_SEC;
+      if (done) { clearInterval(watch); return; }
+      if (introEl.ended || introEl.paused || introEl.currentTime >= at) { clearInterval(watch); go(); }
+    }, 15);
+  }
+
+  // Standalone (no shell) equivalent of the shell's live intro element: a
+  // fresh copy of the intro clip picked up at the stashed position.
+  function makeIntroCopy(introResume) {
+    const clip = new Audio(introClipPath);
+    clip.volume = INTRO_VOLUME;
+    clip.currentTime = introResume.elapsed;
+    clip.addEventListener("loadedmetadata", () => { clip.currentTime = introResume.elapsed; }, { once: true });
+    clip.play().catch(() => {});
+    return clip;
+  }
+
   // Crossfades to whichever deck is passed in (already playing or just
   // loaded) over `dur` seconds, then pauses every other deck once silent --
   // pausing (never resetting currentTime here) is what lets a paused
@@ -527,6 +593,26 @@ const Music = (() => {
     activeDeckId = "A";
     decks.A.gain.gain.value = 0;
     decks.B.gain.gain.value = 0;
+
+    // Intro just played (live shell element, or the stashed copy in standalone
+    // mode): the seamless join owns the whole start -- see beginIntroSeamless().
+    const introEl = (sharedClip && sharedClip.kind === "intro") ? sharedClip.audio
+      : (!sharedClip && !victoryResume && introResume) ? makeIntroCopy(introResume) : null;
+    if (introEl) {
+      stopped = false;
+      masterGain.gain.cancelScheduledValues(ctx.currentTime);
+      masterGain.gain.setValueAtTime(0.0001, ctx.currentTime);
+      beginIntroSeamless(introEl, () => {
+        const now = ctx.currentTime;
+        masterGain.gain.cancelScheduledValues(now);
+        masterGain.gain.setValueAtTime(0.0001, now);
+        masterGain.gain.exponentialRampToValueAtTime(MASTER_VOLUME, now + FADE_IN_DUR);
+        crossfadeTo("A", FADE_IN_DUR);
+      });
+      pollTimer = setInterval(pollTick, POLL_MS);
+      return;
+    }
+
     if (resume) {
       rotationIdx = resume.trackIndex;
       loadTrack("A", AMBIENT_TRACKS[rotationIdx], { startAt: resume.position });
@@ -710,6 +796,7 @@ const Music = (() => {
   function ensurePlaying() {
     if (!started || stopped || !ctx) return;
     if (ctx.state === "suspended") ctx.resume();
+    if (introPending) return;
     const active = activeDeckId && decks[activeDeckId];
     if (active && active.audio.paused) active.audio.play().catch(() => {});
   }
