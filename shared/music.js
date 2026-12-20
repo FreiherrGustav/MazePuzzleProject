@@ -142,7 +142,7 @@ const Music = (() => {
   // the main theme is held ready, paused, seeked just before its first note,
   // and started at full volume (no fade-in) the moment the intro reaches
   // INTRO_HANDOFF_AT_SEC -- its opening lands on the intro's fading tail.
-  const INTRO_HANDOFF_AT_SEC = 40.0;
+  const INTRO_HANDOFF_AT_SEC = 42.5;   // tail is ~-60dB by 41.4s, silent by ~42.7s -- the theme enters once it has effectively died away (was 40.0, which overlapped the audible tail)
   const MAIN_THEME_INDEX = 0;          // AMBIENT_TRACKS[0] = "main theme"
   const MAIN_THEME_HEAD_SKIP_SEC = 0.85;
   const INTRO_VOLUME = 0.55; // matches the intro's own in-game volume (root game.js's fadeAudioTo target)
@@ -397,7 +397,7 @@ const Music = (() => {
     // A short setInterval, not requestAnimationFrame: rAF stops entirely in a
     // background tab, which would let the handoff slip far past its mark.
     const watch = setInterval(() => {
-      const at = isFinite(introEl.duration) ? Math.min(INTRO_HANDOFF_AT_SEC, introEl.duration - 3) : INTRO_HANDOFF_AT_SEC;
+      const at = isFinite(introEl.duration) ? Math.min(INTRO_HANDOFF_AT_SEC, introEl.duration - 0.6) : INTRO_HANDOFF_AT_SEC;
       if (done) { clearInterval(watch); return; }
       if (introEl.ended || introEl.paused || introEl.currentTime >= at) { clearInterval(watch); go(); }
     }, 15);
