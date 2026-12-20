@@ -11,7 +11,7 @@
 //   slot      anchors only: "open" (top) or "close" (bottom). Default "open".
 //   order     anchors only: sort within a slot, lowest first. Default 0.
 //   chapters  "*" (every chapter end) or an array of level numbers,
-//             e.g. [1, 12, 18, 25, 28, 32].
+//             e.g. [1, 7, 12, 18, 25, 28, 32].
 //   tags      free-form category labels, for your own filtering/searching.
 //   when(s)   optional. Returns true if the line is eligible. `s` is the
 //             stats snapshot plus the derived values listed below.
@@ -79,6 +79,8 @@ const LoreLines = (() => {
     // ======================================================================
     { id: "close.1", kind: "anchor", slot: "close", chapters: [1], quiet: true, tags: ["closing"],
       text: "No name has been given to whoever keeps this ledger. None has been asked for." },
+    { id: "close.7", kind: "anchor", slot: "close", chapters: [7], quiet: true, tags: ["closing"],
+      text: "Seven offerings have been entered. The count was not requested. It was kept regardless." },
     { id: "close.12", kind: "anchor", slot: "close", chapters: [12], quiet: true, tags: ["closing"],
       text: "Whether the tally amuses anyone has not been disclosed. It seldom is." },
     { id: "close.18", kind: "anchor", slot: "close", chapters: [18], quiet: true, tags: ["closing"],
@@ -316,7 +318,7 @@ const LoreLines = (() => {
   // ======================================================================
   const CONFIG = {
     // Reactive lines drawn per appearance, by level.
-    reactiveCount: { 1: 2, 12: 2, 18: 3, 25: 3, 28: 2, 32: 4, 33: 3 },
+    reactiveCount: { 1: 2, 7: 2, 12: 2, 18: 3, 25: 3, 28: 2, 32: 4, 33: 3 },
     micro: { enabled: true, fadeInMs: 500, holdMs: 3200, fadeOutMs: 900 },
     // DELIBERATE MISCOUNT -- default OFF. When enabled, about 1 in 12
     // numbers shown in reactive/wildcard lines is off by a small amount, and

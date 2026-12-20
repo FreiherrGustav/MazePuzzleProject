@@ -13,7 +13,7 @@ const LorePassages = (() => {
   // rather than reaching into that module's internals, same "small
   // independent constant" convention shared/music.js already uses for its
   // own MUSIC_DIR/victoryClipPath.
-  const CHAPTER_ENDS = [1, 12, 18, 25, 28, 32];
+  const CHAPTER_ENDS = [1, 7, 12, 18, 25, 28, 32];
   // The hidden bonus level gets the "verdict" version of the same passage.
   const VERDICT_LEVEL = 33;
 
