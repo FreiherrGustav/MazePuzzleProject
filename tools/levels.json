@@ -178,6 +178,12 @@
   },
   "33": {
    "title": "Trial XXXIII — Ask the Other Statue"
+  },
+  "34": {
+   "title": "Trial XXXIV — The Chamber of Echoes",
+   "modules": [
+    "echo"
+   ]
   }
  },
  "canvasHeightVmin": {
