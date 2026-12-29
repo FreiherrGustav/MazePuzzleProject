@@ -1,74 +1,75 @@
-// Level 34 -- "The Chamber of Echoes" (prototype). A short sequence of rooms
-// teaching the Echo mechanic (see shared/echo.js): the player's previous life
-// replays beside them and then settles where that life ended.
+// Level 34 -- "The Chamber of Echoes". Two rooms, one continuous trial: the
+// Porter leads into the Relay (see shared/echo.js for the echo system).
 //
-// Every room reuses the room+rocks family's footprint (one ROOM, one
-// ENTRY_VERT, one door branch) -- only one room is live at a time, so they
-// can all share the same coordinates, same convention as level 33.
+// The rules both rooms are built on:
+//   * A gate is open only while something -- the player or an echo -- stands on
+//     its plate. Plates never kill.
+//   * The player ends a life where they choose (E). That life replays beside
+//     the next one, then stays where it ended.
+//   * Echoes replay positions only. A closed gate does not stop them.
+//
+// The Porter (1 echo, 2 gates): the echo must stand on I, then walk to II.
+// The Relay  (2 echoes, 3 gates): a second echo must be left on II, which lies
+// beyond gate I, while the first one performs I then III.
 //
 // A room is data only:
-//   plates  -- stone plates. Any actor (the player OR any echo) standing on
-//              one holds it down. `lethal` plates are sacrificial: stand on
-//              one for SACRIFICE_DWELL seconds and the floor gives way (see
-//              game.js); the echo of that life then keeps the plate held.
-//   need    -- plate ids that must ALL be held for the door to stay open.
-//   maxEchoes -- how many previous lives are kept (oldest dropped first).
+//   floors -- walkable rects. Neighbouring areas are separated by a GATE_GAP
+//             strip which only the gate's own rect bridges.
+//   plates -- { id, x, y, r, n }  (n = the roman-numeral pips drawn on it)
+//   gates  -- { id, y, plate }    (y = top of the gap, x is always DOOR_CX)
+//   exit   -- the orb. In the Porter it leads on to the Relay.
 "use strict";
 
-const ROOM = { x: 250, y: 125, w: 400, h: 260 }; // x:250-650, y:125-385, center (450,255)
-const ENTRY_VERT = { x: 415, y: 350, w: 70, h: 295 }; // y:350-645, overlaps room's bottom by 35px
-
-const CORRIDOR_W = 70;
-const BRANCH_DEPTH = 150;
-const OVERLAP = 40;
 const DOOR_CX = 450;
-
-function doorFloor(x) {
-  return { x: x - CORRIDOR_W / 2, y: ROOM.y - BRANCH_DEPTH, w: CORRIDOR_W, h: BRANCH_DEPTH + OVERLAP };
-}
-
+const CORRIDOR_W = 70;
+const GATE_GAP = 20;   // must stay above one frame of movement (11.5px)
+const GATE_OVERLAP = 30; // must stay at least 2 * playerR, or the floors don't join
 const PLATE_R = 30;
-function plate(id, x, y, lethal) { return { id, x, y, r: PLATE_R, lethal: !!lethal }; }
 
-// Room 1 -- one sacrificial plate. The whole lesson: the door opens while
-// you stand on it, but you cannot stay.
-const ROOM1 = {
-  id: "room1",
-  floors: { room: ROOM, entryVert: ENTRY_VERT },
-  doorFloor: doorFloor(DOOR_CX),
-  plates: [plate("A", 450, 235, true)],
-  need: ["A"],
+function column(y, h) { return { x: DOOR_CX - CORRIDOR_W / 2, y, w: CORRIDOR_W, h }; }
+function gateFloor(gate) { return column(gate.y - GATE_OVERLAP, GATE_GAP + GATE_OVERLAP * 2); }
+function plate(id, x, y, n) { return { id, x, y, r: PLATE_R, n }; }
+function gate(id, y, plateId) { return { id, y, plate: plateId }; }
+
+const HALL = { x: 150, y: 430, w: 600, h: 160 };
+const START = { x: 450, y: 550 };
+
+const PORTER = {
+  id: "porter",
+  title: "The Porter",
+  floors: [HALL, column(270, 140), column(60, 190)],
+  plates: [plate("I", 200, 510, 1), plate("II", 700, 510, 2)],
+  gates: [gate("g1", 410, "I"), gate("g2", 250, "II")],
+  exit: { x: DOOR_CX, y: 100 },
   maxEchoes: 1,
 };
 
-// Room 2 -- two sacrificial plates, both needed at once. Two lives, two
-// echoes (the third life walks through).
-const ROOM2 = {
-  id: "room2",
-  floors: { room: ROOM, entryVert: ENTRY_VERT },
-  doorFloor: doorFloor(DOOR_CX),
-  plates: [plate("A", 335, 250, true), plate("B", 565, 250, true)],
-  need: ["A", "B"],
+const RELAY = {
+  id: "relay",
+  title: "The Relay",
+  floors: [
+    HALL,
+    { x: 180, y: 270, w: 305, h: 140 }, // the hidden chamber behind gate I
+    column(160, 90),
+    column(40, 100),
+  ],
+  plates: [plate("I", 200, 510, 1), plate("II", 225, 340, 2), plate("III", 700, 510, 3)],
+  gates: [gate("g1", 410, "I"), gate("g2", 250, "II"), gate("g3", 140, "III")],
+  exit: { x: DOOR_CX, y: 75 },
   maxEchoes: 2,
 };
 
 const MAZE = {
-  start: { x: 450, y: 465 },
+  start: START,
   playerR: 13,
-
-  rooms: { room1: ROOM1, room2: ROOM2 },
-  roomOrder: ["room1", "room2"],
-  doorX: DOOR_CX,
-  exitY: ROOM.y - 80,   // the exit orb sits here, inside the door's branch (y=45, on screen)
-  objectiveR: 26,
+  rooms: { porter: PORTER, relay: RELAY },
+  roomOrder: ["porter", "relay"],
+  objectiveR: 22,
   orbHaloColor: "rgba(90, 220, 140, 0.9)",
-
-  doorTorches: [
-    { x: DOOR_CX - 50, y: ROOM.y + 8 },
-    { x: DOOR_CX + 50, y: ROOM.y + 8 },
-  ],
   torches: [
-    { x: ROOM.x + 6, y: ROOM.y + ROOM.h / 2 },
-    { x: ROOM.x + ROOM.w - 6, y: ROOM.y + ROOM.h / 2 },
+    { x: HALL.x + 6, y: HALL.y + 30 },
+    { x: HALL.x + HALL.w - 6, y: HALL.y + 30 },
+    { x: DOOR_CX - 46, y: HALL.y + 8 },
+    { x: DOOR_CX + 46, y: HALL.y + 8 },
   ],
 };

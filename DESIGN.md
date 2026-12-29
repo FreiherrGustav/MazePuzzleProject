@@ -2903,6 +2903,17 @@ pass-throughs in the same maze.
   rooms × 4 wall sides) need a walk-the-path verification, not just a
   state assertion — budget more time for those.
 
+## Level 34: echoes (`shared/echo.js`)
+
+A life's positions are recorded at 30Hz. When it ends, the next life sees it replay from the start and then
+stay where it ended. Playback ignores walls, so a closed gate never stops an echo.
+
+`level34/` has two rooms played as one trial, the Porter then the Relay. A gate is open only while its plate
+(matched by roman-numeral pips) is held by the player or an echo. **E** ends a life where the player stands and
+**Q** forgets all echoes; neither counts as a death. Entering the Relay is a checkpoint.
+
+Harness (includes the solutions, so it spoils the puzzle): `node tools/echo-harness.js .`
+
 ## Not yet done (known follow-ups, unprompted)
 
 - `style.css` and the hazard SFX set (`buttonClick`/`zapBuzz`/`deathZap`/
