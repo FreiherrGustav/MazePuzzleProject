@@ -12,10 +12,12 @@ const FOG_RADIUS = 130;
 const FLOOR_LIT = "#2c3049";
 const TORCH_COLOR = { r: 255, g: 140, b: 60 };
 
-const END_DURATION = 0.7;  // the dissolve after ending a life
+const END_DURATION = 1.4;  // the anvil gag
+const IMPACT_AT = 0.75;    // seconds into it that the anvil lands
+const DROP_TIME = 0.25;    // how long the anvil is visibly falling
 const MIN_LIFE = 0.5;      // ignore E this early, so a double press can't replace an echo with a blank one
 const BANNER_TIME = 3;
-const GATE_PITCH = { g1: 0.8, g2: 1.1, g3: 1.5 }; // each gate has its own voice
+const GATE_PITCH = { g1: 0.8, g2: 1.1, g3: 1.5, gA: 0.6 }; // each gate has its own voice
 
 const ECHO_RGB = "150,190,255";
 const HELD_BY_PLAYER = "255,190,110";
@@ -34,6 +36,10 @@ const state = {
   banner: 0,
   pressed: {},       // plate id -> { player:bool, echo:bool }
   open: {},          // gate id -> bool
+  holdLeft: {},      // slow gate id -> seconds before it lands
+  refused: 0,        // HUD shake after E where no anvil hangs
+  landed: false,     // has the current anvil hit yet
+  tick: 0,           // ratchet timer
   now: 0,            // wall clock for purely cosmetic animation
 };
 
@@ -55,24 +61,32 @@ function respawn() {
   state.phase = "playing";
   state.endTimer = 0;
   state.open = {};
+  state.holdLeft = {};
   state.pressed = {};
   echo.beginLife(MAZE.start.x, MAZE.start.y);
+}
+
+function anvilHangs(p) {
+  const a = room().anvilRoom;
+  return !a || (p.x >= a.x && p.x <= a.x + a.w && p.y >= a.y && p.y <= a.y + a.h);
 }
 
 // Ending a life is a deliberate move, not a death: it is not reported to
 // Music.noteDeath(), so it never reaches the death count or the ledger.
 function endLife() {
   if (echo.sys.lifeTime < MIN_LIFE) return;
+  if (!anvilHangs(state.player)) { state.refused = 0.5; SFX.refuse(); return; }
   echo.commitDeath(state.player.x, state.player.y);
   state.phase = "ending";
   state.endTimer = 0;
-  SFX.lifeEnd();
+  state.landed = false;
+  SFX.whistle(IMPACT_AT);
 }
 
 function forgetEchoes() {
   echo.clear();
   respawn();
-  SFX.lifeEnd();
+  SFX.forget();
 }
 
 // ============================================================================
@@ -110,7 +124,7 @@ function isHeld(id) {
   return !!(s && (s.player || s.echo));
 }
 
-function updatePlates() {
+function updatePlates(dt) {
   const r = room();
   const echoStates = echo.states();
 
@@ -123,13 +137,22 @@ function updatePlates() {
   }
 
   for (const g of r.gates) {
-    const open = isHeld(g.plate);
+    const weighted = g.plates.some(isHeld);
+    let open = weighted;
+    if (g.hold) {
+      state.holdLeft[g.id] = weighted ? g.hold : Math.max(0, (state.holdLeft[g.id] || 0) - dt);
+      open = state.holdLeft[g.id] > 0;
+      if (open && !weighted) { // ratchet while it creeps down
+        state.tick += dt;
+        if (state.tick >= 0.25) { state.tick = 0; SFX.ratchet(); }
+      }
+    }
     if (open !== !!state.open[g.id]) { state.open[g.id] = open; SFX.doorMove(open, GATE_PITCH[g.id]); }
   }
 
-  // Echoes settling: a soft bell the first time each one stops moving.
+  // An echo reaching its end is flattened again, on schedule.
   for (const e of echoStates) {
-    if (e.settled && !e.echo.settledFired) { e.echo.settledFired = true; SFX.echoSettle(); }
+    if (e.settled && !e.echo.settledFired) { e.echo.settledFired = true; e.echo.landedAt = state.now; SFX.clang(0.5); }
   }
 }
 
@@ -160,8 +183,10 @@ function update(dt) {
   if (state.phase === "won") return;
   state.banner = Math.max(0, state.banner - dt);
 
+  state.refused = Math.max(0, state.refused - dt);
   if (state.phase === "ending") {
     state.endTimer += dt;
+    if (!state.landed && state.endTimer >= IMPACT_AT) { state.landed = true; SFX.clang(1); }
     if (state.endTimer >= END_DURATION) respawn();
     return;
   }
@@ -178,7 +203,7 @@ function update(dt) {
   echo.record(dt, state.player.x, state.player.y);
   echo.advance(dt);
 
-  updatePlates();
+  updatePlates(dt);
   if (end) { endLife(); return; }
   checkExit();
 }
@@ -198,8 +223,25 @@ function drawTorches() {
   Engine.drawTorches(ctx, MAZE.torches, { color: TORCH_COLOR });
 }
 
-// Roman-numeral pips: the only thing tying a plate to its gate.
+// An anvil, seen side on, with its base resting at (x, y).
+function drawAnvil(x, y, scale, color) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = color || "#6f7482";
+  ctx.beginPath();
+  [[-24, -26], [16, -26], [16, -18], [7, -15], [6, -7], [13, -4], [13, 0], [-13, 0], [-13, -4], [-6, -7], [-7, -15], [-13, -18]]
+    .forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = "rgba(255,255,255,0.22)";
+  ctx.fillRect(-22, -26, 38, 2);
+  ctx.restore();
+}
+
+// Marks tie a plate to its gate: roman-numeral pips, or a small anvil for n 0.
 function drawPips(x, y, n, color) {
+  if (!n) { drawAnvil(x + 1, y + 6, 0.45, color); return; }
   ctx.fillStyle = color;
   for (let i = 0; i < n; i++) ctx.fillRect(x + (i - (n - 1) / 2) * 7 - 1.5, y - 6, 3, 12);
 }
@@ -223,27 +265,42 @@ function drawPlates() {
 
 function drawGates() {
   const r = room();
-  const x0 = DOOR_CX - CORRIDOR_W / 2;
   for (const g of r.gates) {
-    const pips = r.plates.find((pl) => pl.id === g.plate).n;
+    const x0 = g.x - CORRIDOR_W / 2;
+    const pips = r.plates.find((pl) => pl.id === g.plates[0]).n;
+    // how far the portcullis has come down, 0..1
+    let down = state.open[g.id] ? 0 : 1;
+    if (g.hold && state.open[g.id]) down = 1 - state.holdLeft[g.id] / g.hold;
     ctx.save();
-    if (state.open[g.id]) {
-      ctx.fillStyle = "#4a443a";
-      ctx.fillRect(x0 - 6, g.y, 6, GATE_GAP);
-      ctx.fillRect(x0 + CORRIDOR_W, g.y, 6, GATE_GAP);
-    } else {
-      ctx.fillStyle = "#17171d";
-      ctx.fillRect(x0, g.y, CORRIDOR_W, GATE_GAP);
+    ctx.fillStyle = "#4a443a";
+    ctx.fillRect(x0 - 6, g.y, 6, GATE_GAP);
+    ctx.fillRect(x0 + CORRIDOR_W, g.y, 6, GATE_GAP);
+    if (down > 0) {
+      const h = GATE_GAP * down;
+      ctx.fillStyle = state.open[g.id] ? "rgba(23,23,29,0.55)" : "#17171d";
+      ctx.fillRect(x0, g.y, CORRIDOR_W, h);
       ctx.strokeStyle = "#6a6256";
       ctx.lineWidth = 3;
       for (let bx = x0 + 6; bx <= x0 + CORRIDOR_W - 6; bx += 12) {
-        ctx.beginPath(); ctx.moveTo(bx, g.y); ctx.lineTo(bx, g.y + GATE_GAP); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(bx, g.y); ctx.lineTo(bx, g.y + h); ctx.stroke();
       }
     }
-    // the gate's numeral, on the wall beside it
     drawPips(x0 + CORRIDOR_W + 22, g.y + GATE_GAP / 2, pips, state.open[g.id] ? "#ffd9a0" : "#a89c82");
     ctx.restore();
   }
+}
+
+// The anvil waiting overhead in the anvil room, on its rope.
+function drawHangingAnvil() {
+  const a = room().anvilRoom;
+  if (!a) return;
+  const x = a.x + a.w / 2 + Math.sin(state.now * 1.3) * 3, y = a.y + 52;
+  ctx.save();
+  ctx.strokeStyle = "#8a7a55";
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(a.x + a.w / 2, a.y); ctx.lineTo(x, y - 24); ctx.stroke();
+  ctx.restore();
+  drawAnvil(x, y, 0.9);
 }
 
 // An echo is drawn by hand, NOT with Engine.drawPlayerFigure: that function
@@ -278,17 +335,71 @@ function drawExitOrb() {
   Engine.drawOrb(ctx, room().exit, MAZE.objectiveR, { color: MAZE.orbHaloColor, glow: true });
 }
 
-function drawEchoes() {
-  for (const e of echo.states()) drawEcho(e);
+// A falling anvil: its shadow, then the anvil itself. `t` is seconds until
+// impact (negative once landed), `lead` how long the shadow grows.
+function drawDrop(x, y, t, lead) {
+  const f = Math.max(0, Math.min(1, 1 - t / lead));
+  ctx.save();
+  ctx.fillStyle = `rgba(0,0,0,${0.25 + 0.4 * f})`;
+  ctx.beginPath(); ctx.ellipse(x, y + 16, 6 + 22 * f, 3 + 6 * f, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  if (t < DROP_TIME) {
+    const fall = Math.max(0, t / DROP_TIME);
+    drawAnvil(x, y + 18 - 170 * fall * fall, 1.1);
+  }
+  if (t < 0 && t > -0.35) { // dust
+    ctx.save();
+    ctx.fillStyle = `rgba(190,180,160,${0.6 * (1 + t / 0.35)})`;
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath(); ctx.arc(x + side * (20 - t * 90 + i * 8), y + 16 - i * 4, 4 - i, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
 }
 
-// The player, dissolving while a life ends.
+function drawEchoes() {
+  for (const e of echo.states()) {
+    if (!e.settled) { drawEcho(e); continue; }
+    const since = state.now - (e.echo.landedAt || 0);
+    drawDrop(e.x, e.y, DROP_TIME - since, DROP_TIME);
+  }
+}
+
+// The player, and what happens to them.
 function drawPlayer() {
-  ctx.save();
-  if (state.phase === "ending") ctx.globalAlpha = Math.max(0, 1 - state.endTimer / END_DURATION);
-  ctx.translate(state.player.x, state.player.y);
-  Engine.drawPlayerFigure(ctx, state.player, PLAYER_R, { color: "#eee", ringColor: "rgba(220,220,230,0.9)" });
-  ctx.restore();
+  const p = state.player;
+  const ending = state.phase === "ending";
+  const left = IMPACT_AT - state.endTimer;
+  if (!ending || left > 0) {
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    Engine.drawPlayerFigure(ctx, p, PLAYER_R, { color: "#eee", ringColor: "rgba(220,220,230,0.9)" });
+    ctx.restore();
+    if (ending && state.endTimer > 0.2) { // noticing
+      ctx.save();
+      ctx.fillStyle = "#ffd23f";
+      ctx.font = "bold 18px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("!", p.x, p.y - 28);
+      ctx.restore();
+    }
+  }
+  if (!ending) return;
+  drawDrop(p.x, p.y, left, IMPACT_AT);
+  if (left <= 0) { // two feet, twitching
+    const kick = Math.sin(state.endTimer * 28) * 3 * Math.max(0, 1 + left * 2);
+    ctx.save();
+    ctx.strokeStyle = "#eee";
+    ctx.lineWidth = 3;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(p.x - 12, p.y + 16); ctx.lineTo(p.x - 24, p.y + 19 + kick);
+    ctx.moveTo(p.x + 12, p.y + 16); ctx.lineTo(p.x + 24, p.y + 19 - kick);
+    ctx.stroke();
+    ctx.restore();
+  }
 }
 
 // A faint mote over each echo, drawn above the fog so its schedule can be
@@ -305,13 +416,32 @@ function drawEchoMotes() {
   ctx.restore();
 }
 
+function drawKey(x, y, letter) {
+  ctx.strokeRect(x - 11, y - 11, 22, 22);
+  ctx.fillText(letter, x, y + 5);
+}
+
+// Wordless controls: E with an anvil (dim where none hangs), Q with a
+// struck-out echo.
 function drawHud() {
+  const y = CANVAS_H - 22, cx = CANVAS_W / 2;
+  const shake = state.refused > 0 ? Math.sin(state.refused * 60) * 4 : 0;
   ctx.save();
   ctx.textAlign = "center";
   ctx.font = "13px system-ui, sans-serif";
-  ctx.fillStyle = "rgba(255,255,255,0.4)";
-  ctx.fillText("E  end this life      Q  forget all echoes", CANVAS_W / 2, CANVAS_H - 18);
+  ctx.lineWidth = 1.5;
+  ctx.globalAlpha = anvilHangs(state.player) ? 0.75 : 0.28;
+  ctx.strokeStyle = ctx.fillStyle = "#cfd2dd";
+  drawKey(cx - 60 + shake, y, "E");
+  drawAnvil(cx - 24 + shake, y + 9, 0.7, "#cfd2dd");
+  ctx.globalAlpha = 0.45;
+  ctx.strokeStyle = ctx.fillStyle = "#cfd2dd";
+  drawKey(cx + 30, y, "Q");
+  ctx.beginPath(); ctx.arc(cx + 64, y - 4, 4, 0, Math.PI * 2); ctx.fill();
+  ctx.fillRect(cx + 62, y, 4, 9);
+  ctx.beginPath(); ctx.moveTo(cx + 54, y + 9); ctx.lineTo(cx + 74, y - 9); ctx.stroke();
   if (state.banner > 0) {
+    ctx.globalAlpha = 1;
     ctx.font = "italic 20px Georgia, serif";
     ctx.fillStyle = `rgba(230,220,200,${Math.min(0.8, state.banner)})`;
     ctx.fillText(room().title, 140, 70);
@@ -326,6 +456,7 @@ function render() {
     drawPlates();
     drawGates();
     drawExitOrb();
+    drawHangingAnvil();
     drawEchoes();
     drawPlayer();
   }, { torches: MAZE.torches });

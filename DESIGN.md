@@ -2908,11 +2908,13 @@ pass-throughs in the same maze.
 A life's positions are recorded at 30Hz. When it ends, the next life sees it replay from the start and then
 stay where it ended. Playback ignores walls, so a closed gate never stops an echo.
 
-`level34/` has two rooms played as one trial, the Porter then the Relay. A gate is open only while its plate
-(matched by roman-numeral pips) is held by the player or an echo. **E** ends a life where the player stands and
-**Q** forgets all echoes; neither counts as a death. Entering the Relay is a checkpoint.
+`level34/` has two rooms played as one trial, the Porter then the Relay. A gate is open only while a plate
+with its mark is held by the player or an echo; gate A is slow to fall. **E** drops an anvil that ends the
+life where the player stands (in the Relay, only inside the anvil room) and the anvil stays as a weight.
+**Q** forgets all echoes. Neither counts as a death. Entering the Relay is a checkpoint.
 
-Harness (includes the solutions, so it spoils the puzzle): `node tools/echo-harness.js .`
+`node tools/echo-solver.js` searches the Relay for the fewest echoes that solve it (2), and
+`node tools/echo-harness.js .` replays a solution in the real level. Both spoil the puzzle.
 
 ## Not yet done (known follow-ups, unprompted)
 
