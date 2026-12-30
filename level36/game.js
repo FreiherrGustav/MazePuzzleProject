@@ -12,7 +12,8 @@ const ECHO_RGB = "150,190,255";
 // tiger whatever the frame rate is.
 const STEP = 1 / 60;
 
-const WAKE_TIME = 1.1;   // stirring before the charge: long enough to choose where to be caught
+const WAKE_TIME = 1.1;   // from being disturbed to the charge: long enough to choose where to be caught
+const EYES_OPEN = 0.6;   // ...of which this much is still spent sound asleep
 const CHARGE_SPEED = MAX_SPEED * 1.4;
 const WALK_SPEED = 110;
 const EAT_TIME = 2.5;
@@ -146,13 +147,14 @@ function updateTiger(dt) {
   t.t += dt;
   if (t.mode === "asleep") {
     const prey = findPrey();
-    if (prey) { t.mode = "waking"; t.t = 0; t.prey = prey; SFX.roar(); }
+    if (prey) { t.mode = "waking"; t.t = 0; t.prey = prey; }
   } else if (t.mode === "waking") {
     const p = preyPosition(t.prey);
     if (!p || !onGround(p)) {
       t.mode = "asleep"; t.prey = null; // whoever it was thought better of it
     } else {
       t.facing = Math.atan2(p.y - t.y, p.x - t.x);
+      if (t.t >= EYES_OPEN && t.t - dt < EYES_OPEN) SFX.roar();
       if (t.t >= WAKE_TIME) { t.mode = "charging"; t.t = 0; if (t.prey === "player") SFX.scream(); }
     }
   } else if (t.mode === "charging") {
@@ -255,8 +257,7 @@ function update(dt) {
     worldStep(STEP);
   }
   const t = state.tiger;
-  const resting = t.mode === "asleep" || t.mode === "napping";
-  SFX.purr(resting ? 0.6 * Math.max(0, 1 - Math.hypot(t.x - state.player.x, t.y - state.player.y) / 420) : 0);
+  SFX.purr(isSleeping(t) ? Math.max(0, 1 - Math.hypot(t.x - state.player.x, t.y - state.player.y) / 600) : 0);
 }
 
 // ============================================================================
@@ -318,20 +319,16 @@ function drawPlateAndGate() {
   ctx.restore();
 }
 
+function isSleeping(t) {
+  return t.mode === "asleep" || t.mode === "napping" || (t.mode === "waking" && t.t < EYES_OPEN);
+}
+
 function drawTiger() {
   const t = state.tiger;
-  if (t.mode === "asleep" || t.mode === "napping") { Tiger.drawSleeping(ctx, t, state.now); return; }
+  if (isSleeping(t) || t.mode === "waking") { Tiger.drawSleeping(ctx, t, state.now); return; }
   const eating = t.mode === "eating";
   Tiger.draw(ctx, { x: t.x, y: t.y, r: t.r, facing: t.facing, runPhase: t.runPhase, chasing: t.mode === "charging" || t.mode === "returning", caught: false },
     eating ? (t.t % 0.6) / 0.6 : 0);
-  if (t.mode === "waking") {
-    ctx.save();
-    ctx.fillStyle = "#ffd23f";
-    ctx.font = "bold 22px system-ui, sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText("!", t.x, t.y - 48);
-    ctx.restore();
-  }
 }
 
 function drawEcho(e) {
@@ -380,10 +377,39 @@ function drawThroughFog() {
     ctx.beginPath(); ctx.arc(e.x, e.y, 14, 0, Math.PI * 2); ctx.fill();
   }
   const t = state.tiger;
-  if (t.mode === "waking" || t.mode === "charging" || t.mode === "returning") {
+  if (isSleeping(t)) drawSnores(t);
+  else if (t.mode === "waking") { // lids open, still lying down
+    drawEyes(t.x + 5, t.x + 13, t.y - 3, Math.min(1, (t.t - EYES_OPEN) / 0.2));
+    ctx.fillStyle = "#ffd23f";
+    ctx.font = "bold 22px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("!", t.x, t.y - 40);
+  } else if (t.mode === "charging" || t.mode === "returning") {
     const side = Math.cos(t.facing) < 0 ? -1 : 1;
-    ctx.fillStyle = "rgba(255,190,40,0.85)";
-    for (const dx of [6, 16]) { ctx.beginPath(); ctx.arc(t.x + side * dx, t.y - 18, 2.5, 0, Math.PI * 2); ctx.fill(); }
+    drawEyes(t.x + side * 6, t.x + side * 16, t.y - 18, 1);
+  }
+  ctx.restore();
+}
+
+function drawEyes(x1, x2, y, alpha) {
+  ctx.save();
+  ctx.fillStyle = `rgba(255,190,40,${0.9 * alpha})`;
+  ctx.shadowColor = "rgba(255,170,20,0.9)";
+  ctx.shadowBlur = 8;
+  for (const x of [x1, x2]) { ctx.beginPath(); ctx.arc(x, y, 2.5, 0, Math.PI * 2); ctx.fill(); }
+  ctx.restore();
+}
+
+// Rising z's, seen even in the dark.
+function drawSnores(t) {
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#cfe0ff";
+  for (let i = 0; i < 3; i++) {
+    const phase = (state.now / 2.2 + i / 3) % 1;
+    ctx.globalAlpha = 0.6 * Math.sin(phase * Math.PI);
+    ctx.font = `bold ${Math.round(10 + phase * 8)}px system-ui, sans-serif`;
+    ctx.fillText("z", t.x + 8 + phase * 16, t.y - 26 - phase * 30);
   }
   ctx.restore();
 }
