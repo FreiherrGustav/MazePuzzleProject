@@ -190,6 +190,13 @@
    "modules": [
     "echo"
    ]
+  },
+  "36": {
+   "title": "Trial XXXVI — The Feeding",
+   "modules": [
+      "tiger-trap",
+      "echo"
+   ]
   }
  },
  "canvasHeightVmin": {

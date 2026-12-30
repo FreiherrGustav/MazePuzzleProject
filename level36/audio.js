@@ -1,0 +1,80 @@
+// Sounds for level 36 (The Feeding): the tiger's recordings plus a few synth
+// cues for the plate, the gate and forgetting.
+"use strict";
+
+const SFX = (() => {
+  let ctx = null;
+  let masterGain = null;
+  const SOUND_DIR = "../Sounds/";
+  const FILES = {
+    purr: "sleeping tiger purr.mp3",
+    roar: "tiger_roar_#1-1784396563675.mp3",
+    chomp: "cartoon_tiger_eating_#2-1784396891920.mp3",
+    burp: "cartoon_tiger_burp_#3-1784396920341.mp3",
+    scream: "Goat Scream - Sound Effect (HD).mp3",
+    win: "Exit Orb Warp.mp3",
+  };
+  const clips = {};
+
+  function start() {
+    if (!ctx) {
+      ctx = new (window.AudioContext || window.webkitAudioContext)();
+      masterGain = ctx.createGain();
+      masterGain.gain.value = 0.5;
+      masterGain.connect(ctx.destination);
+      for (const [key, name] of Object.entries(FILES)) {
+        clips[key] = new Audio(SOUND_DIR + encodeURIComponent(name));
+        clips[key].preload = "auto";
+      }
+      clips.purr.loop = true;
+    }
+    if (ctx.state === "suspended") ctx.resume();
+  }
+
+  function play(key, volume) {
+    if (!clips[key]) return;
+    const node = clips[key].cloneNode();
+    node.volume = volume;
+    node.play().catch(() => {});
+  }
+
+  // The purr swells as you near a sleeping tiger; 0 stops it.
+  function purr(volume) {
+    const p = clips.purr;
+    if (!p) return;
+    if (volume <= 0.01) { if (!p.paused) p.pause(); return; }
+    p.volume = Math.min(1, volume);
+    if (p.paused) p.play().catch(() => {});
+  }
+
+  function tone(freq, dur, type, peak, slideTo) {
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, now + dur);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(peak, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    osc.connect(gain);
+    gain.connect(masterGain);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+  }
+
+  return {
+    start,
+    purr,
+    roar: () => play("roar", 0.6),
+    scream: () => play("scream", 0.5),
+    chomp: () => play("chomp", 0.6),
+    burp: () => play("burp", 0.6),
+    winChime: () => play("win", 0.7),
+    plateDown: () => tone(110, 0.12, "square", 0.2),
+    plateUp: () => tone(80, 0.08, "square", 0.1),
+    gateMove: (opening) => tone(opening ? 60 : 160, 0.55, "sawtooth", opening ? 0.2 : 0.26, opening ? 120 : 45),
+    forget: () => tone(520, 0.6, "sine", 0.16, 130),
+  };
+})();
