@@ -1,15 +1,15 @@
 "use strict";
 // Exhaustive search over the Relay's layout (spoils the puzzle).
-//   node tools/echo-solver.js [maxEchoes]
+//   node tools/echo35-solver.js [maxEchoes]
 // Every life starts at the same instant, so "k echoes plus the player" is one
 // joint search over k+1 walkers on a graph of the room, in 0.5s ticks. A walker
 // crosses a plate gate only if an EARLIER life is on its plate. The slow anvil
 // gate uses one shared timer, which only makes the search more generous: "no
 // solution" is trustworthy, and a solution is confirmed by replaying it in the
-// real level (tools/echo-harness.js).
+// real level (tools/echo35-harness.js).
 const path = require("node:path");
 const fs = require("node:fs");
-const MAZE = new Function(fs.readFileSync(path.join(__dirname, "../level34/maze-data.js"), "utf8") + "; return MAZE;")();
+const MAZE = new Function(fs.readFileSync(path.join(__dirname, "../level35/maze-data.js"), "utf8") + "; return MAZE;")();
 const R = MAZE.rooms.relay;
 
 const TICK = 0.5, SPEED = 230;

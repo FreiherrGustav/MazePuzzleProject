@@ -2903,18 +2903,21 @@ pass-throughs in the same maze.
   rooms × 4 wall sides) need a walk-the-path verification, not just a
   state assertion — budget more time for those.
 
-## Level 34: echoes (`shared/echo.js`)
+## Levels 34 and 35: echoes (`shared/echo.js`)
 
 A life's positions are recorded at 30Hz. When it ends, the next life sees it replay from the start and then
-stay where it ended. Playback ignores walls, so a closed gate never stops an echo.
+stay where it ended. Playback ignores walls, so a closed gate never stops an echo. Both levels are unlisted.
 
-`level34/` has two rooms played as one trial, the Porter then the Relay. A gate is open only while a plate
+**Level 34, the Chamber of Echoes**, teaches the idea: standing too long on a plate drops the floor, and the
+echo of that life holds the plate down.
+
+**Level 35, the Porter's Relay**, builds on it: the Porter then the Relay. A gate is open only while a plate
 with its mark is held by the player or an echo; gate A is slow to fall. **E** drops an anvil that ends the
 life where the player stands (in the Relay, only inside the anvil room) and the anvil stays as a weight.
 **Q** forgets all echoes. Neither counts as a death. Entering the Relay is a checkpoint.
 
-`node tools/echo-solver.js` searches the Relay for the fewest echoes that solve it (2), and
-`node tools/echo-harness.js .` replays a solution in the real level. Both spoil the puzzle.
+`node tools/echo-harness.js .` tests level 34. `node tools/echo35-harness.js .` replays a level 35 solution and
+`node tools/echo35-solver.js` searches its Relay for the fewest echoes (2); both spoil the puzzle.
 
 ## Not yet done (known follow-ups, unprompted)
 
