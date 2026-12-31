@@ -83,7 +83,10 @@ const Echo = (() => {
           const last = e.samples[n - 1];
           out.push({ x: last.x, y: last.y, vx: 0, vy: 0, settled: true, moving: false, index, echo: e });
         } else {
-          const a = e.samples[i], b = e.samples[i + 1], u = f - i;
+          const a = e.samples[i];
+          let b = e.samples[i + 1];
+          if (Math.hypot(b.x - a.x, b.y - a.y) > 100) b = a; // a fall or climb: jump, never slide between
+          const u = f - i;
           const vx = (b.x - a.x) * SAMPLE_HZ, vy = (b.y - a.y) * SAMPLE_HZ;
           out.push({
             x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u,

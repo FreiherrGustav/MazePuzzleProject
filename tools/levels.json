@@ -204,6 +204,13 @@
       "tiger-trap",
       "echo"
    ]
+  },
+  "38": {
+   "title": "Trial XXXVIII — The Deep",
+   "modules": [
+      "tiger-trap",
+      "echo"
+   ]
   }
  },
  "canvasHeightVmin": {
