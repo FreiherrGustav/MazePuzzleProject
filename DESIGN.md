@@ -2903,10 +2903,10 @@ pass-throughs in the same maze.
   rooms × 4 wall sides) need a walk-the-path verification, not just a
   state assertion — budget more time for those.
 
-## Levels 34 to 36: echoes (`shared/echo.js`)
+## Levels 34 to 37: echoes (`shared/echo.js`)
 
 A life's positions are recorded at 30Hz. When it ends, the next life sees it replay from the start and then
-stay where it ended. Playback ignores walls, so a closed gate never stops an echo. All three levels are unlisted.
+stay where it ended. Playback ignores walls, so a closed gate never stops an echo. All four levels are unlisted.
 
 **Level 34, the Chamber of Echoes**, teaches the idea: standing too long on a plate drops the floor, and the
 echo of that life holds the plate down.
@@ -2924,6 +2924,11 @@ and ignores everyone while it eats, naps and walks home. It blocks a doorway (th
 Full Belly) wherever it ends up. The level has its own tiger logic and borrows only the art from
 `shared/tiger-trap.js`. The world runs in fixed 1/60s steps so replays match. `node tools/echo36-harness.js .`
 tests it, including random lone runs that must fail (spoils the puzzle).
+
+**Level 37, the Errand**, combines 35 and 36: two gates, a plate in a niche the tiger can't enter, and a
+tiger that eats any echo it catches. One echo is bait so another can run the errand. The tiger's resting spot
+and wake time are what stop a lone dash to the niche, so rerun `node tools/echo37-harness.js .` after changing
+either (spoils the puzzle).
 
 ## Not yet done (known follow-ups, unprompted)
 

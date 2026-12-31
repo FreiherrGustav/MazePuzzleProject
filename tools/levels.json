@@ -197,6 +197,13 @@
       "tiger-trap",
       "echo"
    ]
+  },
+  "37": {
+   "title": "Trial XXXVII — The Errand",
+   "modules": [
+      "tiger-trap",
+      "echo"
+   ]
   }
  },
  "canvasHeightVmin": {
