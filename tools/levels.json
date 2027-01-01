@@ -229,6 +229,12 @@
    "modules": [
       "echo"
    ]
+  },
+  "42": {
+   "title": "Trial XLII — The Doubtful Witnesses",
+   "modules": [
+      "echo"
+   ]
   }
  },
  "canvasHeightVmin": {

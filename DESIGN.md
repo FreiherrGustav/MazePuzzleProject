@@ -2950,6 +2950,10 @@ answers to a question say anything. `node tools/echo40-harness.js .` tests it (s
 leads to a different carved order of four signs, and only the true door's order opens the lock all four paths
 share. One path per life; a wrong entry sends you back. `node tools/echo41-harness.js .` tests it (spoils it).
 
+**Level 42, the Doubtful Witnesses** (rough prototype): three statues that may or may not lie, so a borrowed
+answer is no longer always false. Each of the two answering statues can be tested on a plate in plain sight.
+`node tools/echo42-harness.js .` tests it (spoils the puzzle).
+
 ## Not yet done (known follow-ups, unprompted)
 
 - `style.css` and the hazard SFX set (`buttonClick`/`zapBuzz`/`deathZap`/
