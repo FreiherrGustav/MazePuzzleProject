@@ -45,7 +45,7 @@ const MAZE = {
     { id: "IV", x: 420, y: 1235, r: 26, mark: "anvil" }, // end of the hidden path
   ],
   gates: [
-    { id: "g0", x: 1100, y: 580, plate: "IV" },  // bars the way to the anvil
+    { id: "g0", x: 1100, y: 580, plate: "IV", latch: true }, // stays open once opened, until the next life
     { id: "g1", x: 1100, y: 1060, plate: "I" },
     { id: "g2", x: 1100, y: 1150, plate: "II" },
     { id: "g3", x: 1100, y: 1240, plate: "III" },
@@ -56,7 +56,7 @@ const MAZE = {
   ladder: { x: 690, y: 1445, r: 28 },
   ladderTop: { x: 1100, y: 430 },
   tigerHome: { x: 390, y: 735 },
-  maxEchoes: 5, // the way out takes four; one spare for a mistake
+  maxEchoes: 5, // three lives can do it; room for a fourth and a mistake
   objectiveR: 22,
   orbHaloColor: "rgba(90, 220, 140, 0.9)",
   // one torch colour per area, in place of a map

@@ -88,9 +88,9 @@ function nextLife(g, dt) { return until(g, "state.phase === 'playing'", dt, 6); 
 function anvil(g, dt) { g.press("e"); wait(g, 0.03, dt); const ok = phase(g) === "crushed"; nextLife(g, dt); return ok; }
 function eatenHere(g, dt) { const ok = until(g, "state.phase === 'eaten'", dt, 25); nextLife(g, dt); return ok; }
 
-// Four lives, then the walk out.
+// The roomy solution: four lives, each with one job. Then the walk out.
 const STONE = [950, 950], PATH_TOP = [345, 1045], PATH_LOW = [345, 1235], PIV = [420, 1235];
-const HOLD = 34; // the keeper stays on IV this long
+const HOLD = 10; // the keeper leaves IV this far into its life
 function solve(g, dt, hold = HOLD) {
   const steps = {};
   // 1: bait.
@@ -144,10 +144,25 @@ for (const dt of [1 / 144, 1 / 60, 1 / 30, 0.05]) {
   console.log(`  echoes used: ${g.get("echo.sys.echoes.length")}`);
 }
 
-console.log("--- how long the keeper has to stay ---");
-for (const hold of [18, 22, 26, 30, 45]) {
-  const steps = solve(boot(), 1 / 60, hold);
-  console.log(`  ${hold}s on IV: ${steps.won ? "wins" : "fails at " + Object.keys(steps).find((k) => !steps[k])}`);
+// One life can open the gate and then break the floor, as the gate stays open.
+console.log("--- keeper and breaker in one life ---");
+for (const dt of [1 / 60, 1 / 30]) {
+  const g = boot(), st = {};
+  route(g, dt, HUB, DEN_DOOR, [700, 960]); st.bait = eatenHere(g, dt);
+  walkTo(g, ...STONE, dt); route(g, dt, HUB); until(g, "state.tiger.mode === 'eating'", dt);
+  st.path = route(g, dt, DEN_DOOR, PATH_TOP, PATH_LOW, PIV); wait(g, 0.8, dt);
+  st.back = route(g, dt, PATH_LOW, PATH_TOP, DEN_DOOR, HUB, LOFT_FOOT, [1100, 640]);
+  st.stayedOpen = g.get("state.open.g0") === true;
+  route(g, dt, LOFT); walkTo(g, 1100, 380, dt); st.breaker = anvil(g, dt);
+  until(g, "state.tiger.mode === 'eating'", dt);
+  st.niche = route(g, dt, DEN_DOOR, NICHE_MOUTH, PI); wait(g, 1.5, dt);
+  st.gallery = route(g, dt, NICHE_MOUTH, DEN_DOOR, HUB, GALLERY, PII); wait(g, 2.5, dt);
+  route(g, dt, GALLERY, HUB, LOFT_FOOT, LOFT); st.hole = until(g, "state.holeOpen", dt);
+  walkTo(g, 1100, 330, dt); st.porter = anvil(g, dt);
+  route(g, dt, G1); until(g, "state.open.g1", dt, 60); route(g, dt, G2); until(g, "state.open.g2", dt, 60);
+  route(g, dt, G3); until(g, "state.open.g3", dt, 60); route(g, dt, EXIT);
+  st.won = phase(g) === "won";
+  check(`three lives are enough at ${Math.round(1 / dt)} fps`, Object.values(st).every(Boolean) && g.get("echo.sys.echoes.length") === 3, st);
 }
 
 // skip the gate for checks about the room itself

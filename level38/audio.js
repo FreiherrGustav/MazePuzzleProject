@@ -72,13 +72,13 @@ const SFX = (() => {
     chomp: () => play("chomp", 0.6),
     burp: () => play("burp", 0.6),
     winChime: () => play("win", 0.7),
-    plateDown: () => tone(110, 0.12, "square", 0.2),
+    plateDown: () => { tone(110, 0.09, "square", 0.2); tone(70, 0.14, "sine", 0.18); },
     plateUp: () => tone(80, 0.08, "square", 0.1),
-    gateMove: (opening) => tone(opening ? 60 : 160, 0.55, "sawtooth", opening ? 0.2 : 0.26, opening ? 120 : 45),
+    gateMove: (opening, k = 1) => tone((opening ? 60 : 160) * k, 0.55, "sawtooth", opening ? 0.2 : 0.26, (opening ? 120 : 45) * k),
     forget: () => tone(520, 0.6, "sine", 0.16, 130),
     whistle: (dur) => tone(1500, dur, "sine", 0.18, 320),
-    clang: () => { tone(70, 0.3, "sine", 0.5, 40); tone(523, 0.9, "triangle", 0.2); tone(1244, 0.6, "square", 0.05); },
+    clang: (k = 1) => { tone(70, 0.25, "sine", 0.5 * k, 40); tone(523, 0.9, "triangle", 0.2 * k); tone(1244, 0.6, "square", 0.05 * k); tone(1870, 0.4, "sine", 0.08 * k); },
     refuse: () => tone(900, 0.12, "triangle", 0.07),
-    fall: () => tone(700, 0.5, "sine", 0.14, 160),
+    fallWhistle: () => tone(1200, 0.7, "sine", 0.28, 90),
   };
 })();

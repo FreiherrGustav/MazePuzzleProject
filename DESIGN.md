@@ -2932,7 +2932,8 @@ either (spoils the puzzle).
 
 **Level 38, the Deep** (rough layout), is the large one: five areas under a camera that follows the player,
 the tiger, an anvil that smashes through to a hidden undercroft, and three gates. An unmarked stone opens a
-hidden path below the den, and the plate at its end holds the gate to the anvil. **Q** drops only the newest
+hidden path below the den, and the plate at its end opens the gate to the anvil, which then stays open
+until the next life. Its sounds and animations match levels 34 to 37. **Q** drops only the newest
 echo here. `echo.js` jumps instead of interpolating across a fall or climb. `node tools/echo38-harness.js .`
 tests it (spoils the puzzle).
 

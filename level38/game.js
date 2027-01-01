@@ -16,6 +16,9 @@ const CATCH_DIST = (TIGER_R + PLAYER_R) * 0.8;
 const GATE_RISE = 0.6;
 const EATEN_TIME = 1.6;
 const END_TIME = 1.4, IMPACT_AT = 0.75;
+const DROP_TIME = 0.25; // how long the anvil is visibly falling
+const HELD_BY_PLAYER = "255,190,110";
+const GATE_PITCH = { g0: 0.6, g1: 0.8, g2: 1.1, g3: 1.5 }; // each gate has its own voice
 
 const echo = Echo.create({ maxEchoes: MAZE.maxEchoes });
 
@@ -25,7 +28,7 @@ const state = {
   tiger: null,
   holeOpen: false,  // smashed, this life
   pathOpen: false,  // the hidden path, this life
-  weight: {}, open: {}, pressed: {},
+  weight: {}, open: {}, pressed: {}, byEcho: {},
   timer: 0, refused: 0, accum: 0, now: 0,
   wantsAnvil: false, // E waits here for the next world step (some frames have none)
 };
@@ -36,7 +39,7 @@ function respawn() {
   state.phase = "playing";
   state.holeOpen = false;
   state.pathOpen = false;
-  state.weight = {}; state.open = {}; state.pressed = {};
+  state.weight = {}; state.open = {}; state.pressed = {}; state.byEcho = {};
   state.timer = 0; state.accum = 0; state.wantsAnvil = false;
   const h = MAZE.tigerHome;
   state.tiger = { x: h.x, y: h.y, mode: "asleep", t: 0, prey: null, facing: 0, runPhase: 0, r: TIGER_R };
@@ -167,8 +170,9 @@ function finishEchoes() {
   for (const e of echo.states()) {
     if (!e.settled || e.echo.landed) continue;
     e.echo.landed = true;
+    e.echo.landedAt = state.now;
     if (e.echo.kind === "anvil") {
-      SFX.clang();
+      SFX.clang(0.5);
       if (near(e, MAZE.crack)) state.holeOpen = true;
     } else if (!e.echo.eaten && (t.mode === "asleep" || ((t.mode === "waking" || t.mode === "charging") && t.prey === e.echo))) {
       startMeal(e.x, e.y);
@@ -181,19 +185,20 @@ function updateGates(dt) {
   if (!state.pathOpen && (near(state.player, MAZE.secret) || bodies.some((b) => near(b, MAZE.secret)))) {
     state.pathOpen = true;
     SFX.plateDown();
-    SFX.gateMove(true);
+    SFX.gateMove(true, 0.5);
   }
   for (const pl of MAZE.plates) {
     const pressed = near(state.player, pl) || bodies.some((b) => near(b, pl));
     if (pressed !== !!state.pressed[pl.id]) { if (pressed) SFX.plateDown(); else SFX.plateUp(); }
     state.pressed[pl.id] = pressed;
+    state.byEcho[pl.id] = bodies.some((b) => near(b, pl));
   }
   for (const g of MAZE.gates) {
     const pressed = state.pressed[g.plate];
     const w = state.weight[g.id] || 0;
     state.weight[g.id] = pressed ? Math.min(GATE_RISE, w + dt) : Math.max(0, w - dt * 3);
-    const open = pressed && state.weight[g.id] >= GATE_RISE;
-    if (open !== !!state.open[g.id]) { state.open[g.id] = open; SFX.gateMove(open); }
+    const open = (pressed && state.weight[g.id] >= GATE_RISE) || (!!g.latch && !!state.open[g.id]);
+    if (open !== !!state.open[g.id]) { state.open[g.id] = open; SFX.gateMove(open, GATE_PITCH[g.id]); }
   }
 }
 
@@ -201,10 +206,11 @@ function useStairs() {
   const p = state.player;
   if (state.holeOpen && Math.hypot(p.x - MAZE.crack.x, p.y - MAZE.crack.y) < MAZE.crack.hole) {
     Object.assign(p, { x: MAZE.landing.x, y: MAZE.landing.y });
-    SFX.fall();
+    SFX.fallWhistle();
+    Engine.playFallScream();
   } else if (near(p, MAZE.ladder)) {
     Object.assign(p, MAZE.ladderTop);
-    SFX.fall();
+    Engine.playStoneStep();
   }
 }
 
@@ -233,7 +239,7 @@ function worldStep(dt) {
   if (state.phase === "eaten" || state.phase === "crushed") {
     const was = state.timer;
     state.timer += dt;
-    if (state.phase === "crushed" && was < IMPACT_AT && state.timer >= IMPACT_AT) SFX.clang();
+    if (state.phase === "crushed" && was < IMPACT_AT && state.timer >= IMPACT_AT) SFX.clang(1);
     if (state.timer >= (state.phase === "eaten" ? EATEN_TIME : END_TIME)) respawn();
     return;
   }
@@ -305,17 +311,24 @@ function drawAnvil(x, y, scale, color) {
     .forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
   ctx.closePath();
   ctx.fill();
+  ctx.fillStyle = "rgba(255,255,255,0.22)";
+  ctx.fillRect(-22, -26, 38, 2);
   ctx.restore();
 }
 
 function drawFeatures() {
   ctx.save();
   // bones in the den
-  ctx.strokeStyle = "rgba(225,220,200,0.45)";
+  ctx.strokeStyle = ctx.fillStyle = "rgba(225,220,200,0.45)";
   ctx.lineWidth = 3;
+  ctx.lineCap = "round";
   MAZE.bones.forEach(([x, y], i) => {
-    const dx = Math.cos(i * 1.9) * 8, dy = Math.sin(i * 1.9) * 8;
-    ctx.beginPath(); ctx.moveTo(x - dx, y - dy); ctx.lineTo(x + dx, y + dy); ctx.stroke();
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(i * 1.9);
+    ctx.beginPath(); ctx.moveTo(-8, 0); ctx.lineTo(8, 0); ctx.stroke();
+    for (const ex of [-9, 9]) for (const ey of [-3, 3]) { ctx.beginPath(); ctx.arc(ex, ey, 2.5, 0, Math.PI * 2); ctx.fill(); }
+    ctx.restore();
   });
   // the crack, and what is left of it
   const c = MAZE.crack;
@@ -329,10 +342,12 @@ function drawFeatures() {
       ctx.lineTo(c.x + Math.cos(a + 0.3) * 32, c.y + Math.sin(a + 0.3) * 32); ctx.stroke();
     }
   }
-  // the rope the anvil hangs from
+  // the anvil, swaying on its rope
+  const sway = c.x + Math.sin(state.now * 1.3) * 3;
   ctx.strokeStyle = "#8a7a55";
-  ctx.beginPath(); ctx.moveTo(c.x, 250); ctx.lineTo(c.x, c.y - 96); ctx.stroke();
-  drawAnvil(c.x, c.y - 70, 0.9);
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(c.x, 250); ctx.lineTo(sway, c.y - 94); ctx.stroke();
+  drawAnvil(sway, c.y - 70, 0.9);
   // a carving by the crack: an anvil above, a gap below
   drawAnvil(975, 410, 0.45, "#a89c82");
   disc(975, 428, 7, "#000");
@@ -349,9 +364,12 @@ function drawFeatures() {
   disc(u.x, u.y, u.r, state.pathOpen ? "#1f2233" : "#272b42");
 
   for (const pl of MAZE.plates) {
-    ctx.strokeStyle = state.pressed[pl.id] ? "rgba(255,190,110,0.8)" : "#4a4e63";
-    disc(pl.x, pl.y, pl.r, "#23263a");
-    ctx.beginPath(); ctx.arc(pl.x, pl.y, pl.r, 0, Math.PI * 2); ctx.stroke();
+    const held = state.pressed[pl.id];
+    ctx.fillStyle = "#23263a";
+    ctx.strokeStyle = held ? `rgba(${state.byEcho[pl.id] ? ECHO_RGB : HELD_BY_PLAYER},0.8)` : "#4a4e63";
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(pl.x, pl.y, pl.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    disc(pl.x, pl.y, pl.r - (held ? 9 : 6), held ? "#15172a" : "#34384f");
     drawMark(pl.x, pl.y, pl, "#a89c82");
   }
   for (const g of MAZE.gates) {
@@ -360,7 +378,15 @@ function drawFeatures() {
     ctx.fillStyle = "#4a443a";
     ctx.fillRect(x0 - 6, g.y, 6, GATE_GAP);
     ctx.fillRect(x0 + CORRIDOR_W, g.y, 6, GATE_GAP);
-    if (h > 0.5) { ctx.fillStyle = "#6a6256"; for (let bx = x0 + 6; bx <= x0 + CORRIDOR_W - 6; bx += 12) ctx.fillRect(bx - 1.5, g.y, 3, h); }
+    if (h > 0.5) {
+      ctx.fillStyle = "#17171d";
+      ctx.fillRect(x0, g.y, CORRIDOR_W, h);
+      ctx.strokeStyle = "#6a6256";
+      ctx.lineWidth = 3;
+      for (let bx = x0 + 6; bx <= x0 + CORRIDOR_W - 6; bx += 12) {
+        ctx.beginPath(); ctx.moveTo(bx, g.y); ctx.lineTo(bx, g.y + h); ctx.stroke();
+      }
+    }
     drawMark(x0 - 24, g.y + 10, MAZE.plates.find((pl) => pl.id === g.plate), state.open[g.id] ? "#ffd9a0" : "#a89c82");
   }
   ctx.restore();
@@ -381,7 +407,10 @@ function drawEcho(e) {
   ctx.translate(e.x, e.y);
   ctx.globalAlpha = 0.9;
   ctx.strokeStyle = ctx.fillStyle = `rgb(${ECHO_RGB})`;
+  ctx.shadowColor = `rgba(${ECHO_RGB},0.9)`;
+  ctx.shadowBlur = 12;
   ctx.lineWidth = 2.5;
+  ctx.lineCap = "round";
   ctx.beginPath(); ctx.arc(0, -17, 5, 0, Math.PI * 2); ctx.fill();
   ctx.beginPath();
   ctx.moveTo(0, -11); ctx.lineTo(0, 4);
@@ -393,21 +422,75 @@ function drawEcho(e) {
   ctx.restore();
 }
 
+// A falling anvil: its shadow, then the anvil itself, then dust. `t` is
+// seconds until impact (negative once landed), `lead` how long the shadow grows.
+function drawDrop(x, y, t, lead) {
+  const f = Math.max(0, Math.min(1, 1 - t / lead));
+  ctx.save();
+  ctx.fillStyle = `rgba(0,0,0,${0.25 + 0.4 * f})`;
+  ctx.beginPath(); ctx.ellipse(x, y + 16, 6 + 22 * f, 3 + 6 * f, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  if (t < DROP_TIME) {
+    const fall = Math.max(0, t / DROP_TIME);
+    drawAnvil(x, y + 18 - 170 * fall * fall, 1.1);
+  }
+  if (t < 0 && t > -0.35) {
+    ctx.save();
+    ctx.fillStyle = `rgba(190,180,160,${0.6 * (1 + t / 0.35)})`;
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath(); ctx.arc(x + side * (20 - t * 90 + i * 8), y + 16 - i * 4, 4 - i, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+}
+
+// An echo's anvil falls again on schedule. One that hits the cracked floor
+// goes straight through.
+function drawEchoAnvils() {
+  for (const e of echo.states()) {
+    if (!e.settled || e.echo.kind !== "anvil") continue;
+    const since = state.now - (e.echo.landedAt || 0);
+    if (near(e, MAZE.crack) && since > 0.35) continue;
+    drawDrop(e.x, e.y, DROP_TIME - since, DROP_TIME);
+  }
+}
+
+// The player, and what happens to them.
 function drawPlayer() {
   const p = state.player;
   if (state.phase === "eaten") { Tiger.drawEaten(ctx, p, Math.min(1, state.timer / 0.8), PLAYER_R); return; }
-  if (state.phase === "crushed" && state.timer >= IMPACT_AT) return;
-  ctx.save();
-  ctx.translate(p.x, p.y);
-  Engine.drawPlayerFigure(ctx, p, PLAYER_R, { color: "#eee", ringColor: "rgba(220,220,230,0.9)" });
-  ctx.restore();
-}
-
-function drawAnvilFall() {
-  if (state.phase !== "crushed") return;
-  const p = state.player;
-  const f = Math.max(0, (IMPACT_AT - state.timer) / IMPACT_AT);
-  drawAnvil(p.x, p.y + 18 - 170 * f * f, 1.1);
+  const crushed = state.phase === "crushed";
+  const left = IMPACT_AT - state.timer;
+  if (!crushed || left > 0) {
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    Engine.drawPlayerFigure(ctx, p, PLAYER_R, { color: "#eee", ringColor: "rgba(220,220,230,0.9)" });
+    ctx.restore();
+    if (crushed && state.timer > 0.2) { // noticing
+      ctx.save();
+      ctx.fillStyle = "#ffd23f";
+      ctx.font = "bold 18px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("!", p.x, p.y - 28);
+      ctx.restore();
+    }
+  }
+  if (!crushed) return;
+  drawDrop(p.x, p.y, left, IMPACT_AT);
+  if (left <= 0) { // two feet, twitching
+    const kick = Math.sin(state.timer * 28) * 3 * Math.max(0, 1 + left * 2);
+    ctx.save();
+    ctx.strokeStyle = "#eee";
+    ctx.lineWidth = 3;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(p.x - 12, p.y + 16); ctx.lineTo(p.x - 24, p.y + 19 + kick);
+    ctx.moveTo(p.x + 12, p.y + 16); ctx.lineTo(p.x + 24, p.y + 19 - kick);
+    ctx.stroke();
+    ctx.restore();
+  }
 }
 
 // A faint glow from torches just past the light, in their area's own colour.
@@ -431,21 +514,46 @@ function drawThroughFog(cam) {
   ctx.save();
   ctx.translate(-cam.x, -cam.y);
   drawTorchBleed();
-  for (const e of liveEchoes()) disc(e.x, e.y, 5, `rgba(${ECHO_RGB},0.35)`);
+  for (const e of liveEchoes()) {
+    const g = ctx.createRadialGradient(e.x, e.y, 0, e.x, e.y, 14);
+    g.addColorStop(0, `rgba(${ECHO_RGB},0.4)`);
+    g.addColorStop(1, `rgba(${ECHO_RGB},0)`);
+    disc(e.x, e.y, 14, g);
+  }
   const t = state.tiger;
-  if (isSleeping(t)) {
-    ctx.fillStyle = "#cfe0ff";
-    for (let i = 0; i < 3; i++) {
-      const ph = (state.now / 2.2 + i / 3) % 1;
-      ctx.globalAlpha = 0.6 * Math.sin(ph * Math.PI);
-      ctx.font = `bold ${Math.round(10 + ph * 8)}px system-ui, sans-serif`;
-      ctx.fillText("z", t.x + 8 + ph * 16, t.y - 26 - ph * 30);
-    }
-  } else if (t.mode !== "eating") {
+  if (isSleeping(t)) drawSnores(t);
+  else if (t.mode === "waking") { // lids open, still lying down
+    drawEyes(t.x + 5, t.x + 13, t.y - 3, Math.min(1, (t.t - EYES_OPEN) / 0.2));
+    ctx.fillStyle = "#ffd23f";
+    ctx.font = "bold 22px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("!", t.x, t.y - 40);
+  } else if (t.mode === "charging" || t.mode === "returning") {
     const side = Math.cos(t.facing) < 0 ? -1 : 1;
-    const waking = t.mode === "waking";
-    const xs = waking ? [5, 13] : [side * 6, side * 16];
-    for (const dx of xs) disc(t.x + dx, t.y - (waking ? 3 : 18), 2.5, "rgba(255,190,40,0.9)");
+    drawEyes(t.x + side * 6, t.x + side * 16, t.y - 18, 1);
+  }
+  ctx.restore();
+}
+
+function drawEyes(x1, x2, y, alpha) {
+  ctx.save();
+  ctx.fillStyle = `rgba(255,190,40,${0.9 * alpha})`;
+  ctx.shadowColor = "rgba(255,170,20,0.9)";
+  ctx.shadowBlur = 8;
+  for (const x of [x1, x2]) { ctx.beginPath(); ctx.arc(x, y, 2.5, 0, Math.PI * 2); ctx.fill(); }
+  ctx.restore();
+}
+
+// Rising z's, seen even in the dark.
+function drawSnores(t) {
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#cfe0ff";
+  for (let i = 0; i < 3; i++) {
+    const phase = (state.now / 2.2 + i / 3) % 1;
+    ctx.globalAlpha = 0.6 * Math.sin(phase * Math.PI);
+    ctx.font = `bold ${Math.round(10 + phase * 8)}px system-ui, sans-serif`;
+    ctx.fillText("z", t.x + 8 + phase * 16, t.y - 26 - phase * 30);
   }
   ctx.restore();
 }
@@ -466,8 +574,11 @@ function drawHud() {
   ctx.fillStyle = "#cfd2dd";
   ctx.strokeRect(cx + 19, y - 11, 22, 22);
   ctx.fillText("Q", cx + 30, y + 5);
+  ctx.beginPath(); ctx.arc(cx + 64, y - 4, 4, 0, Math.PI * 2); ctx.fill();
+  ctx.fillRect(cx + 62, y, 4, 9);
+  ctx.beginPath(); ctx.moveTo(cx + 54, y + 9); ctx.lineTo(cx + 74, y - 9); ctx.stroke();
   // one mote per echo held
-  echo.sys.echoes.forEach((_, i) => disc(cx + 56 + i * 12, y, 4, `rgb(${ECHO_RGB})`));
+  echo.sys.echoes.forEach((_, i) => disc(cx + 90 + i * 12, y, 4, `rgb(${ECHO_RGB})`));
   ctx.restore();
 }
 
@@ -480,10 +591,9 @@ function render() {
     for (const g of MAZE.torches) Engine.drawTorches(ctx, g.at.map(([x, y]) => ({ x, y })), { color: g.c });
     drawFeatures();
     Engine.drawOrb(ctx, MAZE.exit, MAZE.objectiveR, { color: MAZE.orbHaloColor, glow: true });
-    for (const a of anvils()) drawAnvil(a.x, a.y + 18, 1.1);
+    drawEchoAnvils();
     for (const e of liveEchoes()) drawEcho(e);
     drawPlayer();
-    drawAnvilFall();
     drawTiger();
     ctx.restore();
   });
