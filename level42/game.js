@@ -23,8 +23,26 @@ const state = {
   pressed: {},       // plate key -> bool
   dwell: {},         // stone key -> seconds someone has stood on it
   unlocked: false,
+  chosen: null,      // the door taken this life
+  clues: [],         // per door, an order of the four signs; one is true
+  entered: [],       // signs trodden at the lock
+  solved: false,
   timer: 0, accum: 0, now: 0, wantsAnvil: false,
 };
+
+// Four different orders, one behind each door.
+function rollClues() {
+  const clues = [];
+  while (clues.length < MAZE.doors.length) {
+    const order = MAZE.signs.slice();
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    if (!clues.some((c) => c.join() === order.join())) clues.push(order);
+  }
+  return clues;
+}
 
 // Every life: a new right door and new liars. Nothing learned carries over
 // except how to ask.
@@ -35,6 +53,8 @@ function respawn() {
   for (const s of MAZE.statues) state.liars[s.id] = Math.random() < 0.5;
   state.answers = {}; state.attended = {}; state.pressed = {}; state.dwell = {};
   state.unlocked = false;
+  state.chosen = null; state.entered = []; state.solved = false;
+  state.clues = rollClues();
   state.timer = 0; state.accum = 0; state.wantsAnvil = false;
   echo.beginLife(MAZE.start.x, MAZE.start.y);
   for (const e of echo.sys.echoes) e.landed = false;
@@ -120,7 +140,15 @@ function updateStatues(dt) {
 // ============================================================================
 
 function currentFloorList() {
-  return MAZE.floors.concat(state.unlocked ? MAZE.doors.map((d) => d.floor) : []);
+  let floors = MAZE.floors;
+  if (state.chosen !== null) {
+    const d = MAZE.doors[state.chosen];
+    floors = floors.concat(d.mouth, d.rest, MAZE.hall);
+    if (state.solved) floors = floors.concat(MAZE.exitFloor);
+  } else if (state.unlocked) {
+    floors = floors.concat(MAZE.doors.map((d) => d.mouth));
+  }
+  return floors;
 }
 
 function resolveStatues(p) {
@@ -137,16 +165,32 @@ function dropAnvil() {
   SFX.whistle(IMPACT_AT);
 }
 
-// The wrong door is not a death that leaves an echo: it only ends this life.
 function checkDoors() {
-  if (!state.unlocked || state.player.y > MAZE.doorLine) return;
+  if (state.chosen !== null || !state.unlocked || state.player.y > MAZE.commitLine) return;
   const i = MAZE.doors.findIndex((d) => Math.abs(state.player.x - d.x) < 30);
-  if (i === state.correct) {
-    state.phase = "won";
-    interact.setInteractUIVisible(false);
-    SFX.winChime();
-    Music.fadeOutAndStop();
-    document.getElementById("winPanel").classList.remove("hidden");
+  if (i < 0) return;
+  state.chosen = i;
+  SFX.plateUp();
+}
+
+// The lock takes one order, judged only when all four are in. Only the living
+// can work it.
+function updateLock(dt) {
+  if (state.chosen === null || state.solved) return;
+  for (const plate of MAZE.lock) {
+    const key = "lock" + plate.sign;
+    const on = near(state.player, plate);
+    const was = state.dwell[key] || 0;
+    state.dwell[key] = on ? was + dt : 0;
+    if (was < ASK_TIME && state.dwell[key] >= ASK_TIME && !state.entered.includes(plate.sign)) {
+      state.entered.push(plate.sign);
+      SFX.plateDown();
+    }
+  }
+  if (state.entered.length < MAZE.signs.length) return;
+  if (state.entered.join() === state.clues[state.correct].join()) {
+    state.solved = true;
+    SFX.doorsOpen();
     return;
   }
   state.phase = "falling";
@@ -154,6 +198,15 @@ function checkDoors() {
   Music.noteDeath();
   SFX.fallWhistle();
   Engine.playFallScream();
+}
+
+function checkExit() {
+  if (!state.solved || Math.hypot(state.player.x - MAZE.exit.x, state.player.y - MAZE.exit.y) > MAZE.objectiveR) return;
+  state.phase = "won";
+  interact.setInteractUIVisible(false);
+  SFX.winChime();
+  Music.fadeOutAndStop();
+  document.getElementById("winPanel").classList.remove("hidden");
 }
 
 function finishEchoes() {
@@ -185,6 +238,8 @@ function worldStep(dt) {
   updateStatues(dt);
   if (wantsAnvil && echo.sys.lifeTime > 0.5) { dropAnvil(); return; }
   checkDoors();
+  updateLock(dt);
+  if (state.phase === "playing") checkExit();
 }
 
 function update(dt) {
@@ -319,17 +374,42 @@ function drawFeatures() {
       drawPairMark(stone.x, stone.y, stone.pair, "#a89c82", 7);
     }
   }
-  // bars across the doorways
-  if (!state.unlocked) {
-    ctx.strokeStyle = "#6a6256";
-    ctx.lineWidth = 3;
-    for (const d of MAZE.doors) {
-      for (let bx = d.x - 24; bx <= d.x + 24; bx += 12) {
-        ctx.beginPath(); ctx.moveTo(bx, MAZE.barY - 14); ctx.lineTo(bx, MAZE.barY + 8); ctx.stroke();
-      }
+  // bars across whichever doorways are shut
+  ctx.strokeStyle = "#6a6256";
+  ctx.lineWidth = 3;
+  MAZE.doors.forEach((d, n) => {
+    if (state.chosen === null ? state.unlocked : state.chosen === n) return;
+    for (let bx = d.x - 24; bx <= d.x + 24; bx += 12) {
+      ctx.beginPath(); ctx.moveTo(bx, MAZE.barY - 14); ctx.lineTo(bx, MAZE.barY + 8); ctx.stroke();
     }
+  });
+  // the carving at the end of the path taken
+  if (state.chosen !== null) {
+    const c = MAZE.doors[state.chosen].carving;
+    ctx.fillStyle = "#1c1e2e";
+    ctx.fillRect(c.x - 50, c.y - 16, 100, 32);
+    state.clues[state.chosen].forEach((sign, i) => drawSign(c.x + (i - 1.5) * 23, c.y, sign, 8, "#d8c9a0"));
   }
+  // the lock
+  for (const plate of MAZE.lock) {
+    const down = state.entered.includes(plate.sign);
+    drawPlate(plate, down);
+    drawSign(plate.x, plate.y, plate.sign, 10, down ? "#ffd9a0" : "#a89c82");
+  }
+  for (let i = 0; i < MAZE.signs.length; i++) disc(426 + i * 16, 272, 4, i < state.entered.length ? "#ffd9a0" : "#3a3d4d");
+  if (state.solved) Engine.drawOrb(ctx, MAZE.exit, MAZE.objectiveR, { color: "rgba(90, 220, 140, 0.9)", glow: true });
   ctx.restore();
+}
+
+function drawSign(x, y, sign, r, color) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  if (sign === "circle") ctx.arc(x, y, r, 0, Math.PI * 2);
+  else if (sign === "square") ctx.rect(x - r * 0.85, y - r * 0.85, r * 1.7, r * 1.7);
+  else if (sign === "triangle") { ctx.moveTo(x, y - r); ctx.lineTo(x + r, y + r * 0.8); ctx.lineTo(x - r, y + r * 0.8); ctx.closePath(); }
+  else { ctx.moveTo(x - r, y - r); ctx.lineTo(x + r, y + r); ctx.moveTo(x + r, y - r); ctx.lineTo(x - r, y + r); }
+  ctx.stroke();
 }
 
 function drawEcho(e) {
@@ -434,7 +514,7 @@ function drawPlayer() {
 }
 
 // Above the fog: what each statue has said, who is attended, where the echoes
-// are, and -- while you fall -- which door it was.
+// are.
 function drawThroughFog() {
   ctx.save();
   for (const s of MAZE.statues) {
@@ -465,13 +545,6 @@ function drawThroughFog() {
     g.addColorStop(1, `rgba(${ECHO_RGB},0)`);
     disc(e.x, e.y, 14, g);
   }
-  if (state.phase === "falling") {
-    const d = MAZE.doors[state.correct];
-    const g = ctx.createRadialGradient(d.x, 140, 0, d.x, 140, 55);
-    g.addColorStop(0, "rgba(90,220,140,0.8)");
-    g.addColorStop(1, "rgba(90,220,140,0)");
-    disc(d.x, 140, 55, g);
-  }
   ctx.restore();
 }
 
@@ -497,16 +570,27 @@ function drawHud() {
   ctx.restore();
 }
 
+// The camera only ever moves up and down.
+const cameraY = () => Math.max(0, Math.min(state.player.y - CANVAS_H / 2, MAZE.world.h - CANVAS_H));
+
 function render() {
-  Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, state.player, FOG_RADIUS, () => {
+  const cam = cameraY();
+  const torches = MAZE.torches.map((t) => ({ x: t.x, y: t.y - cam }));
+  Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, { x: state.player.x, y: state.player.y - cam }, FOG_RADIUS, () => {
+    ctx.save();
+    ctx.translate(0, -cam);
     Engine.drawFloors(ctx, currentFloorList(), { litColor: FLOOR_LIT });
     Engine.drawTorches(ctx, MAZE.torches, { color: TORCH_COLOR });
     drawFeatures();
     for (const s of MAZE.statues) drawStatue(s);
     drawEchoes();
     drawPlayer();
-  }, { torches: MAZE.torches });
+    ctx.restore();
+  }, { torches });
+  ctx.save();
+  ctx.translate(0, -cam);
   drawThroughFog();
+  ctx.restore();
   drawHud();
 }
 

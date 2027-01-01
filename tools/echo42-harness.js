@@ -80,72 +80,79 @@ const room = (g) => g.get("state.roomId");
 const route = (g, dt, ...pts) => pts.every(([x, y]) => walkTo(g, x, y, dt));
 const phase = (g) => g.get("state.phase");
 const ask = (g, dt, spot) => { route(g, dt, spot); wait(g, 0.6, dt); };
-const LISTEN = { B: [450, 383], C: [640, 345] };
-const A_DOOR = [200, 440], A_TEST = [290, 440], B_DOOR = [375, 440], B_TEST = [525, 440];
-const MID = [450, 470], DOORS = [240, 380, 520, 660], TEST_PLATE = [670, 430];
+const LISTEN_B = [450, 1283], LISTEN_C = [640, 1245];
+const A_LEFT = [200, 1340], A_TEST = [290, 1340], B_ALT = [375, 1340], B_TEST = [525, 1340], MID = [450, 1370];
+const DOORS = [240, 380, 520, 660];
+const py = (g) => g.get("state.player.y");
 
-function leaveEcho(g, dt, spot) {
-  route(g, dt, MID, spot); wait(g, 0.6, dt); g.press("e"); wait(g, 0.05, dt);
-  until(g, "state.phase === 'playing'", dt, 6);
+function makeEchoes(g, dt) {
+  for (const spot of [LISTEN_B, LISTEN_C]) {
+    route(g, dt, MID, spot); wait(g, 0.6, dt); g.press("e"); wait(g, 0.05, dt);
+    until(g, "state.phase === 'playing'", dt, 6);
+  }
 }
-function askAll(g, dt) {
-  for (const spot of [A_TEST, A_DOOR, B_DOOR, B_TEST]) { route(g, dt, MID); ask(g, dt, spot); }
+function askBoth(g, dt) {
+  for (const spot of [A_TEST, A_LEFT, B_ALT, B_TEST]) { route(g, dt, MID); ask(g, dt, spot); }
   until(g, "state.unlocked", dt, 10);
 }
-// Nobody stands on the test plate, so a "yes" there means the answer is bent.
-const TRUSTING = `[["A","left"],["B","alternate"]].map(([id, q]) => state.answers[id + q] !== state.answers[id + "test"])`;
-const HABIT = `[!state.answers.Aleft, !state.answers.Balternate]`;
-const door = (g, how) => { const [l, a] = g.get(how); return l ? (a ? 0 : 1) : (a ? 2 : 3); };
-const go = (g, dt, n) => route(g, dt, [450, 225], [DOORS[n], 215], [DOORS[n], 90]);
-const setRoll = (g, n) => g.get(`(respawn(), state.liars = { A: ${!!(n & 1)}, B: ${!!(n & 2)}, C: ${!!(n & 4)} }, state.correct = ${n >> 3})`);
+function deduce(g) {
+  const [l, a] = g.get(`[["A","left"],["B","alternate"]].map(([id, q]) => state.answers[id + q] !== state.answers[id + "test"])`);
+  return l ? (a ? 0 : 1) : (a ? 2 : 3);
+}
+// through door n to its carving, then on into the hall
+function takePath(g, dt, n) {
+  const x = DOORS[n];
+  route(g, dt, [450, 1115], [x, 1115], [x, 900], [x, 750]);
+  const read = g.get(`state.clues[${n}].slice()`);
+  route(g, dt, [x, 600], [x, 500]);
+  return read;
+}
+function work(g, dt, order) {
+  for (const sign of order) {
+    const p = g.get(`MAZE.lock.find((l) => l.sign === "${sign}")`);
+    route(g, dt, [450, 375], [p.x, p.y]); wait(g, 0.6, dt);
+    if (phase(g) !== "playing") break;
+  }
+}
 
 for (const dt of [1 / 144, 1 / 60, 1 / 30, 0.05]) {
-  console.log(`--- all 32 rolls at ${Math.round(1 / dt)} fps ---`);
+  console.log(`--- 12 lives at ${Math.round(1 / dt)} fps ---`);
   const g = boot();
-  leaveEcho(g, dt, LISTEN.B); leaveEcho(g, dt, LISTEN.C);
-  let open = 0, right = 0, habit = 0;
-  for (let n = 0; n < 32; n++) {
-    setRoll(g, n);
-    askAll(g, dt);
-    open += g.get("state.unlocked") ? 1 : 0;
-    right += door(g, TRUSTING) === g.get("state.correct") ? 1 : 0;
-    habit += door(g, HABIT) === g.get("state.correct") ? 1 : 0;
+  makeEchoes(g, dt);
+  let open = 0;
+  for (let i = 0; i < 12; i++) {
+    g.get("respawn()");
+    askBoth(g, dt);
+    work(g, dt, takePath(g, dt, deduce(g)));
+    open += g.get("state.solved") ? 1 : 0;
   }
-  check("the doors open every time", open === 32, open);
-  check("testing each witness finds the door every time", right === 32, right);
-  check("the old habit wins exactly one time in four", habit === 8, habit);
-  setRoll(g, 5); askAll(g, dt); go(g, dt, door(g, TRUSTING));
-  check("the right door wins", phase(g) === "won", phase(g));
+  check("the true carving opens the lock every time", open === 12, open);
+  route(g, dt, [450, 375], [450, 270], [450, 160]);
+  check("and the way out wins", phase(g) === "won", phase(g));
 }
 
 console.log("--- what must not work ---");
 const dt = 1 / 60;
 {
   const g = boot();
-  for (const spot of [A_TEST, A_DOOR, B_DOOR, B_TEST]) ask(g, dt, spot);
-  check("alone, no statue ever speaks", g.get("Object.keys(state.answers).length") === 0);
-  route(g, dt, [380, 225], [380, 90]);
-  check("a barred doorway cannot be walked", g.get("state.player.y") > 190);
-}
-{
-  const g = boot();
-  leaveEcho(g, dt, LISTEN.B); leaveEcho(g, dt, LISTEN.C);
-  ask(g, dt, A_TEST); ask(g, dt, B_TEST);
-  check("tests alone do not open the doors", !g.get("state.unlocked"));
-  askAll(g, dt);
-  go(g, dt, (g.get("state.correct") + 1) % 4);
-  check("the wrong door drops you", phase(g) === "falling", phase(g));
+  makeEchoes(g, dt);
+  askBoth(g, dt);
+  const right = deduce(g), wrong = (right + 1) % 4;
+  check("the four carvings all differ", g.get("new Set(state.clues.map((c) => c.join())).size") === 4);
+  const read = takePath(g, dt, wrong);
+  check("a wrong door is not deadly", phase(g) === "playing");
+  // try to go back down somebody else's path
+  route(g, dt, [DOORS[right], 500], [DOORS[right], 750]);
+  check("no other path can be entered from the hall", py(g) < 520, py(g));
+  work(g, dt, read);
+  check("a false carving fails at the lock", phase(g) === "falling", phase(g));
   until(g, "state.phase === 'playing'", dt, 6);
-  check("a fall keeps both echoes", g.get("echo.sys.echoes.length") === 2);
-  check("and clears every answer", g.get("Object.keys(state.answers).length") === 0 && !g.get("state.unlocked"));
+  check("which keeps both echoes and clears the life", g.get("echo.sys.echoes.length") === 2 && g.get("state.chosen") === null && g.get("state.entered.length") === 0);
 }
 {
-  // the test answers what is really there
   const g = boot();
-  leaveEcho(g, dt, TEST_PLATE); leaveEcho(g, dt, LISTEN.B);
-  g.get("state.liars = { A: false, B: false, C: false }");
-  ask(g, dt, A_TEST);
-  check("with someone on the test plate, an honest pair says yes", g.get("state.answers.Atest") === true);
+  route(g, dt, [380, 1150], [380, 900]);
+  check("the doors are shut until the statues have spoken", py(g) > 1090, py(g));
 }
 
 console.log(failures === 0 ? "\nALL CHECKS PASSED" : `\n${failures} CHECK(S) FAILED`);

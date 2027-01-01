@@ -2952,6 +2952,7 @@ share. One path per life; a wrong entry sends you back. `node tools/echo41-harne
 
 **Level 42, the Doubtful Witnesses** (rough prototype): three statues that may or may not lie, so a borrowed
 answer is no longer always false. Each of the two answering statues can be tested on a plate in plain sight.
+As in level 41, no door is deadly: the true door's carving opens the lock.
 `node tools/echo42-harness.js .` tests it (spoils the puzzle).
 
 ## Not yet done (known follow-ups, unprompted)
