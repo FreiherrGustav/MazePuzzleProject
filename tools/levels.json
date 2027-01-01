@@ -243,6 +243,13 @@
       "tiger-trap",
       "echo"
    ]
+  },
+  "44": {
+   "title": "Trial XLIV — The Bell Cloister",
+   "modules": [
+      "echo",
+      "sprites"
+   ]
   }
  },
  "canvasHeightVmin": {
