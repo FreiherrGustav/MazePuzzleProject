@@ -35,6 +35,7 @@ function boot() {
   sandbox.__take = (k) => { const v = !!keys[k]; keys[k] = false; return v; };
   run("Engine.initInput = () => ({ getMoveVec: () => __vec() }); Engine.initIdleVoice = () => {}; Engine.wireWinButtons = () => {}; Engine.initInteract = () => ({ takeBackward: () => __take('q'), takeForward: () => __take('e'), setInteractUIVisible() {} });");
   run(read("shared/tiger-trap.js"));
+  run(read("shared/sprites.js"));
   run(read("level38/maze-data.js"));
   run(read("level38/audio.js"));
   run(read("level38/game.js"));

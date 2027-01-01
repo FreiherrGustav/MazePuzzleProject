@@ -302,6 +302,8 @@ function drawMark(x, y, plate, color) {
 }
 
 function drawAnvil(x, y, scale, color) {
+  // flat colour means an icon or a carving; otherwise it is the real thing
+  if (!color && Sprites.anvil(ctx, x, y, scale)) return;
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(scale, scale);
@@ -372,22 +374,35 @@ function drawFeatures() {
     disc(pl.x, pl.y, pl.r - (held ? 9 : 6), held ? "#15172a" : "#34384f");
     drawMark(pl.x, pl.y, pl, "#a89c82");
   }
-  for (const g of MAZE.gates) {
+  ctx.restore();
+}
+
+// A gate stands behind you once you are below it, and in front while you are
+// above it (or inside it).
+function drawGates(front) {
+  for (const g of [...MAZE.gates].sort((a, b) => a.y - b.y)) {
+    const base = g.y + GATE_GAP;
+    if ((state.player.y < base) !== front) continue;
     const rise = state.open[g.id] ? 1 : (state.weight[g.id] || 0) / GATE_RISE;
-    const x0 = g.x - CORRIDOR_W / 2, h = GATE_GAP * (1 - rise);
-    ctx.fillStyle = "#4a443a";
-    ctx.fillRect(x0 - 6, g.y, 6, GATE_GAP);
-    ctx.fillRect(x0 + CORRIDOR_W, g.y, 6, GATE_GAP);
-    if (h > 0.5) {
-      ctx.fillStyle = "#17171d";
-      ctx.fillRect(x0, g.y, CORRIDOR_W, h);
-      ctx.strokeStyle = "#6a6256";
-      ctx.lineWidth = 3;
-      for (let bx = x0 + 6; bx <= x0 + CORRIDOR_W - 6; bx += 12) {
-        ctx.beginPath(); ctx.moveTo(bx, g.y); ctx.lineTo(bx, g.y + h); ctx.stroke();
-      }
-    }
-    drawMark(x0 - 24, g.y + 10, MAZE.plates.find((pl) => pl.id === g.plate), state.open[g.id] ? "#ffd9a0" : "#a89c82");
+    const drawn = Sprites.gate(ctx, g.x, base, rise);
+    if (!drawn) drawBars(g, rise);
+    drawMark(g.x - (drawn ? 80 : CORRIDOR_W / 2 + 24), g.y + 10, MAZE.plates.find((pl) => pl.id === g.plate), state.open[g.id] ? "#ffd9a0" : "#a89c82");
+  }
+}
+
+// Line-drawn fallback while the art loads.
+function drawBars(g, rise) {
+  const x0 = g.x - CORRIDOR_W / 2, h = GATE_GAP * (1 - rise);
+  ctx.save();
+  ctx.fillStyle = "#4a443a";
+  ctx.fillRect(x0 - 6, g.y, 6, GATE_GAP);
+  ctx.fillRect(x0 + CORRIDOR_W, g.y, 6, GATE_GAP);
+  if (h > 0.5) {
+    ctx.fillStyle = "#17171d";
+    ctx.fillRect(x0, g.y, CORRIDOR_W, h);
+    ctx.strokeStyle = "#6a6256";
+    ctx.lineWidth = 3;
+    for (let bx = x0 + 6; bx <= x0 + CORRIDOR_W - 6; bx += 12) { ctx.beginPath(); ctx.moveTo(bx, g.y); ctx.lineTo(bx, g.y + h); ctx.stroke(); }
   }
   ctx.restore();
 }
@@ -590,11 +605,13 @@ function render() {
     Engine.drawFloors(ctx, currentFloorList(), { litColor: FLOOR_LIT });
     for (const g of MAZE.torches) Engine.drawTorches(ctx, g.at.map(([x, y]) => ({ x, y })), { color: g.c });
     drawFeatures();
+    drawGates(false);
     Engine.drawOrb(ctx, MAZE.exit, MAZE.objectiveR, { color: MAZE.orbHaloColor, glow: true });
     drawEchoAnvils();
     for (const e of liveEchoes()) drawEcho(e);
     drawPlayer();
     drawTiger();
+    drawGates(true);
     ctx.restore();
   });
   drawThroughFog(cam);
