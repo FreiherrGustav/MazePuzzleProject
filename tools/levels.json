@@ -217,6 +217,12 @@
    "modules": [
       "echo"
    ]
+  },
+  "40": {
+   "title": "Trial XL — The Ring",
+   "modules": [
+      "echo"
+   ]
   }
  },
  "canvasHeightVmin": {
