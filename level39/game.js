@@ -43,7 +43,7 @@ function respawn() {
 function forgetEchoes() { echo.clear(); respawn(); SFX.forget(); }
 
 const input = Engine.initInput();
-const interact = Engine.initInteract(); // E = anvil, Q = forget the echo
+const interact = Engine.initInteract(); // E = anvil, Q = forget the echoes
 interact.setInteractUIVisible(true);
 const ANVIL_ICON = '<svg width="30" height="24" viewBox="-26 -28 44 30" fill="currentColor"><path d="M-24-26H16V-18L7-15 6-7 13-4V0H-13V-4L-6-7-7-15-13-18Z"/></svg>';
 if (document.querySelectorAll) {
@@ -391,10 +391,25 @@ function drawPlayer() {
   }
 }
 
+// One lamp per witness over the doors: lit once it has spoken for the other,
+// showing what it was asked about. Two lamps asking the same thing open nothing.
+function drawLamps() {
+  MAZE.statues.forEach((s, i) => {
+    const a = state.answers[s.id], x = 420 + i * 60, y = 45;
+    const lit = !!(a && a.linked);
+    disc(x, y, 9, lit ? `rgba(${ECHO_RGB},0.9)` : "#23263a");
+    ctx.strokeStyle = state.unlocked ? "#ffd9a0" : "#4a4e63";
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x, y, 12, 0, Math.PI * 2); ctx.stroke();
+    if (lit) drawPairMark(x, y + 22, a.pair, `rgb(${ECHO_RGB})`, 8);
+  });
+}
+
 // Above the fog: what each witness has said, who is attended, where the echo
 // is, and -- while you fall -- which door it was.
 function drawThroughFog() {
   ctx.save();
+  drawLamps();
   for (const s of MAZE.statues) {
     if (state.attended[s.id]) {
       const g = ctx.createRadialGradient(s.x, s.y - 20, 0, s.x, s.y - 20, 46);

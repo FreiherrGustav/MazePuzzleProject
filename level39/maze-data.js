@@ -29,6 +29,6 @@ const MAZE = {
     },
   ],
   statueCollideR: 24,
-  maxEchoes: 1,
+  maxEchoes: 2, // one to leave before each witness
   torches: [{ x: 176, y: 196 }, { x: 724, y: 196 }, { x: 176, y: 484 }, { x: 724, y: 484 }],
 };

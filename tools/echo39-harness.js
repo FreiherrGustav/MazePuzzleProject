@@ -129,8 +129,22 @@ for (const dt of [1 / 144, 1 / 60, 1 / 30, 0.05]) {
   check("walking through that door wins", phase(g) === "won", phase(g));
 }
 
-console.log("--- what must not work ---");
+console.log("--- the plain way: leave an echo standing before each statue ---");
 const dt = 1 / 60;
+for (const step of [1 / 144, 1 / 30]) {
+  const g = boot();
+  for (const spot of [LISTEN_B, LISTEN_A]) {
+    route(g, step, MID, spot); wait(g, 0.6, step); g.press("e"); wait(g, 0.05, step);
+    until(g, "state.phase === 'playing'", step, 6);
+  }
+  ask(g, step, A_LEFT); until(g, "state.answers.A && state.answers.A.linked", step, 10);
+  ask(g, step, B_ALT); until(g, "state.unlocked", step, 10);
+  check(`two standing echoes open the doors at ${Math.round(1 / step)} fps`, g.get("state.unlocked"));
+  go(g, step, deduce(g));
+  check("and the right door wins", phase(g) === "won", phase(g));
+}
+
+console.log("--- what must not work ---");
 {
   const g = boot();
   for (const spot of [A_LEFT, A_ALT, MID, B_LEFT, B_ALT, LISTEN_B, MID, LISTEN_A, MID, A_LEFT, B_ALT]) ask(g, dt, spot);
@@ -145,7 +159,7 @@ const dt = 1 / 60;
   route(g, dt, MID, LISTEN_B); g.press("e"); wait(g, 0.03, dt); until(g, "state.phase === 'playing'", dt, 6);
   wait(g, 2, dt);
   for (const spot of [A_LEFT, A_ALT, MID, B_LEFT, B_ALT, LISTEN_A, MID, B_ALT]) ask(g, dt, spot);
-  check("an echo that never moves cannot open the doors", !g.get("state.unlocked"));
+  check("one echo that never moves cannot open the doors", !g.get("state.unlocked"));
 }
 {
   const g = boot();
