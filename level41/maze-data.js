@@ -19,7 +19,7 @@ const MAZE = {
       { x: x - 55, y: 690, w: 110, h: 140 }, // the chamber with the carving
       { x: x - 30, y: 480, w: 60, h: 240 },
     ],
-    carving: { x, y: 750 },
+    carving: { x, y: 712 },
   })),
   commitLine: 1060, // past this, the other three doors close
   barY: 1084,

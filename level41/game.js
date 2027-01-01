@@ -476,7 +476,7 @@ function drawPlayer() {
 // showing what it was asked about. Two lamps asking the same thing open nothing.
 function drawLamps() {
   MAZE.statues.forEach((s, i) => {
-    const a = state.answers[s.id], x = 420 + i * 60, y = 45;
+    const a = state.answers[s.id], x = 420 + i * 60, y = 1045; // between the middle doors
     const lit = !!(a && a.linked);
     disc(x, y, 9, lit ? `rgba(${ECHO_RGB},0.9)` : "#23263a");
     ctx.strokeStyle = state.unlocked ? "#ffd9a0" : "#4a4e63";
