@@ -2946,6 +2946,10 @@ opened only by two such answers about different pairs; the door and the liar re-
 the next one round the ring, only while that one is attended. Two questions, each answered by all three; no two
 answers to a question say anything. `node tools/echo40-harness.js .` tests it (spoils the puzzle).
 
+**Level 41, the Four Paths** (rough prototype), follows level 39. Same witnesses, but no door is deadly: each
+leads to a different carved order of four signs, and only the true door's order opens the lock all four paths
+share. One path per life; a wrong entry sends you back. `node tools/echo41-harness.js .` tests it (spoils it).
+
 ## Not yet done (known follow-ups, unprompted)
 
 - `style.css` and the hazard SFX set (`buttonClick`/`zapBuzz`/`deathZap`/
