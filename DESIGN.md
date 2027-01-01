@@ -2942,9 +2942,9 @@ while someone stands before the other answers what the other would say, which is
 opened only by two such answers about different pairs; the door and the liar re-roll every life.
 `node tools/echo39-harness.js .` tests it (spoils the puzzle).
 
-**Level 40, the Ring** (rough prototype): three statues, each possibly a liar, and two doors. Each speaks for
-the next one round the ring, only while that one is attended. All three answers give the door; no two say
-anything. `node tools/echo40-harness.js .` tests it (spoils the puzzle).
+**Level 40, the Ring** (rough prototype): three statues, each possibly a liar, and four doors. Each speaks for
+the next one round the ring, only while that one is attended. Two questions, each answered by all three; no two
+answers to a question say anything. `node tools/echo40-harness.js .` tests it (spoils the puzzle).
 
 ## Not yet done (known follow-ups, unprompted)
 

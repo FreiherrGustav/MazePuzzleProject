@@ -18,7 +18,7 @@ const state = {
   player: { x: MAZE.start.x, y: MAZE.start.y },
   correct: 0,        // which door, this life
   liars: {},         // statue id -> does it lie, this life
-  answers: {},       // statue id -> yes (bool), once it has spoken
+  answers: {},       // statue id + pair -> yes (bool), once it has spoken
   attended: {},      // statue id -> someone stands before it
   pressed: {},       // plate key -> bool
   dwell: {},         // stone key -> seconds someone has stood on it
@@ -62,12 +62,14 @@ Engine.wireWinButtons();
 
 const near = (a, spot) => Math.hypot(a.x - spot.x, a.y - spot.y) < spot.r;
 
-// What a statue says the NEXT one would answer to "is it the left door?".
+// What a statue says the NEXT one would answer to "is it one of these doors?".
 // Its own lie and the other's are both in the chain.
-function answerOf(s) {
-  const truth = state.correct === 0;
+function answerOf(s, pair) {
+  const truth = MAZE.pairs[pair].includes(state.correct);
   return truth !== (state.liars[s.id] !== state.liars[s.next]);
 }
+
+const spoken = (s) => s.stones.filter((st) => (s.id + st.pair) in state.answers).length;
 
 // The player, plus each echo. A finished echo leaves its anvil behind, and
 // an anvil weighs on a plate just as well.
@@ -88,21 +90,23 @@ function updateStatues(dt) {
     press(s.id, state.attended[s.id]);
   }
   for (const s of MAZE.statues) {
-    const key = s.id + "stone";
-    const on = all.some((b) => near(b, s.stone));
-    press(key, on);
-    const was = state.dwell[key] || 0;
-    state.dwell[key] = on ? was + dt : 0;
-    if (state.dwell[key] < ASK_TIME || s.id in state.answers) continue;
-    if (!state.attended[s.next]) {
-      if (was < ASK_TIME) SFX.refuse();
-      continue;
+    for (const stone of s.stones) {
+      const key = s.id + stone.pair;
+      const on = all.some((b) => near(b, stone));
+      press(key, on);
+      const was = state.dwell[key] || 0;
+      state.dwell[key] = on ? was + dt : 0;
+      if (state.dwell[key] < ASK_TIME || key in state.answers) continue;
+      if (!state.attended[s.next]) {
+        if (was < ASK_TIME) SFX.refuse();
+        continue;
+      }
+      state.answers[key] = answerOf(s, stone.pair);
+      SFX.armSwing(state.answers[key]);
+      SFX.linked();
     }
-    state.answers[s.id] = answerOf(s);
-    SFX.armSwing(state.answers[s.id]);
-    SFX.linked();
   }
-  if (!state.unlocked && MAZE.statues.every((s) => s.id in state.answers)) {
+  if (!state.unlocked && MAZE.statues.every((s) => spoken(s) === s.stones.length)) {
     state.unlocked = true;
     SFX.doorsOpen();
   }
@@ -222,13 +226,13 @@ function drawAnvil(x, y, scale, color) {
   ctx.restore();
 }
 
-// The question, as two doors with the left one filled.
-function drawQuestion(x, y, color, gap) {
+// A question: four dots, one per door; the ones asked about are filled.
+function drawPairMark(x, y, pair, color, gap) {
   ctx.fillStyle = ctx.strokeStyle = color;
   ctx.lineWidth = 1;
-  for (let i = 0; i < 2; i++) {
-    ctx.beginPath(); ctx.rect(x + (i - 1) * gap + 1, y - gap * 0.6, gap - 2, gap * 1.2);
-    if (i === 0) ctx.fill(); else ctx.stroke();
+  for (let i = 0; i < 4; i++) {
+    ctx.beginPath(); ctx.arc(x + (i - 1.5) * gap, y, gap * 0.32, 0, Math.PI * 2);
+    if (MAZE.pairs[pair].includes(i)) ctx.fill(); else ctx.stroke();
   }
 }
 
@@ -241,7 +245,8 @@ function drawPlate(spot, held) {
 
 // Sword up for yes, down for no, half raised before any question.
 function drawStatue(s) {
-  const a = state.answers[s.id];
+  const given = Object.keys(state.answers).filter((k) => k.startsWith(s.id));
+  const a = state.answers[given[given.length - 1]];
   const W = 64, BASE = 36;
   ctx.save();
   ctx.translate(s.x, s.y);
@@ -269,7 +274,7 @@ function drawRing() {
   for (const s of MAZE.statues) {
     const t = MAZE.statues.find((o) => o.id === s.next);
     const dx = t.x - s.x, dy = t.y - s.y, a = Math.atan2(dy, dx), len = Math.hypot(dx, dy);
-    ctx.strokeStyle = s.id in state.answers ? `rgba(${ECHO_RGB},0.8)` : "#5a5648";
+    ctx.strokeStyle = spoken(s) === s.stones.length ? `rgba(${ECHO_RGB},0.8)` : "#5a5648";
     ctx.lineWidth = 2;
     for (let d = 50; d < len - 40; d += 22) {
       ctx.save();
@@ -286,8 +291,10 @@ function drawFeatures() {
   drawRing();
   for (const s of MAZE.statues) {
     drawPlate(s.listen, state.pressed[s.id]);
-    drawPlate(s.stone, state.pressed[s.id + "stone"]);
-    drawQuestion(s.stone.x, s.stone.y, "#a89c82", 10);
+    for (const stone of s.stones) {
+      drawPlate(stone, state.pressed[s.id + stone.pair]);
+      drawPairMark(stone.x, stone.y, stone.pair, "#a89c82", 7);
+    }
   }
   // bars across the doorways
   if (!state.unlocked) {
@@ -414,16 +421,19 @@ function drawThroughFog() {
       g.addColorStop(1, `rgba(${ECHO_RGB},0)`);
       disc(s.x, s.y - 20, 46, g);
     }
-    const a = state.answers[s.id];
-    if (a === undefined) continue;
-    const color = `rgb(${ECHO_RGB})`, y = s.y - 88;
-    drawQuestion(s.x, y, color, 14);
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    if (a) { ctx.moveTo(s.x - 9, y + 20); ctx.lineTo(s.x - 2, y + 27); ctx.lineTo(s.x + 10, y + 14); }
-    else { ctx.moveTo(s.x - 8, y + 14); ctx.lineTo(s.x + 8, y + 28); ctx.moveTo(s.x + 8, y + 14); ctx.lineTo(s.x - 8, y + 28); }
-    ctx.stroke();
+    // its two answers side by side: the question, then tick or cross
+    s.stones.forEach((stone, i) => {
+      const a = state.answers[s.id + stone.pair];
+      if (a === undefined) return;
+      const color = `rgb(${ECHO_RGB})`, x = s.x + (i ? 24 : -24), y = s.y - 88;
+      drawPairMark(x, y, stone.pair, color, 10);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      if (a) { ctx.moveTo(x - 9, y + 16); ctx.lineTo(x - 2, y + 23); ctx.lineTo(x + 10, y + 10); }
+      else { ctx.moveTo(x - 8, y + 10); ctx.lineTo(x + 8, y + 24); ctx.moveTo(x + 8, y + 10); ctx.lineTo(x - 8, y + 24); }
+      ctx.stroke();
+    });
   }
   for (const e of echo.states()) {
     if (e.settled) continue;

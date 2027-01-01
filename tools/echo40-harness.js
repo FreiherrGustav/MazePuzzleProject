@@ -81,8 +81,8 @@ const route = (g, dt, ...pts) => pts.every(([x, y]) => walkTo(g, x, y, dt));
 const phase = (g) => g.get("state.phase");
 const ask = (g, dt, spot) => { route(g, dt, spot); wait(g, 0.6, dt); };
 const LISTEN = { A: [260, 345], B: [640, 345], C: [450, 383] };
-const STONE = { A: [225, 440], B: [675, 440], C: [555, 430] };
-const MID = [450, 470], DOORS = [330, 570];
+const STONE = { A: [[200, 440], [290, 440]], B: [[610, 440], [700, 440]], C: [[375, 440], [525, 440]] };
+const MID = [450, 470], DOORS = [240, 380, 520, 660];
 const said = (g) => g.get("Object.keys(state.answers).sort().join('')");
 
 function leaveEcho(g, dt, id) {
@@ -90,35 +90,39 @@ function leaveEcho(g, dt, id) {
   until(g, "state.phase === 'playing'", dt, 6);
 }
 function askAll(g, dt) {
-  for (const id of ["A", "B", "C"]) { route(g, dt, MID); ask(g, dt, STONE[id]); }
+  for (const id of ["A", "B", "C"]) for (const spot of STONE[id]) { route(g, dt, MID); ask(g, dt, spot); }
   until(g, "state.unlocked", dt, 10);
 }
-// An odd number of ticks means it is the left door.
-const deduce = (g) => (g.get("Object.values(state.answers).filter(Boolean).length") % 2 ? 0 : 1);
+// For each question, an odd number of ticks means yes.
+const yes = (g, pair) => g.get(`["A","B","C"].filter((id) => state.answers[id + "${pair}"]).length`) % 2 === 1;
+const deduce = (g) => (yes(g, "left") ? (yes(g, "alternate") ? 0 : 1) : (yes(g, "alternate") ? 2 : 3));
 const go = (g, dt, door) => route(g, dt, [450, 225], [DOORS[door], 215], [DOORS[door], 90]);
 const setRoll = (g, n) => g.get(`(respawn(), state.liars = { A: ${!!(n & 1)}, B: ${!!(n & 2)}, C: ${!!(n & 4)} }, state.correct = ${n >> 3})`);
 
 for (const dt of [1 / 144, 1 / 60, 1 / 30, 0.05]) {
-  console.log(`--- all 16 rolls at ${Math.round(1 / dt)} fps ---`);
+  console.log(`--- all 32 rolls at ${Math.round(1 / dt)} fps ---`);
   const g = boot();
   for (const id of ["A", "B", "C"]) leaveEcho(g, dt, id);
   let open = 0, right = 0;
   const seen = [];
-  for (let n = 0; n < 16; n++) {
+  for (let n = 0; n < 32; n++) {
     setRoll(g, n);
     askAll(g, dt);
     open += g.get("state.unlocked") ? 1 : 0;
     right += deduce(g) === g.get("state.correct") ? 1 : 0;
-    seen.push({ door: n >> 3, ans: g.get("[state.answers.A, state.answers.B, state.answers.C]") });
+    seen.push({ door: n >> 3, ans: Object.fromEntries(["left", "alternate"].map((q) => [q, g.get(`["A","B","C"].map((id) => state.answers[id + "${q}"])`)])) });
   }
-  check("the doors open every time", open === 16, open);
-  check("odd ticks mean left, every time", right === 16, right);
-  // any two answers must be equally common with either door
-  const blind = [[0, 1], [1, 2], [0, 2]].every(([i, j]) => {
+  check("the doors open every time", open === 32, open);
+  check("odd ticks mean yes, every time", right === 32, right);
+  // any two answers to a question must be equally common either way
+  const blind = ["left", "alternate"].every((q) => [[0, 1], [1, 2], [0, 2]].every(([i, j]) => {
     const count = {};
-    for (const s of seen) { const k = `${s.ans[i]}${s.ans[j]}`; count[k] = count[k] || [0, 0]; count[k][s.door]++; }
-    return Object.values(count).every(([l, r]) => l === r);
-  });
+    for (const s of seen) {
+      const k = `${s.ans[q][i]}${s.ans[q][j]}`, truth = [[0, 1], [0, 2]][q === "left" ? 0 : 1].includes(s.door);
+      count[k] = count[k] || [0, 0]; count[k][truth ? 1 : 0]++;
+    }
+    return Object.values(count).every(([no, ya]) => no === ya);
+  }));
   check("no two answers tell you anything", blind);
   setRoll(g, 5); askAll(g, dt); go(g, dt, deduce(g));
   check("the right door wins", phase(g) === "won", phase(g));
@@ -128,22 +132,28 @@ console.log("--- what must not work ---");
 const dt = 1 / 60;
 {
   const g = boot();
-  for (const id of ["A", "B", "C"]) ask(g, dt, STONE[id]);
+  for (const id of ["A", "B", "C"]) leaveEcho(g, dt, id);
+  for (const spot of [STONE.A[0], STONE.A[1], STONE.B[0], STONE.B[1], STONE.C[0]]) { route(g, dt, MID); ask(g, dt, spot); }
+  check("five answers of six leave the doors shut", !g.get("state.unlocked"), said(g));
+}
+{
+  const g = boot();
+  for (const id of ["A", "B", "C"]) for (const spot of STONE[id]) ask(g, dt, spot);
   check("alone, no statue ever speaks", said(g) === "", said(g));
-  route(g, dt, [330, 225], [330, 90]);
+  route(g, dt, [380, 225], [380, 90]);
   check("a barred doorway cannot be walked", g.get("state.player.y") > 190);
 }
 {
   const g = boot();
   leaveEcho(g, dt, "B"); leaveEcho(g, dt, "C");
   askAll(g, dt);
-  check("two standing echoes get only two answers", said(g) === "AB" && !g.get("state.unlocked"), said(g));
+  check("two standing echoes leave the third statue silent", said(g) === "AalternateAleftBalternateBleft" && !g.get("state.unlocked"), said(g));
 }
 {
   const g = boot();
   for (const id of ["A", "B", "C"]) leaveEcho(g, dt, id);
   askAll(g, dt);
-  go(g, dt, 1 - g.get("state.correct"));
+  go(g, dt, (g.get("state.correct") + 1) % 4);
   check("the wrong door drops you", phase(g) === "falling", phase(g));
   until(g, "state.phase === 'playing'", dt, 6);
   check("a fall keeps all three echoes", g.get("echo.sys.echoes.length") === 3);
