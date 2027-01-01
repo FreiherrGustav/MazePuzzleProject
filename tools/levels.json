@@ -235,6 +235,13 @@
    "modules": [
       "echo"
    ]
+  },
+  "43": {
+   "title": "Trial XLIII — The Deep Court",
+   "modules": [
+      "tiger-trap",
+      "echo"
+   ]
   }
  },
  "canvasHeightVmin": {

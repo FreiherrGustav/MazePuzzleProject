@@ -2955,6 +2955,10 @@ answer is no longer always false. Each of the two answering statues can be teste
 As in level 41, no door is deadly: the true door's carving opens the lock.
 `node tools/echo42-harness.js .` tests it (spoils the puzzle).
 
+**Level 43, the Deep Court** (rough prototype): level 38's world joined to level 42's witnesses and lock. Echoes
+only do what never changes (bait, smash, stand); everything re-rolled each life is the living player's job.
+`node tools/echo43-harness.js .` tests it (spoils the puzzle).
+
 ## Not yet done (known follow-ups, unprompted)
 
 - `style.css` and the hazard SFX set (`buttonClick`/`zapBuzz`/`deathZap`/
