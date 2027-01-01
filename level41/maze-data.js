@@ -5,7 +5,7 @@
 
 const ROOM = { x: 170, y: 1090, w: 560, h: 300 };
 const DOOR_XS = [240, 380, 520, 660];
-const SIGNS = ["circle", "triangle", "square", "cross"];
+const SIGNS = ["sun", "moon", "water", "mountain"];
 
 const MAZE = {
   world: { w: 900, h: 1500 },

@@ -29,6 +29,7 @@ function boot() {
   const run = (code) => vm.runInContext(code, sandbox);
   run(read("shared/echo.js"));
   run(read("shared/engine-core.js"));
+  run(read("shared/sprites.js"));
   let vec = { x: 0, y: 0 };
   sandbox.__vec = () => vec;
   const keys = {};

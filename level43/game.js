@@ -490,14 +490,7 @@ function drawRing() {
 }
 
 function drawSign(x, y, sign, r, color) {
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  if (sign === "circle") ctx.arc(x, y, r, 0, Math.PI * 2);
-  else if (sign === "square") ctx.rect(x - r * 0.85, y - r * 0.85, r * 1.7, r * 1.7);
-  else if (sign === "triangle") { ctx.moveTo(x, y - r); ctx.lineTo(x + r, y + r * 0.8); ctx.lineTo(x - r, y + r * 0.8); ctx.closePath(); }
-  else { ctx.moveTo(x - r, y - r); ctx.lineTo(x + r, y + r); ctx.moveTo(x + r, y - r); ctx.lineTo(x - r, y + r); }
-  ctx.stroke();
+  Sprites.sign(ctx, sign, x, y, r * 2.8, color);
 }
 
 const statueImg = new Image();
@@ -602,7 +595,7 @@ function drawFeatures() {
     }
     ctx.restore();
     const mx = g.across ? g.x + 10 : g.x - half - 24, my = g.across ? g.y - half - 16 : g.y + 10;
-    if (g.id === "lock") drawSign(mx, my, "circle", 6, lit);
+    if (g.id === "lock") drawSign(mx, my, "sun", 6, lit);
     else drawMark(mx, my, MAZE.plates.find((pl) => pl.id === g.plate), lit);
   }
 

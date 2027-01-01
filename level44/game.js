@@ -321,8 +321,8 @@ function drawQuestion(x, y, stone, k, color) {
     ctx.moveTo(x - 3 * k, y + 6 * k); ctx.lineTo(x, y + 2 * k); ctx.lineTo(x + 3 * k, y + 6 * k); ctx.stroke();
     return;
   }
-  drawSign(x - 10 * k, y, stone.pair[0], 5 * k, color);
-  drawSign(x + 10 * k, y, stone.pair[1], 5 * k, color);
+  drawSign(x - 13 * k, y, stone.pair[0], 6 * k, color);
+  drawSign(x + 13 * k, y, stone.pair[1], 6 * k, color);
   ctx.lineWidth = 1.2;
   ctx.beginPath(); ctx.moveTo(x - 2 * k, y - 3 * k); ctx.lineTo(x + 2 * k, y); ctx.lineTo(x - 2 * k, y + 3 * k); ctx.stroke();
 }
@@ -378,7 +378,7 @@ function drawGates(front) {
     }
     const color = rise ? "#ffd9a0" : "#a89c82", mx = g.x - 62, my = g.y + 10;
     if (g.id === "court") drawBell(mx, my, 0.8, 0, color);
-    else if (g.id === "lock") drawSign(mx, my, "circle", 6, color);
+    else if (g.id === "lock") drawSign(mx, my, "sun", 6, color);
     else drawDiamonds(mx, my, g.n, color);
   }
 }
@@ -409,14 +409,7 @@ function drawStatue(s) {
 }
 
 function drawSign(x, y, sign, r, color) {
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  if (sign === "circle") ctx.arc(x, y, r, 0, Math.PI * 2);
-  else if (sign === "square") ctx.rect(x - r * 0.85, y - r * 0.85, r * 1.7, r * 1.7);
-  else if (sign === "triangle") { ctx.moveTo(x, y - r); ctx.lineTo(x + r, y + r * 0.8); ctx.lineTo(x - r, y + r * 0.8); ctx.closePath(); }
-  else { ctx.moveTo(x - r, y - r); ctx.lineTo(x + r, y + r); ctx.moveTo(x + r, y - r); ctx.lineTo(x - r, y + r); }
-  ctx.stroke();
+  Sprites.sign(ctx, sign, x, y, r * 2.8, color);
 }
 
 const statueImg = new Image();
@@ -548,8 +541,8 @@ function drawWitnesses() {
     s.stones.forEach((stone, i) => {
       const a = state.answers[s.id + stone.ask];
       if (a === undefined) return;
-      const color = `rgb(${ECHO_RGB})`, x = s.x + (i - 1) * 40, y = s.y - 84;
-      drawQuestion(x, y, stone, 1, color);
+      const color = `rgb(${ECHO_RGB})`, x = s.x + (i - 1) * 56, y = s.y - 84;
+      drawQuestion(x, y, stone, 1.2, color);
       ctx.strokeStyle = color;
       ctx.lineWidth = 3;
       ctx.beginPath();

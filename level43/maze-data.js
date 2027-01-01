@@ -20,7 +20,7 @@ function gapFloor(g) {
 }
 
 const DOOR_XS = [1950, 2090, 2230, 2370];
-const SIGNS = ["circle", "triangle", "square", "cross"];
+const SIGNS = ["sun", "moon", "water", "mountain"];
 
 const MAZE = {
   world: { w: 2500, h: 1600 },

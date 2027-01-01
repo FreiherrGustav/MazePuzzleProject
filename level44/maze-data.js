@@ -11,7 +11,7 @@ function gapFloor(g) {
   return { x: g.x - CORRIDOR_W / 2, y: g.y - GATE_OVERLAP, w: CORRIDOR_W, h: GATE_GAP + GATE_OVERLAP * 2 };
 }
 
-const SIGNS = ["circle", "triangle", "square", "cross"];
+const SIGNS = ["sun", "moon", "water", "mountain"];
 const ask = (x, y, a, b) => ({ x, y, r: 20, ask: a + b, pair: [a, b] });
 const test = (x, y) => ({ x, y, r: 20, ask: "test" });
 
@@ -77,9 +77,9 @@ const MAZE = {
   ],
   signs: SIGNS,
   statues: [
-    { id: "A", n: 1, x: 595, y: 690, stones: [test(540, 765), ask(595, 765, "circle", "triangle"), ask(650, 765, "square", "cross")] },
-    { id: "B", n: 2, x: 905, y: 690, stones: [test(850, 765), ask(905, 765, "circle", "square"), ask(960, 765, "triangle", "cross")] },
-    { id: "C", n: 3, x: 750, y: 840, stones: [test(695, 920), ask(750, 920, "circle", "cross"), ask(805, 920, "triangle", "square")] },
+    { id: "A", n: 1, x: 595, y: 690, stones: [test(540, 765), ask(595, 765, "sun", "moon"), ask(650, 765, "water", "mountain")] },
+    { id: "B", n: 2, x: 905, y: 690, stones: [test(850, 765), ask(905, 765, "sun", "water"), ask(960, 765, "moon", "mountain")] },
+    { id: "C", n: 3, x: 750, y: 840, stones: [test(695, 920), ask(750, 920, "sun", "mountain"), ask(805, 920, "moon", "water")] },
   ],
   lock: SIGNS.map((sign, i) => ({ sign, x: i % 2 ? 945 : 555, y: i < 2 ? 625 : 985, r: 24 })),
   exit: { x: 750, y: 495 },

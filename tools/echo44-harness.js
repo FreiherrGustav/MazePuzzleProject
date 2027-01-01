@@ -154,7 +154,7 @@ function work(g, dt, order) {
 const leave = (g, dt) => { route(g, dt, [750, 640], [750, 600], [750, 495]); return phase(g) === "won"; };
 const setRoll = (g, liars, order) => g.get(`(state.liars = { A: ${!!(liars & 1)}, B: ${!!(liars & 2)}, C: ${!!(liars & 4)} }, state.order = ${JSON.stringify(order)})`);
 const ORDERS = [];
-(function perm(a, rest) { if (!rest.length) ORDERS.push(a); else rest.forEach((s, i) => perm([...a, s], rest.filter((_, j) => j !== i))); })([], ["circle", "triangle", "square", "cross"]);
+(function perm(a, rest) { if (!rest.length) ORDERS.push(a); else rest.forEach((s, i) => perm([...a, s], rest.filter((_, j) => j !== i))); })([], ["sun", "moon", "water", "mountain"]);
 
 for (const [dt, liars] of [[1 / 144, [0, 5]], [1 / 60, [1, 2, 3, 4, 6, 7]], [1 / 30, [2, 7]], [0.05, [1, 4]]]) {
   console.log(`--- full solve at ${Math.round(1 / dt)} fps ---`);

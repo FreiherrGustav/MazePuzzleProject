@@ -228,20 +228,23 @@
   "41": {
    "title": "Trial XLI — The Four Paths",
    "modules": [
-      "echo"
+      "echo",
+      "sprites"
    ]
   },
   "42": {
    "title": "Trial XLII — The Doubtful Witnesses",
    "modules": [
-      "echo"
+      "echo",
+      "sprites"
    ]
   },
   "43": {
    "title": "Trial XLIII — The Deep Court",
    "modules": [
       "tiger-trap",
-      "echo"
+      "echo",
+      "sprites"
    ]
   },
   "44": {

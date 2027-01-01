@@ -29,6 +29,7 @@ function boot() {
   const run = (code) => vm.runInContext(code, sandbox);
   run(read("shared/echo.js"));
   run(read("shared/engine-core.js"));
+  run(read("shared/sprites.js"));
   let vec = { x: 0, y: 0 };
   sandbox.__vec = () => vec;
   const keys = {};
@@ -87,7 +88,7 @@ const STONE = [950, 950], PATH_TOP = [345, 1045], PATH_LOW = [345, 1235], PIV = 
 const LADDER = [260, 1405], UNDER = [650, 1485], WEST = [320, 1485];
 const ASK = { Atest: [430, 1530], Aleft: [360, 1530], Balternate: [515, 1530], Btest: [585, 1530] };
 const GALLERY = [1300, 850], HALL_DOORS = [1900, 850], DOORS = [1950, 2090, 2230, 2370];
-const LOCK = { circle: [2000, 90], triangle: [2320, 90], square: [2000, 180], cross: [2320, 180] };
+const LOCK = { sun: [2000, 90], moon: [2320, 90], water: [2000, 180], mountain: [2320, 180] };
 
 function nextLife(g, dt) { return until(g, "state.phase === 'playing'", dt, 8); }
 function anvil(g, dt) { g.press("e"); wait(g, 0.05, dt); const ok = phase(g) === "crushed"; nextLife(g, dt); return ok; }

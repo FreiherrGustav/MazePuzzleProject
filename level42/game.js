@@ -402,14 +402,7 @@ function drawFeatures() {
 }
 
 function drawSign(x, y, sign, r, color) {
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  if (sign === "circle") ctx.arc(x, y, r, 0, Math.PI * 2);
-  else if (sign === "square") ctx.rect(x - r * 0.85, y - r * 0.85, r * 1.7, r * 1.7);
-  else if (sign === "triangle") { ctx.moveTo(x, y - r); ctx.lineTo(x + r, y + r * 0.8); ctx.lineTo(x - r, y + r * 0.8); ctx.closePath(); }
-  else { ctx.moveTo(x - r, y - r); ctx.lineTo(x + r, y + r); ctx.moveTo(x + r, y - r); ctx.lineTo(x - r, y + r); }
-  ctx.stroke();
+  Sprites.sign(ctx, sign, x, y, r * 2.8, color);
 }
 
 function drawEcho(e) {

@@ -1,4 +1,4 @@
-// Sprites -- the anvil and the stone gate. Opt in with "sprites" in
+// Sprites -- the anvil, the stone gate and the four lock signs. Opt in with "sprites" in
 // tools/levels.json. Each draw returns false until its image has loaded, so a
 // level keeps its line-drawn version as a fallback.
 "use strict";
@@ -42,5 +42,29 @@ const Sprites = (() => {
     return true;
   }
 
-  return { anvil, gate };
+  // The dial's sun, moon, water and mountain: white line art, tinted to suit.
+  const SIGN_NAMES = ["sun", "moon", "water", "mountain"];
+  const signImgs = Object.fromEntries(SIGN_NAMES.map((n) => [n, load("sign-" + n)]));
+  const tinted = {};
+
+  // Centred on (x,y), `size` wide.
+  function sign(ctx, name, x, y, size, color) {
+    const img = signImgs[name];
+    if (!ready(img)) return false;
+    const key = name + color;
+    if (!tinted[key]) {
+      const c = document.createElement("canvas");
+      c.width = img.naturalWidth; c.height = img.naturalHeight;
+      const t = c.getContext("2d");
+      t.drawImage(img, 0, 0);
+      t.globalCompositeOperation = "source-in";
+      t.fillStyle = color;
+      t.fillRect(0, 0, c.width, c.height);
+      tinted[key] = c;
+    }
+    ctx.drawImage(tinted[key], x - size / 2, y - size / 2, size, size);
+    return true;
+  }
+
+  return { anvil, gate, sign };
 })();
