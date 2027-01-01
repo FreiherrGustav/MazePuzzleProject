@@ -21,7 +21,8 @@ const MAZE = {
     { x: 300, y: 650, w: 520, h: 400 },   // bone den
     { x: 1270, y: 815, w: 630, h: 70 },   // long gallery
     { x: 1870, y: 760, w: 230, h: 180 },
-    { x: 1065, y: 430, w: 70, h: 300 },   // way to the loft
+    { x: 1065, y: 600, w: 70, h: 130 },   // way to the loft, gated
+    { x: 1065, y: 430, w: 70, h: 150 },
     { x: 950, y: 250, w: 300, h: 220 },   // loft
     { x: 1065, y: 970, w: 70, h: 90 },    // the barred passage, gate by gate
     { x: 1065, y: 1080, w: 70, h: 70 },
@@ -30,24 +31,32 @@ const MAZE = {
   ],
   // The tiger cannot follow here.
   niche: { x: 205, y: 690, w: 125, h: 46 },
+  // Stepping on this unmarked stone opens the path below the den, for that life.
+  secret: { x: 950, y: 950, r: 24 },
+  path: [
+    { x: 310, y: 1020, w: 70, h: 200 },
+    { x: 310, y: 1190, w: 150, h: 90 },
+  ],
   undercroft: { x: 230, y: 1360, w: 520, h: 170 },
   plates: [
     { id: "I", x: 232, y: 713, r: 22, n: 1 },
     { id: "II", x: 2040, y: 850, r: 30, n: 2 },
     { id: "III", x: 320, y: 1440, r: 30, n: 3 },
+    { id: "IV", x: 420, y: 1235, r: 26, mark: "anvil" }, // end of the hidden path
   ],
   gates: [
+    { id: "g0", x: 1100, y: 580, plate: "IV" },  // bars the way to the anvil
     { id: "g1", x: 1100, y: 1060, plate: "I" },
     { id: "g2", x: 1100, y: 1150, plate: "II" },
     { id: "g3", x: 1100, y: 1240, plate: "III" },
   ],
   exit: { x: 1100, y: 1350 },
-  crack: { x: 1100, y: 330, r: 50 },    // the anvil hangs here
+  crack: { x: 1100, y: 330, r: 100, hole: 45 }, // the anvil hangs here
   landing: { x: 320, y: 1440, r: 60 },  // directly beneath the hole
   ladder: { x: 690, y: 1445, r: 28 },
   ladderTop: { x: 1100, y: 430 },
   tigerHome: { x: 390, y: 735 },
-  maxEchoes: 3,
+  maxEchoes: 5, // the way out takes four; one spare for a mistake
   objectiveR: 22,
   orbHaloColor: "rgba(90, 220, 140, 0.9)",
   // one torch colour per area, in place of a map

@@ -88,27 +88,43 @@ function nextLife(g, dt) { return until(g, "state.phase === 'playing'", dt, 6); 
 function anvil(g, dt) { g.press("e"); wait(g, 0.03, dt); const ok = phase(g) === "crushed"; nextLife(g, dt); return ok; }
 function eatenHere(g, dt) { const ok = until(g, "state.phase === 'eaten'", dt, 25); nextLife(g, dt); return ok; }
 
-// Three lives, then the walk out.
-function solve(g, dt) {
+// Four lives, then the walk out.
+const STONE = [950, 950], PATH_TOP = [345, 1045], PATH_LOW = [345, 1235], PIV = [420, 1235];
+const HOLD = 34; // the keeper stays on IV this long
+function solve(g, dt, hold = HOLD) {
   const steps = {};
   // 1: bait.
   route(g, dt, HUB, DEN_DOOR, [700, 960]);
   steps.bait = eatenHere(g, dt);
-  // 2: breaker. Smash the floor.
-  route(g, dt, LOFT_FOOT, LOFT);
-  walkTo(g, 1100, 330, dt);
+  // 2: keeper. Open the path, hold IV, then walk back out.
+  walkTo(g, ...STONE, dt);
+  steps.stone = g.get("state.pathOpen");
+  route(g, dt, HUB);
+  until(g, "state.tiger.mode === 'eating'", dt);
+  steps.path = route(g, dt, DEN_DOOR, PATH_TOP, PATH_LOW, PIV);
+  until(g, `echo.sys.lifeTime >= ${hold}`, dt, 60);
+  walkTo(g, ...PATH_LOW, dt); walkTo(g, ...PATH_TOP, dt); walkTo(g, 500, 900, dt);
+  steps.keeper = eatenHere(g, dt);
+  // 3: breaker.
+  route(g, dt, LOFT_FOOT, [1100, 640]);
+  steps.g0 = until(g, "state.open.g0", dt, 40);
+  route(g, dt, LOFT);
+  walkTo(g, 1100, 380, dt);
   steps.breaker = anvil(g, dt);
-  // 3: porter. I behind the meal, then II, then down the hole to III.
+  // 4: porter.
   until(g, "state.tiger.mode === 'eating'", dt);
   steps.niche = route(g, dt, DEN_DOOR, NICHE_MOUTH, PI);
   wait(g, 1.5, dt);
   steps.gallery = route(g, dt, NICHE_MOUTH, DEN_DOOR, HUB, GALLERY, PII);
   wait(g, 2.5, dt);
-  steps.hole = route(g, dt, GALLERY, HUB, LOFT_FOOT, LOFT) && until(g, "state.holeOpen", dt);
+  route(g, dt, GALLERY, HUB, LOFT_FOOT, [1100, 640]);
+  steps.porterG0 = until(g, "state.open.g0", dt, 40);
+  route(g, dt, LOFT);
+  steps.hole = until(g, "state.holeOpen", dt);
   walkTo(g, 1100, 330, dt);
   steps.fell = py(g) > 1300;
   steps.porter = anvil(g, dt);
-  // 4: follow.
+  // 5: follow.
   route(g, dt, G1);
   steps.g1 = until(g, "state.open.g1", dt, 60);
   route(g, dt, G2);
@@ -128,6 +144,15 @@ for (const dt of [1 / 144, 1 / 60, 1 / 30, 0.05]) {
   console.log(`  echoes used: ${g.get("echo.sys.echoes.length")}`);
 }
 
+console.log("--- how long the keeper has to stay ---");
+for (const hold of [18, 22, 26, 30, 45]) {
+  const steps = solve(boot(), 1 / 60, hold);
+  console.log(`  ${hold}s on IV: ${steps.won ? "wins" : "fails at " + Object.keys(steps).find((k) => !steps[k])}`);
+}
+
+// skip the gate for checks about the room itself
+function inLoft(g) { g.get("state.player.x = 1100, state.player.y = 440"); }
+
 console.log("--- what must not work ---");
 {
   const g = boot(), dt = 1 / 60;
@@ -146,21 +171,50 @@ console.log("--- what must not work ---");
 }
 {
   const g = boot(), dt = 1 / 60;
-  route(g, dt, LOFT_FOOT, LOFT); walkTo(g, 1100, 330, dt);
+  inLoft(g); walkTo(g, 1100, 330, dt);
   check("walking on the crack does not open it", !g.get("state.holeOpen") && py(g) < 400);
-  walkTo(g, 1100, 440, dt); g.press("e"); wait(g, 0.03, dt);
+  walkTo(g, 1100, 455, dt); g.press("e"); wait(g, 0.03, dt);
   check("E away from the anvil does nothing", phase(g) === "playing" && g.get("echo.sys.echoes.length") === 0);
 }
 {
   const g = boot(), dt = 1 / 60;
-  route(g, dt, LOFT_FOOT, LOFT); walkTo(g, 1100, 330, dt); anvil(g, dt);
+  // press E at the far side of the room: the larger patch still counts
+  inLoft(g); walkTo(g, 1030, 390, dt); wait(g, 0.5, dt); check("E works well away from the middle of the crack", anvil(g, dt));
   until(g, "state.holeOpen", dt);
-  route(g, dt, LOFT_FOOT, LOFT); walkTo(g, 1100, 330, dt);
+  check("and that opens the hole", g.get("state.holeOpen"));
+  inLoft(g); walkTo(g, 1135, 350, dt);
   check("the breaker opens the way down on the next life", py(g) > 1300, py(g));
   walkTo(g, 690, 1445, dt);
   check("the ladder climbs back up", py(g) < 500, py(g));
   g.press("q"); wait(g, dt, dt);
   check("Q forgets an echo", g.get("echo.sys.echoes.length") === 0);
+}
+
+{
+  const g = boot(), dt = 1 / 60;
+  route(g, dt, LOFT_FOOT, [1100, 440]);
+  check("the way to the anvil is barred without weight on IV", py(g) > 590 && !g.get("state.open.g0"), py(g));
+}
+{
+  const g = boot(), dt = 1 / 60;
+  route(g, dt, HUB, DEN_DOOR);
+  walkTo(g, ...PATH_TOP, dt); walkTo(g, ...PATH_LOW, dt);
+  check("the hidden path is shut until the stone is found", py(g) < 1060, py(g));
+}
+{
+  // can the path be reached with no bait? (the stone already trodden)
+  const g = boot(), dt = 1 / 60;
+  let reached = 0, tries = 0;
+  const vias = [[], [[700, 960]], [[700, 1030]], [[500, 1030]], [[800, 1040]], [[600, 950]], [[700, 670]], [[500, 850]], [[320, 900]]];
+  for (const y of [825, 850, 875]) for (const via of vias) for (const pause of [0, 0.4, 0.8]) for (const tx of [325, 345, 365]) {
+    g.get("echo.clear(); respawn()");
+    g.get("state.pathOpen = true");
+    tries++;
+    route(g, dt, [800, y]); wait(g, pause, dt);
+    route(g, dt, ...via, [tx, 1045], [tx, 1150]);
+    if (phase(g) === "playing" && py(g) > 1100) reached++;
+  }
+  check(`no lone dash reaches the hidden path (${tries} tried)`, reached === 0, `${reached} of ${tries}`);
 }
 
 console.log(failures === 0 ? "\nALL CHECKS PASSED" : `\n${failures} CHECK(S) FAILED`);

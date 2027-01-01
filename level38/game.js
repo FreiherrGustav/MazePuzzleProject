@@ -24,6 +24,7 @@ const state = {
   player: { x: MAZE.start.x, y: MAZE.start.y },
   tiger: null,
   holeOpen: false,  // smashed, this life
+  pathOpen: false,  // the hidden path, this life
   weight: {}, open: {}, pressed: {},
   timer: 0, refused: 0, accum: 0, now: 0,
   wantsAnvil: false, // E waits here for the next world step (some frames have none)
@@ -34,6 +35,7 @@ function respawn() {
   Object.assign(state.player, MAZE.start);
   state.phase = "playing";
   state.holeOpen = false;
+  state.pathOpen = false;
   state.weight = {}; state.open = {}; state.pressed = {};
   state.timer = 0; state.accum = 0; state.wantsAnvil = false;
   const h = MAZE.tigerHome;
@@ -52,9 +54,10 @@ function forgetNewest() {
 const input = Engine.initInput();
 const interact = Engine.initInteract(); // E = anvil, Q = forget the newest echo
 interact.setInteractUIVisible(true);
+const ANVIL_ICON = '<svg width="30" height="24" viewBox="-26 -28 44 30" fill="currentColor"><path d="M-24-26H16V-18L7-15 6-7 13-4V0H-13V-4L-6-7-7-15-13-18Z"/></svg>';
 if (document.querySelectorAll) {
   const btns = document.querySelectorAll(".interact-btn");
-  if (btns.length === 2) { btns[0].textContent = "\u21BA"; btns[1].textContent = "\u2715"; }
+  if (btns.length === 2) { btns[0].textContent = "\u21BA"; btns[1].innerHTML = ANVIL_ICON; }
 }
 
 function unlockAudio() { SFX.start(); Music.start(); Engine.initIdleVoice("../Sounds/"); }
@@ -75,7 +78,7 @@ function anvilReaches(p) { return near(p, MAZE.crack) || near(p, MAZE.landing); 
 function tigerFloorList() {
   return MAZE.floors.concat(MAZE.gates.filter((g) => state.open[g.id]).map(gapFloor));
 }
-function currentFloorList() { return tigerFloorList().concat(MAZE.niche, MAZE.undercroft); }
+function currentFloorList() { return tigerFloorList().concat(MAZE.niche, MAZE.undercroft, state.pathOpen ? MAZE.path : []); }
 
 function onGround(p) {
   const g = MAZE.ground;
@@ -84,8 +87,9 @@ function onGround(p) {
 
 // Echoes still walking: not at their end, and not eaten.
 function liveEchoes() { return echo.states().filter((e) => !e.settled && !e.echo.eaten); }
-// Echoes that ended under the anvil leave it behind.
-function anvils() { return echo.states().filter((e) => e.settled && e.echo.kind === "anvil"); }
+// Echoes that ended under the anvil leave it behind -- unless it went through
+// the cracked floor.
+function anvils() { return echo.states().filter((e) => e.settled && e.echo.kind === "anvil" && !near(e, MAZE.crack)); }
 
 // ============================================================================
 // Tiger
@@ -174,6 +178,11 @@ function finishEchoes() {
 
 function updateGates(dt) {
   const bodies = liveEchoes().concat(anvils());
+  if (!state.pathOpen && (near(state.player, MAZE.secret) || bodies.some((b) => near(b, MAZE.secret)))) {
+    state.pathOpen = true;
+    SFX.plateDown();
+    SFX.gateMove(true);
+  }
   for (const pl of MAZE.plates) {
     const pressed = near(state.player, pl) || bodies.some((b) => near(b, pl));
     if (pressed !== !!state.pressed[pl.id]) { if (pressed) SFX.plateDown(); else SFX.plateUp(); }
@@ -190,7 +199,7 @@ function updateGates(dt) {
 
 function useStairs() {
   const p = state.player;
-  if (state.holeOpen && Math.hypot(p.x - MAZE.crack.x, p.y - MAZE.crack.y) < 26) {
+  if (state.holeOpen && Math.hypot(p.x - MAZE.crack.x, p.y - MAZE.crack.y) < MAZE.crack.hole) {
     Object.assign(p, { x: MAZE.landing.x, y: MAZE.landing.y });
     SFX.fall();
   } else if (near(p, MAZE.ladder)) {
@@ -280,6 +289,12 @@ function drawPips(x, y, n, color) {
   for (let i = 0; i < n; i++) ctx.fillRect(x + (i - (n - 1) / 2) * 7 - 1.5, y - 6, 3, 12);
 }
 
+// Plates and gates are paired by count, or by the anvil mark.
+function drawMark(x, y, plate, color) {
+  if (plate.mark === "anvil") drawAnvil(x, y + 6, 0.4, color);
+  else drawPips(x, y, plate.n, color);
+}
+
 function drawAnvil(x, y, scale, color) {
   ctx.save();
   ctx.translate(x, y);
@@ -304,7 +319,7 @@ function drawFeatures() {
   });
   // the crack, and what is left of it
   const c = MAZE.crack;
-  if (state.holeOpen) disc(c.x, c.y, 26, "#000");
+  if (state.holeOpen) disc(c.x, c.y, c.hole, "#000");
   else {
     ctx.strokeStyle = "rgba(0,0,0,0.75)";
     ctx.lineWidth = 2;
@@ -329,11 +344,15 @@ function drawFeatures() {
   for (const side of [-12, 12]) { ctx.beginPath(); ctx.moveTo(l.x + side, l.y - 40); ctx.lineTo(l.x + side, l.y + 24); ctx.stroke(); }
   for (let y = l.y - 30; y <= l.y + 20; y += 12) { ctx.beginPath(); ctx.moveTo(l.x - 12, y); ctx.lineTo(l.x + 12, y); ctx.stroke(); }
 
+  // the unmarked stone: barely there until it is found
+  const u = MAZE.secret;
+  disc(u.x, u.y, u.r, state.pathOpen ? "#1f2233" : "#272b42");
+
   for (const pl of MAZE.plates) {
     ctx.strokeStyle = state.pressed[pl.id] ? "rgba(255,190,110,0.8)" : "#4a4e63";
     disc(pl.x, pl.y, pl.r, "#23263a");
     ctx.beginPath(); ctx.arc(pl.x, pl.y, pl.r, 0, Math.PI * 2); ctx.stroke();
-    drawPips(pl.x, pl.y, pl.n, "#a89c82");
+    drawMark(pl.x, pl.y, pl, "#a89c82");
   }
   for (const g of MAZE.gates) {
     const rise = state.open[g.id] ? 1 : (state.weight[g.id] || 0) / GATE_RISE;
@@ -342,7 +361,7 @@ function drawFeatures() {
     ctx.fillRect(x0 - 6, g.y, 6, GATE_GAP);
     ctx.fillRect(x0 + CORRIDOR_W, g.y, 6, GATE_GAP);
     if (h > 0.5) { ctx.fillStyle = "#6a6256"; for (let bx = x0 + 6; bx <= x0 + CORRIDOR_W - 6; bx += 12) ctx.fillRect(bx - 1.5, g.y, 3, h); }
-    drawPips(x0 - 24, g.y + 10, MAZE.plates.find((pl) => pl.id === g.plate).n, state.open[g.id] ? "#ffd9a0" : "#a89c82");
+    drawMark(x0 - 24, g.y + 10, MAZE.plates.find((pl) => pl.id === g.plate), state.open[g.id] ? "#ffd9a0" : "#a89c82");
   }
   ctx.restore();
 }
@@ -391,9 +410,27 @@ function drawAnvilFall() {
   drawAnvil(p.x, p.y + 18 - 170 * f * f, 1.1);
 }
 
+// A faint glow from torches just past the light, in their area's own colour.
+function drawTorchBleed() {
+  const edge = FOG_RADIUS * 1.15, range = 90;
+  for (const group of MAZE.torches) {
+    const { r, g, b } = group.c;
+    for (const [x, y] of group.at) {
+      const d = Math.hypot(x - state.player.x, y - state.player.y);
+      if (d <= edge || d > edge + range) continue;
+      const a = 0.35 * Math.pow(1 - (d - edge) / range, 2);
+      const grad = ctx.createRadialGradient(x, y, 0, x, y, 30);
+      grad.addColorStop(0, `rgba(${r},${g},${b},${a})`);
+      grad.addColorStop(1, `rgba(${r},${g},${b},0)`);
+      disc(x, y, 30, grad);
+    }
+  }
+}
+
 function drawThroughFog(cam) {
   ctx.save();
   ctx.translate(-cam.x, -cam.y);
+  drawTorchBleed();
   for (const e of liveEchoes()) disc(e.x, e.y, 5, `rgba(${ECHO_RGB},0.35)`);
   const t = state.tiger;
   if (isSleeping(t)) {
@@ -436,7 +473,6 @@ function drawHud() {
 
 function render() {
   const cam = camera();
-  const torches = MAZE.torches.flatMap((g) => g.at.map(([x, y]) => ({ x: x - cam.x, y: y - cam.y })));
   Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, { x: state.player.x - cam.x, y: state.player.y - cam.y }, FOG_RADIUS, () => {
     ctx.save();
     ctx.translate(-cam.x, -cam.y);
@@ -450,7 +486,7 @@ function render() {
     drawAnvilFall();
     drawTiger();
     ctx.restore();
-  }, { torches });
+  });
   drawThroughFog(cam);
   drawHud();
 }
