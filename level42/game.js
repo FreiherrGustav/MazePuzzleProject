@@ -245,7 +245,7 @@ function drawTestMark(x, y, k, color) {
 function drawPairMark(x, y, pair, color, gap) {
   ctx.fillStyle = ctx.strokeStyle = color;
   ctx.lineWidth = 1;
-  if (pair === "test") { drawTestMark(x, y, gap / 7, color); return; }
+  if (pair === "test") { drawTestMark(x, y - gap / 2, gap / 8, color); return; }
   for (let i = 0; i < 4; i++) {
     ctx.beginPath(); ctx.arc(x + (i - 1.5) * gap, y, gap * 0.32, 0, Math.PI * 2);
     if (MAZE.pairs[pair].includes(i)) ctx.fill(); else ctx.stroke();
