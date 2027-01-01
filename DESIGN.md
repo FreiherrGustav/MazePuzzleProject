@@ -2937,6 +2937,11 @@ until the next life. Its sounds and animations match levels 34 to 37. **Q** drop
 echo here. `echo.js` jumps instead of interpolating across a fall or climb. `node tools/echo38-harness.js .`
 tests it (spoils the puzzle).
 
+**Level 39, the Two Witnesses** (rough prototype), reworks level 33's riddle around one echo. A statue asked
+while someone stands before the other answers what the other would say, which is always false. Four doors,
+opened only by two such answers about different pairs; the door and the liar re-roll every life.
+`node tools/echo39-harness.js .` tests it (spoils the puzzle).
+
 ## Not yet done (known follow-ups, unprompted)
 
 - `style.css` and the hazard SFX set (`buttonClick`/`zapBuzz`/`deathZap`/
