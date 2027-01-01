@@ -8,9 +8,9 @@ const Sprites = (() => {
   const anvilImg = load("anvil"), postImg = load("gate-post"), barsImg = load("gate-bars");
   const ready = (img) => img.complete && img.naturalWidth > 0;
 
-  // The slim gate, cut from the gatehouse art: 35x18 of iron between two 6x22
+  // The slim gate, cut from the gatehouse art: 35x23 of open, spiked iron between two 6x22
   // posts, drawn at twice size to span a 70px corridor.
-  const S = 2, BARS = { w: 35, h: 18 }, POST = { w: 6, h: 22 };
+  const S = 2, BARS = { w: 35, h: 23 }, POST = { w: 6, h: 22 };
   const PEEK = 3; // rows of spikes still showing when the gate is up
 
   // `x` is the middle of the anvil, `y` its foot.

@@ -602,7 +602,8 @@ function render() {
   Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, { x: state.player.x - cam.x, y: state.player.y - cam.y }, FOG_RADIUS, () => {
     ctx.save();
     ctx.translate(-cam.x, -cam.y);
-    Engine.drawFloors(ctx, currentFloorList(), { litColor: FLOOR_LIT });
+    // the floor runs on under a shut gate, so it shows between the bars
+    Engine.drawFloors(ctx, currentFloorList().concat(MAZE.gates.map(gapFloor)), { litColor: FLOOR_LIT });
     for (const g of MAZE.torches) Engine.drawTorches(ctx, g.at.map(([x, y]) => ({ x, y })), { color: g.c });
     drawFeatures();
     drawGates(false);
