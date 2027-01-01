@@ -386,7 +386,7 @@ function drawGates(front) {
     const rise = state.open[g.id] ? 1 : (state.weight[g.id] || 0) / GATE_RISE;
     const drawn = Sprites.gate(ctx, g.x, base, rise);
     if (!drawn) drawBars(g, rise);
-    drawMark(g.x - (drawn ? 80 : CORRIDOR_W / 2 + 24), g.y + 10, MAZE.plates.find((pl) => pl.id === g.plate), state.open[g.id] ? "#ffd9a0" : "#a89c82");
+    drawMark(g.x - (drawn ? 62 : CORRIDOR_W / 2 + 24), g.y + 10, MAZE.plates.find((pl) => pl.id === g.plate), state.open[g.id] ? "#ffd9a0" : "#a89c82");
   }
 }
 

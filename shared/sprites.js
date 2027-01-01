@@ -5,11 +5,13 @@
 
 const Sprites = (() => {
   const load = (name) => { const img = new Image(); img.src = "../art/" + name + ".png"; return img; };
-  const anvilImg = load("anvil"), frameImg = load("gate-frame"), barsImg = load("gate-bars");
+  const anvilImg = load("anvil"), postImg = load("gate-post"), barsImg = load("gate-bars");
   const ready = (img) => img.complete && img.naturalWidth > 0;
 
-  // The gate art is 65x50. Its opening spans x 19..46, y 19..46.
-  const S = 2, OPEN = { x: 19, y: 19, w: 27, h: 27 };
+  // The slim gate, cut from the gatehouse art: 35x18 of iron between two 6x22
+  // posts, drawn at twice size to span a 70px corridor.
+  const S = 2, BARS = { w: 35, h: 18 }, POST = { w: 6, h: 22 };
+  const PEEK = 3; // rows of spikes still showing when the gate is up
 
   // `x` is the middle of the anvil, `y` its foot.
   function anvil(ctx, x, y, scale) {
@@ -25,17 +27,17 @@ const Sprites = (() => {
   // `x` is the middle of the gateway, `y` the ground the iron rests on, and
   // `rise` runs from 0 (down) to 1 (raised).
   function gate(ctx, x, y, rise) {
-    if (!ready(frameImg) || !ready(barsImg)) return false;
-    const left = x - (OPEN.x + OPEN.w / 2) * S, top = y - (OPEN.y + OPEN.h) * S;
+    if (!ready(postImg) || !ready(barsImg)) return false;
+    const w = BARS.w * S, h = BARS.h * S, left = x - w / 2, top = y - h;
     ctx.save();
     ctx.imageSmoothingEnabled = false;
     ctx.save();
     ctx.beginPath();
-    ctx.rect(left + OPEN.x * S, top + OPEN.y * S, OPEN.w * S, OPEN.h * S);
+    ctx.rect(left, top, w, h);
     ctx.clip();
-    ctx.drawImage(barsImg, left, top - rise * OPEN.h * S, 65 * S, 50 * S);
+    ctx.drawImage(barsImg, left, top - rise * (BARS.h - PEEK) * S, w, h);
     ctx.restore();
-    ctx.drawImage(frameImg, left, top, 65 * S, 50 * S); // covers the arch's corners
+    for (const px of [left - POST.w * S, left + w]) ctx.drawImage(postImg, px, y - POST.h * S + 2, POST.w * S, POST.h * S);
     ctx.restore();
     return true;
   }
