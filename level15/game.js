@@ -14,7 +14,7 @@ const TORCH_COLOR = { r: 255, g: 140, b: 60 };
 
 const ELECTRIFY_DURATION = 0.45;
 const DEATH_DURATION = 0.6;
-const SQUISH_DURATION = 0.6;
+const SQUISH_DURATION = Squish.DURATION; // see shared/squish.js
 // Time from pressing a collapse-triggering button (correct OR falseCollapse)
 // to being crushed if you haven't reached the escape orb -- same duration
 // levels 12/13/15 use.
@@ -168,7 +168,7 @@ function triggerDeath() {
 function triggerSquish() {
   state.phase = "squishing";
   state.squishTimer = 0;
-  SFX.squishThud();
+  Squish.start();
   Music.setIntense(true);
 }
 
@@ -397,6 +397,7 @@ function drawEatenSequence() {
 }
 
 function drawPlayer() {
+  if (state.phase === "squishing") { Squish.draw(ctx, state.player.x, state.player.y, state.squishTimer); return; }
   if (state.phase === "eaten") return;
   let sx = 1, sy = 1, alpha = 1, rot = 0, jitterX = 0, jitterY = 0;
   let fillColor = "#eee", ringColor = "rgba(220,220,230,0.9)";
@@ -410,10 +411,6 @@ function drawPlayer() {
     sx = sy = 1 - p * 0.9;
     rot = p * Math.PI * 6;
     alpha = 1 - p * 0.7;
-  } else if (state.phase === "squishing") {
-    const p = Math.min(1, state.squishTimer / SQUISH_DURATION);
-    sx = 1 + p * 0.9;
-    sy = 1 - p * 0.85;
   }
   ctx.save();
   ctx.globalAlpha = alpha;

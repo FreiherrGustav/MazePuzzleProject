@@ -68,6 +68,8 @@ function resetAfterDeath() {
 // Input / audio — via shared Engine.
 // ============================================================================
 
+if (Music.holdFastTrack) Music.holdFastTrack(); // fast music: plays out, then rests (shared/music.js)
+
 const input = Engine.initInput();
 
 function unlockAudio() { SFX.start(); Music.start(); Engine.initIdleVoice("../Sounds/"); }
@@ -221,29 +223,6 @@ function drawTorches() {
   Engine.drawTorches(ctx, MAZE.torches.concat(MAZE.doorTorches), { color: TORCH_COLOR });
 }
 
-// Conduits: a dashed line from each plate to the door, lit while that plate
-// is held (warm when the player holds it, cool blue when an echo does).
-function drawConduits() {
-  const r = room();
-  const mouthX = MAZE.doorX, mouthY = r.floors.room.y + 6;
-  ctx.save();
-  ctx.lineWidth = 3;
-  ctx.setLineDash([4, 7]);
-  for (const pl of r.plates) {
-    const s = state.pressed[pl.id] || { player: false, echo: false };
-    const lit = s.player || s.echo;
-    ctx.strokeStyle = lit ? `rgba(${s.echo ? ECHO_RGB : HELD_BY_PLAYER},0.75)` : "rgba(120,110,90,0.3)";
-    ctx.beginPath();
-    ctx.moveTo(pl.x, pl.y);
-    ctx.lineTo(pl.x, mouthY + 28);
-    ctx.lineTo(mouthX, mouthY + 28);
-    ctx.lineTo(mouthX, mouthY);
-    ctx.stroke();
-  }
-  ctx.setLineDash([]);
-  ctx.restore();
-}
-
 function drawPlates() {
   const r = room();
   for (const pl of r.plates) {
@@ -281,14 +260,6 @@ function drawDoor() {
   const x0 = MAZE.doorX - 35, w = 70;
   const y = r.floors.room.y - 2;
   ctx.save();
-  if (state.doorOpen) {
-    // light spilling out of the opened branch
-    const g = ctx.createLinearGradient(0, y, 0, y - 90);
-    g.addColorStop(0, "rgba(160,190,255,0.22)");
-    g.addColorStop(1, "rgba(160,190,255,0)");
-    ctx.fillStyle = g;
-    ctx.fillRect(x0, y - 90, w, 90);
-  }
   ctx.fillStyle = FLOOR_LIT;
   if (!state.doorOpen) ctx.fillRect(x0, y - 2, w, 20);
   if (!Sprites.gate(ctx, MAZE.doorX, y + 18, state.doorOpen ? 1 : 0) && !state.doorOpen) {
@@ -327,7 +298,8 @@ function drawEcho(e) {
 }
 
 function drawExitOrb() {
-  if (!state.doorOpen) return;
+  // only the last room's way out is marked; an earlier orb reads as a false finish
+  if (!state.doorOpen || state.roomId !== MAZE.roomOrder[MAZE.roomOrder.length - 1]) return;
   Engine.drawOrb(ctx, { x: MAZE.doorX, y: MAZE.exitY }, MAZE.objectiveR, { color: MAZE.orbHaloColor, glow: true });
 }
 
@@ -370,7 +342,6 @@ function render() {
   Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, state.player, FOG_RADIUS, () => {
     drawFloors();
     drawTorches();
-    drawConduits();
     drawPlates();
     drawDoor();
     drawExitOrb();

@@ -35,7 +35,7 @@ const MESSAGE_TEXT = MESSAGE_BY_MODE[RETURN_MODE] || "Remain calm...";
 const MESSAGE_FADE_IN = 1, MESSAGE_HOLD = 2.2, MESSAGE_FADE_OUT = 1;
 const MESSAGE_TOTAL = MESSAGE_FADE_IN + MESSAGE_HOLD + MESSAGE_FADE_OUT;
 
-const NEXT_HREF_BY_MODE = { "2": "level13/index.html", "3": "level19/index.html", "4": "level26/index.html" };
+const NEXT_HREF_BY_MODE = { "2": "level13/index.html", "3": "level19/index.html", "4": "level26/index.html", "5": "level33/index.html" };
 
 // ----------------------------------------------------------------------
 // Chapter-2 return puzzle ("Listen closely...") tuning.
@@ -651,6 +651,7 @@ function update(dt) {
   if (RETURN_MODE === "2") updateRoomCh2(dt);
   else if (RETURN_MODE === "3") updateRoomCh3(dt);
   else if (RETURN_MODE === "4") updateRoomCh4(dt);
+  else if (RETURN_MODE === "5") Waltz.update(dt); // see waltz.js
   else updateRoom(dt);
 }
 
@@ -660,6 +661,7 @@ function render() {
   if (RETURN_MODE === "2") drawRoomCh2();
   else if (RETURN_MODE === "3") drawRoomCh3();
   else if (RETURN_MODE === "4") drawRoomCh4();
+  else if (RETURN_MODE === "5") Waltz.draw();
   else drawRoom();
 }
 

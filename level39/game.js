@@ -62,6 +62,8 @@ function respawn() {
 
 function forgetEchoes() { echo.clear(); respawn(); SFX.forget(); }
 
+if (Music.holdFastTrack) Music.holdFastTrack(); // fast music: plays out, then rests (shared/music.js)
+
 const input = Engine.initInput();
 const interact = Engine.initInteract(); // E = anvil, Q = forget the echoes
 interact.setInteractUIVisible(true);
@@ -477,7 +479,7 @@ function drawFalling() {
 function drawPlayer() {
   const p = state.player;
   if (state.phase === "falling") { drawFalling(); return; }
-  const crushed = state.phase === "crushed";
+  const crushed = state.phase === "ending";
   const left = IMPACT_AT - state.timer;
   if (!crushed || left > 0) {
     ctx.save();
