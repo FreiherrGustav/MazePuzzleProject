@@ -513,6 +513,7 @@ const Music = (() => {
       return;
     }
     stopped = false;
+    if (mode === "intense") activeDeckId = otherDeck(activeDeckId); // back to the score, not the fast track
     const cur = decks[activeDeckId] && decks[activeDeckId].audio;
     const ratio = cur && cur.duration ? cur.currentTime / cur.duration : NaN;
     const resumeSame = !!cur && !isNaN(ratio) && ratio < RESUME_ELIGIBLE_RATIO;
@@ -543,6 +544,8 @@ const Music = (() => {
     pageFresh = true;
     deathCount = 0;
     pendingIntenseOnMove = false;
+    holdFast = false;
+    fastRestsUntil = 0;
   }
 
   function enableShell() { shellMode = true; }
@@ -702,8 +705,18 @@ const Music = (() => {
   // cuts it short before its conclusion either.
   function handleIntenseEnded() {
     if (mode !== "intense") return; // already reverted for some other reason (a death's own respawn, etc.) -- nothing to do
-    setIntense(false);
+    setIntense(false, true);
   }
+
+  // The rule for levels built on dying on purpose (they call this once, from
+  // their game.js): the fast track, once it starts, plays through to its own
+  // end -- a death neither cuts it off nor starts it over -- and then stays
+  // away for FAST_REST_MS, so the level isn't nothing but fast music.
+  const FAST_REST_MS = 180000;
+  let holdFast = false;
+  let fastRestsUntil = 0;
+
+  function holdFastTrack() { holdFast = true; }
 
   // Swaps to/from the "fast" secondary track -- a level's own call, for
   // whatever in-level moment (a chase, a countdown) it decides warrants a
@@ -718,10 +731,11 @@ const Music = (() => {
   // it exactly where it left off rather than restarting the rotation.
   // Calling either state redundantly (already active/already inactive) is
   // a harmless no-op.
-  function setIntense(active) {
+  function setIntense(active, trackEnded) {
     if (!started || stopped) return;
     if (active) {
       if (mode === "intense") return;
+      if (holdFast && performance.now() < fastRestsUntil) return;
       mode = "intense";
       const targetDeck = otherDeck(activeDeckId);
       const track = INTENSE_TRACKS[Math.floor(Math.random() * INTENSE_TRACKS.length)];
@@ -730,6 +744,10 @@ const Music = (() => {
       crossfadeTo(targetDeck, INTENSE_CROSSFADE_DUR);
     } else {
       if (mode !== "intense") return;
+      if (holdFast) {
+        if (!trackEnded) return;
+        fastRestsUntil = performance.now() + FAST_REST_MS;
+      }
       mode = "ambient";
       const ambientDeckId = otherDeck(activeDeckId); // still holds its paused position -- never reloaded
       decks[ambientDeckId].audio.play().catch(() => {});
@@ -808,7 +826,7 @@ const Music = (() => {
     // harness, say); nothing to recover, nothing to attach to
   }
 
-  return { start, fadeOutAndStop, duckForCue, setIntense, noteDeath, notePlayerMoved, beginPage, enableShell, ensurePlaying, state };
+  return { start, fadeOutAndStop, duckForCue, setIntense, holdFastTrack, noteDeath, notePlayerMoved, beginPage, enableShell, ensurePlaying, state };
 })();
 
 /* ============================================================================

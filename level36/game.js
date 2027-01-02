@@ -61,6 +61,8 @@ function forgetEchoes() {
   SFX.forget();
 }
 
+if (Music.holdFastTrack) Music.holdFastTrack(); // fast music: plays out, then rests (shared/music.js)
+
 const input = Engine.initInput();
 const interact = Engine.initInteract(); // only Q is used here
 interact.setInteractUIVisible(true);

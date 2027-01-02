@@ -93,6 +93,8 @@ function forgetEchoes() {
 // Input / audio — via shared Engine.
 // ============================================================================
 
+if (Music.holdFastTrack) Music.holdFastTrack(); // fast music: plays out, then rests (shared/music.js)
+
 const input = Engine.initInput();
 const interact = Engine.initInteract(); // E = end this life, Q = forget all echoes
 interact.setInteractUIVisible(true);

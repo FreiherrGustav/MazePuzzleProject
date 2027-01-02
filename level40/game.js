@@ -62,6 +62,8 @@ function forgetNewest() {
   SFX.forget();
 }
 
+if (Music.holdFastTrack) Music.holdFastTrack(); // fast music: plays out, then rests (shared/music.js)
+
 const input = Engine.initInput();
 const interact = Engine.initInteract(); // E = anvil, Q = forget the newest echo
 interact.setInteractUIVisible(true);
