@@ -1,5 +1,6 @@
 # Changelog — Echo trials
 
+- No chapter break after level 1 any more: the first chapter runs from 1 to 7.
 - Trials XXXIII–XL added to the game: the echo levels, listed on the hub and chained with "Next Trial".
 - Retired the hidden "Ask the Other Statue" level and three echo prototypes (notes kept in DESIGN.md).
 - The verdict ending moved to Trial XL; two of its lines were reworded, and level 32 lost its duplicate closing line.

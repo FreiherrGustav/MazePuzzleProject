@@ -27,7 +27,7 @@ const Stats = (() => {
   const STORAGE_KEY = "sf_stats_v2";
   const LEGACY_KEY = "sf_stats_v1";
   const TOTAL_LEVELS = 40;   // matches engine-core.js's own LAST_LEVEL -- duplicated independently, same convention music.js uses
-  const CHAPTER_ENDS = [1, 7, 12, 18, 25, 28, 32, 40];
+  const CHAPTER_ENDS = [7, 12, 18, 25, 28, 32, 40];
 
   // A "pace" is accumulated player travel, not frames: PACE_PX of actual
   // movement. Every level runs MAX_SPEED = 230 px/s, so 80 px is ~2.9
