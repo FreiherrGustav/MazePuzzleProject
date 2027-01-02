@@ -1,5 +1,6 @@
 # Changelog — Echo trials
 
+- A fifth Waiting Room, "the Waltz" (`index.html?return=5`, `waltz.js`). Not yet linked into the chapters.
 - The red alarm death (levels 13-15, 17, 26) has a new animation: `shared/squish.js`.
 - No chapter break after level 1 any more: the first chapter runs from 1 to 7.
 - Winning level 1 now shows its old closing line on its own, as an introduction to the ledger.
