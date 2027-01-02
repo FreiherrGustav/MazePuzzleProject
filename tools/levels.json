@@ -234,6 +234,14 @@
     "echo",
     "sprites"
    ]
+  },
+  "41": {
+   "title": "Trial — The Summons",
+   "modules": [
+    "echo",
+    "sprites",
+    "minotaur"
+   ]
   }
  },
  "canvasHeightVmin": {
