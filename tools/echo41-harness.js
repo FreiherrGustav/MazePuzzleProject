@@ -167,6 +167,14 @@ console.log("--- the first room ---");
     anvil(g, dt);
     until(g, `state.passage[${n}]`, dt, 20);
     route(g, dt, HOME, mouthOf(p), [p.end, p.passage.y + 35]);
+    if (trap === "alarm") {
+      const from = px(g);
+      check("alarm: the player keeps running", phase(g) === "playing" && g.get("state.alarm") !== null, phase(g));
+      g.press("e");
+      route(g, dt, mouthOf(p), HOME);
+      check("alarm: back to the room, and no anvil to hide behind", Math.abs(px(g) - from) > 100 && g.get("echo.sys.echoes.length") === 1, [from, px(g)]);
+      until(g, "state.phase === 'squishing'", dt, 6);
+    }
     check(`${trap}: its passage kills`, phase(g) !== "playing", phase(g));
     until(g, "state.phase === 'playing'", dt, 10);
     check(`${trap}: and everything starts afresh`, g.get("echo.sys.echoes.length") === 0 && Math.abs(py(g) - 1200) < 1 && !g.get(`state.passage[${n}]`));

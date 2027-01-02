@@ -18,7 +18,7 @@ const FLOOR_LIT = "#2c3049";
 const ECHO_RGB = "150,190,255";
 const STEP = 1 / 60; // fixed steps, so replays meet the same world
 const END_TIME = 1.4, IMPACT_AT = 0.75, DROP_TIME = 0.25;
-const ALARM_TIME = 1.2, FALL_TIME = 2.2, EATEN_TIME = 1.6, TIGER_SPEED = 430;
+const ALARM_TIME = 4.0, FALL_TIME = 2.2, EATEN_TIME = 1.6, TIGER_SPEED = 430;
 
 const echo = Echo.create({ maxEchoes: MAZE.maxEchoes });
 
@@ -29,9 +29,10 @@ Tiger.preload();
 
 const state = {
   // playing -> crushed (anvil) -> playing ; playing -> won
-  // playing -> pounced -> eaten | falling | alarmed -> squishing -> playing, all afresh
+  // playing -> pounced -> eaten | falling | squishing -> playing, all afresh
   phase: "playing",
-  correct: 1, trapOf: {}, lit: [], passage: {}, wayUp: false, tiger: null, depth: 0,
+  correct: 1, trapOf: {}, lit: [], passage: {}, wayUp: false, tiger: null,
+  alarm: null, // seconds since the alarm began; the player keeps running
   player: { x: MAZE.start.x, y: MAZE.start.y },
   open: {}, inBell: {}, struck: {},
   route: "home", s: 0, target: "home", stride: 0,
@@ -80,7 +81,7 @@ function respawn() {
   Object.assign(state.player, MAZE.start);
   state.phase = "playing";
   state.open = {}; state.inBell = {}; state.struck = {};
-  state.passage = {}; state.wayUp = false; state.tiger = null;
+  state.passage = {}; state.wayUp = false; state.tiger = null; state.alarm = null;
   state.route = state.target = "home";
   state.s = length(MAZE.routes.home);
   state.stride = 0;
@@ -159,6 +160,7 @@ function die(phase) {
 // Three of the passages have something in them.
 function checkTraps() {
   const pl = state.player;
+  if (state.alarm !== null) return; // already running
   for (const p of MAZE.plates) {
     const trap = state.trapOf[p.n];
     if (!trap || !state.passage[p.n] || !within(p.passage, pl) || depthIn(p, pl) < MAZE.trapDepth) continue;
@@ -172,13 +174,21 @@ function checkTraps() {
       die("falling");
       SFX.portal();
     } else {
-      state.phase = "alarmed";
-      state.timer = 0;
-      state.depth = 0;
+      state.alarm = 0;
       SFX.alarm();
+      setTimeout(Engine.playUhOh, 1000);
       Music.setIntense(true);
     }
   }
+}
+
+// Nothing outruns it: the walls arrive wherever the runner has got to.
+function updateAlarm(dt) {
+  if (state.alarm === null) return;
+  const was = state.alarm;
+  state.alarm += dt;
+  if (Math.floor(state.alarm / 1.2) > Math.floor(was / 1.2)) SFX.alarm();
+  if (state.alarm >= ALARM_TIME) { die("squishing"); Squish.start(); }
 }
 
 // Everything between springing a trap and waking again.
@@ -190,10 +200,6 @@ function updateDeath(dt) {
     t.x += Math.sign(dx) * Math.min(d, TIGER_SPEED * dt);
     t.runPhase += dt * 16;
     if (d < 20) { if (typeof Stats !== "undefined") Stats.recordTigerCatch(); die("eaten"); SFX.chomp(); }
-    return;
-  }
-  if (state.phase === "alarmed") {
-    if (state.timer >= ALARM_TIME) { die("squishing"); Squish.start(); }
     return;
   }
   const over = state.phase === "eaten" ? EATEN_TIME : state.phase === "falling" ? FALL_TIME : Squish.DURATION;
@@ -323,8 +329,10 @@ function worldStep(dt) {
     state.met = true;
     Minotaur.playHello();
   }
-  if (wantsAnvil && echo.sys.lifeTime > 0.5) { dropAnvil(); return; }
+  // no anvil gets anyone out of an alarm
+  if (wantsAnvil && state.alarm === null && echo.sys.lifeTime > 0.5) { dropAnvil(); return; }
   checkTraps();
+  updateAlarm(dt);
   if (state.phase === "playing") checkExit();
 }
 
@@ -333,7 +341,7 @@ function update(dt) {
   const forget = interact.takeBackward();
   if (interact.takeForward()) state.wantsAnvil = true;
   if (state.phase === "won") return;
-  if (forget && state.phase === "playing") { forgetNewest(); return; }
+  if (forget && state.phase === "playing" && state.alarm === null) { forgetNewest(); return; }
   state.accum += dt;
   while (state.accum >= STEP - 1e-9 && state.phase !== "won") {
     state.accum -= STEP;
@@ -557,9 +565,10 @@ function drawFalling() {
 
 // The red pulse of the alarm, quickening.
 function drawAlarm() {
-  if (state.phase !== "alarmed" && state.phase !== "squishing") return;
-  const t = state.phase === "alarmed" ? state.timer : ALARM_TIME;
-  const pulse = 0.5 + 0.5 * Math.sin(t * t * 18);
+  const running = state.alarm !== null && state.phase === "playing";
+  if (!running && state.phase !== "squishing") return;
+  const t = running ? state.alarm : ALARM_TIME;
+  const pulse = 0.5 + 0.5 * Math.sin(t * (8 + t * 4));
   const fade = state.phase === "squishing" ? Math.max(0, 1 - state.timer / 1.6) : 1;
   const g = ctx.createRadialGradient(CANVAS_W / 2, CANVAS_H / 2, 90, CANVAS_W / 2, CANVAS_H / 2, 480);
   g.addColorStop(0, "rgba(200,30,20,0.05)");
