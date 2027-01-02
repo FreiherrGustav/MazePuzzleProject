@@ -16,10 +16,14 @@ const LorePassages = (() => {
   const CHAPTER_ENDS = [7, 12, 18, 25, 28, 32, 40];
   // The last level gets the "verdict" version of the same passage.
   const VERDICT_LEVEL = 40;
+  // Winning this level shows one line introducing the ledger; no chapter ends here.
+  const INTRO_LEVEL = 1;
 
   function isChapterEnd(levelNum) {
     return CHAPTER_ENDS.indexOf(levelNum) !== -1 || levelNum === VERDICT_LEVEL;
   }
+
+  function hasPassage(levelNum) { return levelNum === INTRO_LEVEL || isChapterEnd(levelNum); }
 
   function num(n) {
     return '<span class="lore-num">' + n.toLocaleString() + "</span>";
@@ -141,6 +145,10 @@ const LorePassages = (() => {
     const anchors = (slot) => eligible
       .filter((e) => e.kind === "anchor" && (e.slot || "open") === slot)
       .sort((a, b) => (a.order || 0) - (b.order || 0));
+    // The introduction is that one line: no reactive or wildcard lines, no miscount.
+    if (levelNum === INTRO_LEVEL) {
+      return anchors("open").filter((e) => e.chapters !== "*").map((e) => ({ id: e.id, html: format(e, s, null), quiet: !!e.quiet }));
+    }
     const seen = loadSeen();
     const count = (C.reactiveCount && C.reactiveCount[levelNum]) || FALLBACK_REACTIVE_COUNT;
     const reactive = draw(eligible.filter((e) => e.kind === "reactive"), count, seen, rng);
@@ -327,7 +335,7 @@ const LorePassages = (() => {
 
     const mark = document.createElement("div");
     mark.className = "lore-mark";
-    mark.textContent = "· The Weighing ·";
+    mark.textContent = levelNum === INTRO_LEVEL ? "· The Ledger ·" : "· The Weighing ·";
     passage.appendChild(mark);
 
     // Each paragraph runs its own fade-in -> hold -> fade-out cycle (see
@@ -535,5 +543,5 @@ const LorePassages = (() => {
     if (window.parent && window.parent !== window) window.parent.debugLedger = debugLedger;
   } catch (e) { /* cross-origin parent: standalone only */ }
 
-  return { isChapterEnd, show, compose, ledgerText, ledgerRows, debugLedger, debugMicro };
+  return { isChapterEnd, hasPassage, show, compose, ledgerText, ledgerRows, debugLedger, debugMicro };
 })();

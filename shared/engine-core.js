@@ -1142,7 +1142,7 @@ try {
       fired = true;
       const levelNum = Stats.currentLevelNumber();
       const flawless = Stats.recordLevelWin(levelNum);
-      if (typeof LorePassages !== "undefined" && LorePassages.isChapterEnd(levelNum)) { // chapter ends + the final verdict
+      if (typeof LorePassages !== "undefined" && LorePassages.hasPassage(levelNum)) { // intro, chapter ends, final verdict
         LorePassages.show(levelNum, Stats.getSnapshot(), flawless);
       }
     });

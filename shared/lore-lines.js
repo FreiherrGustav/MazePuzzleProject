@@ -77,8 +77,8 @@ const LoreLines = (() => {
     // ======================================================================
     // ANCHORS -- CLOSING. One per chapter end (the old per-chapter codas).
     // ======================================================================
-    // Dormant: level 1 no longer ends a chapter, so this line is not shown.
-    { id: "close.1", kind: "anchor", slot: "close", chapters: [1], quiet: true, tags: ["closing"],
+    // Level 1 is not a chapter end: this line alone introduces the ledger.
+    { id: "intro.1", kind: "anchor", slot: "open", chapters: [1], tags: ["intro"],
       text: "No name has been given to whoever keeps this ledger. None has been asked for." },
     { id: "close.7", kind: "anchor", slot: "close", chapters: [7], quiet: true, tags: ["closing"],
       text: "Seven offerings have been entered. The count was not requested. It was kept regardless." },
