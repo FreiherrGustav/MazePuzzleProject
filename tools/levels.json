@@ -60,19 +60,22 @@
   "13": {
    "title": "Trial XIII — The Lithic Cipher",
    "modules": [
-    "tiger-trap"
+    "tiger-trap",
+    "squish"
    ]
   },
   "14": {
    "title": "Trial XIV — Beacon of Opar",
    "modules": [
-    "tiger-trap"
+    "tiger-trap",
+    "squish"
    ]
   },
   "15": {
    "title": "Trial XV — The Oracle's Decoy",
    "modules": [
-    "tiger-trap"
+    "tiger-trap",
+    "squish"
    ]
   },
   "16": {
@@ -81,7 +84,8 @@
   "17": {
    "title": "Trial XVII — Perimeter of the Ancients",
    "modules": [
-    "tiger-trap"
+    "tiger-trap",
+    "squish"
    ]
   },
   "18": {
@@ -137,7 +141,8 @@
    "title": "Trial XXVI — Labyrinth of the Bull",
    "modules": [
     "tiger-trap",
-    "minotaur"
+    "minotaur",
+    "squish"
    ]
   },
   "27": {
@@ -240,7 +245,9 @@
    "modules": [
     "echo",
     "sprites",
-    "minotaur"
+    "minotaur",
+    "tiger-trap",
+    "squish"
    ]
   }
  },

@@ -1,4 +1,5 @@
-// Level 41 -- "The Summons". Three bells, three gates, one Minotaur.
+// Level 41 -- "The Summons". A room of four plates and four hidden passages,
+// then three bells, three gates and one Minotaur.
 "use strict";
 
 const CORRIDOR_W = 70;
@@ -13,10 +14,12 @@ function gapFloor(g) {
 const HUB = { x: 600, y: 620 };
 
 const MAZE = {
-  world: { w: 1200, h: 900 },
-  start: { x: 600, y: 785 },
+  world: { w: 1200, h: 1500 },
+  start: { x: 600, y: 1200 },
   playerR: 13,
   floors: [
+    // where you wake
+    { x: 320, y: 1010, w: 560, h: 380 },
     // the hall, and its three wings
     { x: 450, y: 540, w: 300, h: 160 },
     { x: 180, y: 585, w: 300, h: 70 },
@@ -32,6 +35,25 @@ const MAZE = {
     { x: 415, y: 190, w: 485, h: 70 },
     { x: 415, y: 140, w: 70, h: 90 },
     { x: 415, y: 40, w: 70, h: 80 },
+  ],
+  // The first room. A plate opens its passage only under an anvil, and always
+  // one on the far side of the room. The number of sconces lit here is the
+  // number of the plate whose passage is safe; what waits down the other three
+  // is dealt afresh after any death in a passage.
+  plates: [
+    { n: 1, x: 500, y: 1140, r: 26, passage: { x: 850, y: 1285, w: 290, h: 70 }, mouth: 880, end: 1105 },
+    { n: 2, x: 700, y: 1140, r: 26, passage: { x: 60, y: 1285, w: 290, h: 70 }, mouth: 320, end: 95 },
+    { n: 3, x: 500, y: 1260, r: 26, passage: { x: 850, y: 1045, w: 290, h: 70 }, mouth: 880, end: 1105 },
+    { n: 4, x: 700, y: 1260, r: 26, passage: { x: 60, y: 1045, w: 290, h: 70 }, mouth: 320, end: 95 },
+  ],
+  traps: ["tiger", "portal", "alarm"],
+  trapDepth: 120, // how far down a passage before it springs
+  // under an anvil at the end of the safe passage, the way up opens
+  wayUp: { x: 565, y: 790, w: 70, h: 250 },
+  sconces: [
+    [380, 1016], [470, 1016], [730, 1016], [820, 1016],
+    [380, 1384], [490, 1384], [710, 1384], [820, 1384],
+    [326, 1160], [326, 1240], [874, 1160], [874, 1240],
   ],
   gates: [
     { id: "I", bell: "west", x: 600, y: 470, pitch: 0.6 },
@@ -55,7 +77,7 @@ const MAZE = {
   carving: { x: 600, y: 735 },
   exit: { x: 450, y: 70 },
 
-  maxEchoes: 3, // one life can do it
+  maxEchoes: 4, // two anvils to hold the way open, one to ring, one spare
   objectiveR: 20,
   orbHaloColor: "rgba(90, 220, 140, 0.9)",
   torches: [

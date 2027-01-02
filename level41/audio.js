@@ -5,7 +5,14 @@ const SFX = (() => {
   let ctx = null;
   let masterGain = null;
   const SOUND_DIR = "../Sounds/";
-  const FILES = { win: "Exit Orb Warp.mp3" };
+  const FILES = {
+    win: "Exit Orb Warp.mp3",
+    grind: "stone grinding.mp3",
+    portal: "Ah portal fall.mp3",
+    roar: "tiger_roar_#1-1784396563675.mp3",
+    chomp: "cartoon_tiger_eating_#2-1784396891920.mp3",
+    burp: "cartoon_tiger_burp_#3-1784396920341.mp3",
+  };
   const clips = {};
 
   function start() {
@@ -49,6 +56,12 @@ const SFX = (() => {
   return {
     start,
     winChime: () => play("win", 0.7),
+    grind: () => play("grind", 0.5),
+    portal: () => play("portal", 0.9),
+    roar: () => play("roar", 0.7),
+    chomp: () => play("chomp", 0.8),
+    burp: () => play("burp", 0.6),
+    alarm: () => { for (let i = 0; i < 4; i++) setTimeout(() => tone(220, 0.24, "triangle", 0.25, 660), i * 300); },
     // a struck bell: its note, and two partials that die sooner
     bell: (f) => { tone(f, 2.2, "sine", 0.3); tone(f * 2.76, 0.9, "sine", 0.1); tone(f * 5.4, 0.35, "sine", 0.05); },
     plateDown: () => { tone(110, 0.09, "square", 0.2); tone(70, 0.14, "sine", 0.18); },

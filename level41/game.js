@@ -1,9 +1,13 @@
-// Level 41 -- "The Summons". The first bells. Each one calls the Minotaur, who
-// is the only thing heavy enough to hold the great plates that raise the gates.
+// Level 41 -- "The Summons". You wake among four plates. Drop an anvil on one
+// and a passage opens somewhere else; three of the four passages kill you, and
+// the sconces say which is the fourth. At its end a second anvil opens the way
+// up, to the first bells.
 //
-// The living can ring the first. The others can only be rung from behind them,
-// so an echo has to ring them, and at the right moments: early, and a gate
-// never opens for you. He is never dangerous, only large and in the way.
+// Each bell calls the Minotaur, who is the only thing heavy enough to hold the
+// great plates that raise the gates. The living can ring the first. The others
+// can only be rung from behind them, so an echo has to ring them, and at the
+// right moments: early, and a gate never opens for you. He is never dangerous,
+// only large and in the way.
 "use strict";
 
 const CANVAS_W = 900, CANVAS_H = 650;
@@ -14,15 +18,20 @@ const FLOOR_LIT = "#2c3049";
 const ECHO_RGB = "150,190,255";
 const STEP = 1 / 60; // fixed steps, so replays meet the same world
 const END_TIME = 1.4, IMPACT_AT = 0.75, DROP_TIME = 0.25;
+const ALARM_TIME = 1.2, FALL_TIME = 2.2, EATEN_TIME = 1.6, TIGER_SPEED = 430;
 
 const echo = Echo.create({ maxEchoes: MAZE.maxEchoes });
 
 // He stands in the first gateway until something calls him.
 const mino = Minotaur.spawn([MAZE.routes.home[1]], { r: 30 });
 Minotaur.preload();
+Tiger.preload();
 
 const state = {
-  phase: "playing", // playing -> crushed -> playing ; playing -> won
+  // playing -> crushed (anvil) -> playing ; playing -> won
+  // playing -> pounced -> eaten | falling | alarmed -> squishing -> playing, all afresh
+  phase: "playing",
+  correct: 1, trapOf: {}, lit: [], passage: {}, wayUp: false, tiger: null, depth: 0,
   player: { x: MAZE.start.x, y: MAZE.start.y },
   open: {}, inBell: {}, struck: {},
   route: "home", s: 0, target: "home", stride: 0,
@@ -43,10 +52,35 @@ function along(route, s) {
   return route[0];
 }
 
+// Deals the room: which plate is safe, what waits behind the others, and which
+// sconces burn. Only a death in a passage (or a new visit) does this.
+function deal() {
+  const shuffled = (list) => {
+    const a = list.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  };
+  state.correct = 1 + Math.floor(Math.random() * MAZE.plates.length);
+  const traps = shuffled(MAZE.traps);
+  state.trapOf = {};
+  for (const p of MAZE.plates) if (p.n !== state.correct) state.trapOf[p.n] = traps.pop();
+  state.lit = shuffled(MAZE.sconces).slice(0, state.correct).map(([x, y]) => ({ x, y }));
+}
+
+function startAfresh() {
+  echo.clear();
+  deal();
+  respawn();
+}
+
 function respawn() {
   Object.assign(state.player, MAZE.start);
   state.phase = "playing";
   state.open = {}; state.inBell = {}; state.struck = {};
+  state.passage = {}; state.wayUp = false; state.tiger = null;
   state.route = state.target = "home";
   state.s = length(MAZE.routes.home);
   state.stride = 0;
@@ -88,7 +122,83 @@ function liveEchoes() { return echo.states().filter((e) => !e.settled); }
 function anvils() { return echo.states().filter((e) => e.settled); }
 
 function currentFloorList() {
-  return MAZE.floors.concat(MAZE.gates.filter((g) => state.open[g.id]).map(gapFloor));
+  return MAZE.floors.concat(
+    MAZE.gates.filter((g) => state.open[g.id]).map(gapFloor),
+    MAZE.plates.filter((p) => state.passage[p.n]).map((p) => p.passage),
+    state.wayUp ? [MAZE.wayUp] : []);
+}
+
+const midY = (p) => p.passage.y + p.passage.h / 2;
+// where the second plate lies, and how far down a passage someone is
+const deepSpot = () => { const p = MAZE.plates[state.correct - 1]; return { x: p.end, y: midY(p), r: 26 }; };
+const depthIn = (p, b) => (p.end > p.mouth ? b.x - p.mouth : p.mouth - b.x);
+const within = (r, b) => b.x >= r.x && b.x <= r.x + r.w && b.y >= r.y && b.y <= r.y + r.h;
+
+// Only an anvil is heavy enough for these. What it opens, it opens elsewhere.
+function updatePlates() {
+  const weights = anvils();
+  let moved = false;
+  for (const p of MAZE.plates) {
+    const held = weights.some((a) => near(a, p));
+    if (held && !state.passage[p.n]) moved = true;
+    state.passage[p.n] = held;
+  }
+  const up = weights.some((a) => near(a, deepSpot()));
+  if (up && !state.wayUp) moved = true;
+  state.wayUp = up;
+  if (moved) SFX.grind();
+}
+
+function die(phase) {
+  state.phase = phase;
+  state.timer = 0;
+  Music.noteDeath();
+  Music.setIntense(true);
+}
+
+// Three of the passages have something in them.
+function checkTraps() {
+  const pl = state.player;
+  for (const p of MAZE.plates) {
+    const trap = state.trapOf[p.n];
+    if (!trap || !state.passage[p.n] || !within(p.passage, pl) || depthIn(p, pl) < MAZE.trapDepth) continue;
+    if (trap === "tiger") {
+      state.phase = "pounced";
+      state.tiger = { x: p.end, y: midY(p), r: 26, facing: p.end > p.mouth ? Math.PI : 0, runPhase: 0, chasing: true, caught: false };
+      if (typeof Stats !== "undefined") Stats.recordTigerEncounter();
+      SFX.roar();
+      Music.setIntense(true);
+    } else if (trap === "portal") {
+      die("falling");
+      SFX.portal();
+    } else {
+      state.phase = "alarmed";
+      state.timer = 0;
+      state.depth = 0;
+      SFX.alarm();
+      Music.setIntense(true);
+    }
+  }
+}
+
+// Everything between springing a trap and waking again.
+function updateDeath(dt) {
+  state.timer += dt;
+  const t = state.tiger, pl = state.player;
+  if (state.phase === "pounced") {
+    const dx = pl.x - t.x, d = Math.abs(dx);
+    t.x += Math.sign(dx) * Math.min(d, TIGER_SPEED * dt);
+    t.runPhase += dt * 16;
+    if (d < 20) { if (typeof Stats !== "undefined") Stats.recordTigerCatch(); die("eaten"); SFX.chomp(); }
+    return;
+  }
+  if (state.phase === "alarmed") {
+    if (state.timer >= ALARM_TIME) { die("squishing"); Squish.start(); }
+    return;
+  }
+  const over = state.phase === "eaten" ? EATEN_TIME : state.phase === "falling" ? FALL_TIME : Squish.DURATION;
+  if (state.phase === "eaten" && state.timer >= 0.8 && state.timer - dt < 0.8) SFX.burp();
+  if (state.timer >= over) { Music.setIntense(false); startAfresh(); }
 }
 
 // He has settled on a bell's great plate, and not yet been called away.
@@ -200,10 +310,12 @@ function worldStep(dt) {
     if (state.timer >= END_TIME) respawn();
     return;
   }
+  if (state.phase !== "playing") { updateDeath(dt); return; }
   movePlayer(dt);
   finishEchoes();
   echo.record(dt, state.player.x, state.player.y);
   echo.advance(dt);
+  updatePlates();
   updateBells();
   updateMinotaur(dt);
   updateGates();
@@ -212,7 +324,8 @@ function worldStep(dt) {
     Minotaur.playHello();
   }
   if (wantsAnvil && echo.sys.lifeTime > 0.5) { dropAnvil(); return; }
-  checkExit();
+  checkTraps();
+  if (state.phase === "playing") checkExit();
 }
 
 function update(dt) {
@@ -295,6 +408,23 @@ function drawFeatures() {
     drawPips(b.x, b.y + 22, b.n, held ? "#ffd9a0" : "#a89c82");
   }
   // carved where you wake: ring, and he comes
+  // the four plates, numbered, and the one at the end of the safe passage
+  for (const pl of MAZE.plates) {
+    drawPlate(pl, !!state.passage[pl.n]);
+    drawPips(pl.x, pl.y + pl.r + 12, pl.n, "#a89c82");
+  }
+  const deep = deepSpot();
+  if (state.passage[state.correct]) drawPlate(deep, state.wayUp);
+  for (const pl of MAZE.plates) { // the ring of light at a portal's throat
+    if (!state.passage[pl.n] || state.trapOf[pl.n] !== "portal") continue;
+    const x = pl.end + (pl.end > pl.mouth ? -35 : 35), r = 24 + Math.sin(state.now * 5) * 3;
+    const g = ctx.createRadialGradient(x, midY(pl), 2, x, midY(pl), r);
+    g.addColorStop(0, "#000");
+    g.addColorStop(0.6, "rgba(120,60,200,0.85)");
+    g.addColorStop(1, "rgba(120,60,200,0)");
+    disc(x, midY(pl), r, g);
+  }
+  Engine.drawTorches(ctx, state.lit, { color: { r: 255, g: 140, b: 60 } });
   const c = MAZE.carving;
   drawBell(c.x - 24, c.y, 1, "#8d826c");
   ctx.strokeStyle = "#8d826c";
@@ -402,7 +532,7 @@ function drawThroughFog(cam) {
     ctx.lineWidth = 3;
     ctx.beginPath(); ctx.arc(b.x, b.y, 20 + since * 120, 0, Math.PI * 2); ctx.stroke();
   }
-  if (Math.hypot(mino.x - state.player.x, mino.y - state.player.y) > FOG_RADIUS * 0.85) {
+  if (state.player.y < 900 && Math.hypot(mino.x - state.player.x, mino.y - state.player.y) > FOG_RADIUS * 0.85) {
     for (const side of [-6, 6]) disc(mino.x + side, mino.y - 38, 2.2, "rgba(255,90,60,0.75)");
   }
   const o = ctx.createRadialGradient(MAZE.exit.x, MAZE.exit.y, 0, MAZE.exit.x, MAZE.exit.y, 40);
@@ -412,9 +542,41 @@ function drawThroughFog(cam) {
   ctx.restore();
 }
 
+function drawFalling() {
+  const p = state.player, f = Math.min(1, state.timer / 1.1);
+  disc(p.x, p.y, PLAYER_R * (1.5 + f * 3), "#000");
+  const shrink = Math.max(0.02, 1 - f);
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.rotate(f * 10);
+  ctx.scale(shrink, shrink);
+  ctx.globalAlpha = Math.max(0, 1 - f * 1.2);
+  Engine.drawPlayerFigure(ctx, { x: 0, y: 0 }, PLAYER_R, { color: "#eee", ringColor: "rgba(220,220,230,0.9)" });
+  ctx.restore();
+}
+
+// The red pulse of the alarm, quickening.
+function drawAlarm() {
+  if (state.phase !== "alarmed" && state.phase !== "squishing") return;
+  const t = state.phase === "alarmed" ? state.timer : ALARM_TIME;
+  const pulse = 0.5 + 0.5 * Math.sin(t * t * 18);
+  const fade = state.phase === "squishing" ? Math.max(0, 1 - state.timer / 1.6) : 1;
+  const g = ctx.createRadialGradient(CANVAS_W / 2, CANVAS_H / 2, 90, CANVAS_W / 2, CANVAS_H / 2, 480);
+  g.addColorStop(0, "rgba(200,30,20,0.05)");
+  g.addColorStop(1, "rgba(200,30,20,0.9)");
+  ctx.save();
+  ctx.globalAlpha = fade * (0.25 + 0.55 * pulse);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+  ctx.restore();
+}
+
 // The player, and what happens to them.
 function drawPlayer() {
   const p = state.player;
+  if (state.phase === "squishing") { Squish.draw(ctx, p.x, p.y, state.timer); return; }
+  if (state.phase === "falling") { drawFalling(); return; }
+  if (state.phase === "eaten") { Tiger.drawEaten(ctx, p, Math.min(1, state.timer / 0.8), PLAYER_R); return; }
   const crushed = state.phase === "crushed";
   const left = IMPACT_AT - state.timer;
   if (!crushed || left > 0) {
@@ -502,16 +664,18 @@ function render() {
     drawEchoAnvils();
     for (const e of liveEchoes()) drawEcho(e);
     // whoever stands lower on the screen is drawn in front
+    if (state.tiger && (state.phase === "pounced" || state.phase === "eaten")) Tiger.draw(ctx, state.tiger, Math.min(1, state.timer / EATEN_TIME));
     if (mino.y < state.player.y) { Minotaur.draw(ctx, mino); drawPlayer(); }
     else { drawPlayer(); Minotaur.draw(ctx, mino); }
     drawGates(true);
     ctx.restore();
   });
   drawThroughFog(cam);
+  drawAlarm();
   drawHud();
 }
 
-respawn();
+startAfresh();
 
 // `?dev` -- inspection hooks only; nothing here is part of the game.
 if (/[?&]dev\b/.test(location.search)) window.__echoDebug = { state, echo, mino };

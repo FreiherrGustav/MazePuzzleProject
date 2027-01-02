@@ -35,6 +35,8 @@ function boot() {
   sandbox.__take = (k) => { const v = !!keys[k]; keys[k] = false; return v; };
   run("Engine.initInput = () => ({ getMoveVec: () => __vec() }); Engine.initIdleVoice = () => {}; Engine.wireWinButtons = () => {}; Engine.initInteract = () => ({ takeBackward: () => __take('q'), takeForward: () => __take('e'), setInteractUIVisible() {} });");
   run(read("shared/sprites.js"));
+  run(read("shared/squish.js"));
+  sandbox.Tiger = { preload() {}, draw() {}, drawEaten() {} };
   sandbox.Minotaur = { spawn: (w, o) => ({ x: w[0].x, y: w[0].y, r: o.r, walkPhase: 0, facing: 0 }), preload() {}, draw() {}, resolveSolid() {}, playHello() {}, playGoodbye() {} };
   run(read("level41/maze-data.js"));
   run(read("level41/audio.js"));
@@ -75,22 +77,41 @@ const px = (g) => g.get("state.player.x"), py = (g) => g.get("state.player.y");
 const life = (g) => g.get("echo.sys.lifeTime");
 // stand still until the life clock reads t
 function at(g, t, dt) { if (life(g) > t) return false; g.setVec(0, 0); while (life(g) < t) g.step(dt); return true; }
-function anvil(g, dt) { g.press("e"); wait(g, 0.05, dt); const ok = phase(g) === "crushed"; until(g, "state.phase === 'playing'", dt, 8); return ok; }
+function anvil(g, dt) { wait(g, 0.3, dt); g.press("e"); wait(g, 0.05, dt); const ok = phase(g) === "crushed"; until(g, "state.phase === 'playing'", dt, 8); return ok; }
 
-const START = [600, 785], HUB = [600, 620], WB = [215, 620], EB = [985, 620], SB = [820, 785];
+const HOME = [600, 1200], START = [600, 785], HUB = [600, 620], WB = [215, 620], EB = [985, 620], SB = [820, 785];
 const G1 = [600, 440], GAL = [865, 355], G2 = [865, 225], UP = [450, 225], G3 = [450, 90], EXIT = [450, 70];
+
+const plate = (g, n) => g.get(`MAZE.plates[${n - 1}]`);
+const mouthOf = (p) => [p.mouth + (p.end > p.mouth ? -20 : 20), p.passage.y + 35];
+// two lives under anvils: the right plate, then the end of its passage
+function openWay(g, dt) {
+  const p = plate(g, g.get("state.correct"));
+  route(g, dt, [p.x, p.y]);
+  const a = anvil(g, dt);
+  until(g, `state.passage[${p.n}]`, dt, 20);
+  route(g, dt, HOME, mouthOf(p), [p.end, p.passage.y + 35]);
+  return a && anvil(g, dt);
+}
+// from waking, up into the hall
+function ascend(g, dt) {
+  until(g, "state.wayUp", dt, 25);
+  return route(g, dt, HOME, [600, 1030], [600, 785]);
+}
 
 // one life: ring the east bell at t1, then the south bell at t2, and stay
 function ringer(g, dt, t1, t2) {
+  ascend(g, dt);
   route(g, dt, HUB, [900, 620]);
-  const a = at(g, t1, dt);
+  const a = at(g, t1 + 3, dt);
   route(g, dt, EB, [735, 620], [700, 560], [600, 560], START);
-  const b = at(g, t2, dt);
+  const b = at(g, t2 + 3, dt);
   route(g, dt, SB);
   return a && b && anvil(g, dt);
 }
 function run(g, dt) {
   const s = {};
+  ascend(g, dt);
   route(g, dt, HUB, WB);
   route(g, dt, [470, 560], [600, 560], [600, 530]);
   s.g1 = until(g, "state.open.I", dt, 20);
@@ -107,6 +128,7 @@ const mx = (g) => g.get("mino.x");
 for (const dt of [1 / 144, 1 / 60, 1 / 30, 0.05]) {
   console.log(`--- full solve at ${Math.round(1 / dt)} fps ---`);
   const g = boot();
+  check("two anvils open the way", openWay(g, dt) && g.get("echo.sys.echoes.length") === 2);
   check("the ringing life works", ringer(g, dt, 11, 22));
   const s = run(g, dt);
   check("west, then the echo's east and south: out", Object.values(s).every(Boolean), s);
@@ -116,16 +138,52 @@ for (const dt of [1 / 144, 1 / 60, 1 / 30, 0.05]) {
 console.log("--- timing window ---");
 {
   const ok = [];
-  for (let t1 = 2; t1 <= 30; t1 += 2) { const g = boot(); ringer(g, 1 / 60, t1, t1 + 11); if (run(g, 1 / 60).won) ok.push(t1); }
+  for (let t1 = 2; t1 <= 30; t1 += 2) { const g = boot(); openWay(g, 1 / 60); ringer(g, 1 / 60, t1, t1 + 11); if (run(g, 1 / 60).won) ok.push(t1); }
   console.log("  first ring times that work: " + ok.join(" "));
   check("there is room to be imprecise", ok.length >= 4, ok);
   check("ringing at once does not work", !ok.includes(2) && !ok.includes(4), ok);
+}
+
+console.log("--- the first room ---");
+{
+  const dt = 1 / 60;
+  const g = boot();
+  const seen = new Set();
+  for (let i = 0; i < 60; i++) { g.get("startAfresh()"); seen.add(g.get("state.correct")); if (g.get("state.lit.length") !== g.get("state.correct")) seen.add("bad"); }
+  check("the sconces count out the safe plate, all four of them", seen.size === 4 && !seen.has("bad"), [...seen]);
+  route(g, dt, [600, 1030], [600, 900]);
+  check("the way up is shut at first", py(g) > 1000, py(g));
+  const before = g.get("JSON.stringify([state.correct, state.trapOf, state.lit])");
+  route(g, dt, HOME);
+  anvil(g, dt);
+  check("an anvil changes nothing else", g.get("JSON.stringify([state.correct, state.trapOf, state.lit])") === before && g.get("echo.sys.echoes.length") === 1);
+  for (const trap of ["tiger", "portal", "alarm"]) {
+    g.get("startAfresh()");
+    const n = g.get(`+Object.keys(state.trapOf).find((k) => state.trapOf[k] === "${trap}")`);
+    const p = plate(g, n);
+    route(g, dt, [p.x, p.y]);
+    wait(g, 1, dt);
+    check(`${trap}: standing on a plate opens nothing`, !g.get(`state.passage[${n}]`));
+    anvil(g, dt);
+    until(g, `state.passage[${n}]`, dt, 20);
+    route(g, dt, HOME, mouthOf(p), [p.end, p.passage.y + 35]);
+    check(`${trap}: its passage kills`, phase(g) !== "playing", phase(g));
+    until(g, "state.phase === 'playing'", dt, 10);
+    check(`${trap}: and everything starts afresh`, g.get("echo.sys.echoes.length") === 0 && Math.abs(py(g) - 1200) < 1 && !g.get(`state.passage[${n}]`));
+  }
+  g.get("startAfresh()");
+  const p = plate(g, g.get("state.correct"));
+  route(g, dt, [p.x, p.y]); anvil(g, dt); until(g, `state.passage[${p.n}]`, dt, 20);
+  route(g, dt, HOME, mouthOf(p), [p.end, p.passage.y + 35]);
+  wait(g, 1, dt);
+  check("the safe passage is safe, and its end plate needs an anvil", phase(g) === "playing" && !g.get("state.wayUp"));
 }
 
 console.log("--- what must not work ---");
 const dt = 1 / 60;
 {
   const g = boot();
+  openWay(g, dt); ascend(g, dt);
   route(g, dt, HUB, [600, 300]);
   check("he cannot be walked past in the first passage", py(g) > 560, py(g));
 }
@@ -133,12 +191,14 @@ const dt = 1 / 60;
   // slide along each wall of the passage
   for (const x of [578, 622]) {
     const g = boot();
+  openWay(g, dt); ascend(g, dt);
     route(g, dt, HUB, [x, 575], [x, 500]);
     check(`nor squeezed past at x=${x}`, py(g) > 540, py(g));
   }
 }
 {
   const g = boot();
+  openWay(g, dt); ascend(g, dt);
   route(g, dt, HUB, WB);
   wait(g, 6, dt);
   route(g, dt, HUB);
@@ -149,6 +209,7 @@ const dt = 1 / 60;
 {
   // every bell rung by the living alone, and dashes for each gate
   const g = boot();
+  openWay(g, dt); ascend(g, dt);
   route(g, dt, HUB, WB, [470, 560], [600, 560]);
   until(g, "state.open.I", dt, 20);
   route(g, dt, [600, 355], GAL, [865, 300]);
@@ -157,6 +218,7 @@ const dt = 1 / 60;
 }
 {
   const g = boot();
+  openWay(g, dt);
   ringer(g, dt, 11, 11.1);
   const s = run(g, dt);
   check("ringing the second bell too soon fails", !s.won, s);

@@ -24,7 +24,7 @@ MAZE.colorPalette.forEach((c) => {
 const EATEN_DURATION = 1.6;
 const FALL_DURATION = 1.1;
 const DEATH_DURATION = 0.6;
-const SQUISH_DURATION = 0.6;
+const SQUISH_DURATION = Squish.DURATION; // see shared/squish.js
 const ELECTRIFY_DURATION = 0.45;
 const COLLAPSE_DURATION = 4.0;
 const FLOOR_TRAP_TRIGGER_DIST = 26;
@@ -193,7 +193,7 @@ function triggerWin() {
 }
 function triggerFall() { state.phase = "falling"; state.fallTimer = 0; SFX.fallWhistle(); Engine.playFallScream(); }
 function triggerDeath() { state.phase = "dying"; state.deathTimer = 0; SFX.deathZap(); Engine.playFallScream(); Music.setIntense(true); }
-function triggerSquish() { state.phase = "squishing"; state.squishTimer = 0; SFX.squishThud(); Music.setIntense(true); }
+function triggerSquish() { state.phase = "squishing"; state.squishTimer = 0; Squish.start(); Music.setIntense(true); }
 
 // ============================================================================
 // Path A / Path B dead-end dwell reveals
@@ -547,6 +547,7 @@ function drawEatenSequence() {
 }
 
 function drawPlayer() {
+  if (state.phase === "squishing") { Squish.draw(ctx, state.player.x, state.player.y, state.squishTimer); return; }
   if (state.phase === "eaten" || state.phase === "falling") return;
   let sx = 1, sy = 1, alpha = 1, rot = 0, jitterX = 0, jitterY = 0;
   let fillColor = "#eee", ringColor = "rgba(220,220,230,0.9)";
@@ -557,9 +558,6 @@ function drawPlayer() {
   } else if (state.phase === "dying") {
     const p = Math.min(1, state.deathTimer / DEATH_DURATION);
     sx = sy = 1 - p * 0.9; rot = p * Math.PI * 6; alpha = 1 - p * 0.7;
-  } else if (state.phase === "squishing") {
-    const p = Math.min(1, state.squishTimer / SQUISH_DURATION);
-    sx = 1 + p * 0.9; sy = 1 - p * 0.85;
   }
   ctx.save();
   ctx.globalAlpha = alpha;
