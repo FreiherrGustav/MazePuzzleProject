@@ -13,9 +13,9 @@ const LorePassages = (() => {
   // rather than reaching into that module's internals, same "small
   // independent constant" convention shared/music.js already uses for its
   // own MUSIC_DIR/victoryClipPath.
-  const CHAPTER_ENDS = [1, 7, 12, 18, 25, 28, 32];
-  // The hidden bonus level gets the "verdict" version of the same passage.
-  const VERDICT_LEVEL = 33;
+  const CHAPTER_ENDS = [1, 7, 12, 18, 25, 28, 32, 40];
+  // The last level gets the "verdict" version of the same passage.
+  const VERDICT_LEVEL = 40;
 
   function isChapterEnd(levelNum) {
     return CHAPTER_ENDS.indexOf(levelNum) !== -1 || levelNum === VERDICT_LEVEL;
@@ -96,7 +96,7 @@ const LorePassages = (() => {
   }
 
   function applies(entry, levelNum, s) {
-    // "*" means every chapter end -- the verdict (level 33) takes only anchors that name it.
+    // "*" means every chapter end -- the verdict (the last level) takes only anchors that name it.
     if (entry.chapters === "*" && entry.kind === "anchor" && levelNum === VERDICT_LEVEL) return false;
     if (entry.chapters !== "*" && (!Array.isArray(entry.chapters) || entry.chapters.indexOf(levelNum) === -1)) return false;
     if (!entry.when) return true;
@@ -257,7 +257,7 @@ const LorePassages = (() => {
         letter-spacing: 0.28em; font-size: 0.68rem; text-transform: uppercase;
         text-align: center;
       }
-      /* Level-33 verdict: tall content scrolls instead of clipping; paragraphs stay once shown. */
+      /* Final verdict: tall content scrolls instead of clipping; paragraphs stay once shown. */
       .lore-overlay.lore-verdict { overflow-y: auto; align-items: flex-start; padding: 6vh 6vw; }
       .lore-verdict .lore-passage { margin: auto; max-width: 520px; font-size: 1rem; line-height: 1.65; }
       .lore-verdict .lore-passage p { margin-bottom: 1.1rem; }

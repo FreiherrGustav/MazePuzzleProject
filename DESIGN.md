@@ -4,19 +4,18 @@ A series of browser-based maze/puzzle levels. Plain HTML5 Canvas 2D + Web
 Audio API, **no build step, no bundler, no external dependencies**. Every
 level is `python -m http.server`-able as-is. This doc exists so a fresh
 Claude session (or a human) can get oriented without re-reading 32 levels
-of source (31 numbered levels plus one hidden bonus, level33).
+of source (40 numbered levels).
 
 ## Directory layout
 
 ```
 single-fork-prototype/
-  levels.html          # hub page listing every numbered level (1-31), links to each
+  levels.html          # hub page listing every numbered level (1-40), links to each
   shared/engine-core.js  # the shared engine (see below)
   shared/tiger-trap.js   # opt-in predator hazard (see below) -- used by most levels from 13 onward
   Sounds/               # tiger-trap.js's mp3 sound-effect files (roars, meows, screams, chomp, burp)
   index.html, style.css, maze-data.js, audio.js, game.js   # Level 1 (root) -- "The Fork"
-  level2/ .. level33/   # same 4-file pattern per level -- level33 is a hidden/bonus level,
-                        # excluded from levels.html and from the "Next Level" chain (LAST_LEVEL=31)
+  level2/ .. level40/   # same 4-file pattern per level
 ```
 
 Every level's `index.html` loads scripts in this fixed order:
@@ -153,11 +152,7 @@ by hand whenever a new level is appended at the end of the sequence —
 every level's own `game.js` just calls `Engine.wireWinButtons()` once
 (replacing what used to be each level's own `document.getElementById(
 "restartBtn").addEventListener(...)` line) and never needs to know what
-comes after it. `LAST_LEVEL` is currently 31, deliberately — level33
-("Ask the Other Statue," see its own entry below) exists and is fully
-playable at its own URL, but is intentionally left out of both this
-chain and `levels.html`'s own listing, so level32's own "Next Level"
-loops back to the hub rather than advancing into it.
+comes after it. `LAST_LEVEL` is now 40.
 
 **Background score** (`shared/music.js` + `shared/music-data.js`) — a
 continuous string-ensemble bed playing across every level. Source is
@@ -2903,61 +2898,37 @@ pass-throughs in the same maze.
   rooms × 4 wall sides) need a walk-the-path verification, not just a
   state assertion — budget more time for those.
 
-## Levels 34 to 38: echoes (`shared/echo.js`)
+## Levels 33 to 40: echoes (`shared/echo.js`)
 
-A life's positions are recorded at 30Hz. When it ends, the next life sees it replay from the start and then
-stay where it ended. Playback ignores walls, so a closed gate never stops an echo. All five levels are unlisted.
+Your previous lives replay beside you. Each level has a harness, `node tools/echoNN-harness.js .`, which
+solves it and checks that shortcuts fail (the harnesses spoil the puzzles). Art for these levels is in `art/`
+and drawn through `shared/sprites.js`; `tools/make-echo-art.py` regenerates the plates, bells, floor damage,
+ladder and bones, and any of those files can be replaced with hand-made art. The world runs in fixed 1/60s
+steps so replays match. Tiger deaths are counted by the stats; ending a life with the anvil is deliberate
+and is not.
 
-**Level 34, the Chamber of Echoes**, teaches the idea: standing too long on a plate drops the floor, and the
-echo of that life holds the plate down.
+* **33, The Chamber of Echoes** -- the teaching level: a plate, then two plates.
+* **34, The Porter's Relay** -- lives end where you choose; anvil and timed gate.
+* **35, The Feeding** and **36, The Errand** -- echoes as bait for the tiger.
+* **37, The Deep** -- the large one: camera, hidden path, cracked floor, undercroft.
+* **38, The Four Paths** -- two witnesses, four safe doors, a carved order behind each, one lock.
+* **39, The Doubtful Witnesses** -- three statues that may or may not lie.
+* **40, The Bell Cloister** -- three kinds of order: gates set the order echoes are made in, a carved peal the
+  order they ring in, and witnesses the order of the lock. Its question glyph (`sun > moon`, "does the sun
+  come first?") is to be watched in playtesting. Carries the final "verdict" ending.
 
-**Level 35, the Porter's Relay**, builds on it: the Porter then the Relay. A gate is open only while a plate
-with its mark is held by the player or an echo; gate A is slow to fall. **E** drops an anvil that ends the
-life where the player stands (in the Relay, only inside the anvil room) and the anvil stays as a weight.
-**Q** forgets all echoes. Neither counts as a death. Entering the Relay is a checkpoint.
+### Retired statue levels (kept for reference)
 
-`node tools/echo-harness.js .` tests level 34. `node tools/echo35-harness.js .` replays a level 35 solution and
-`node tools/echo35-solver.js` searches its Relay for the fewest echoes (2); both spoil the puzzle.
+* **Ask the Other Statue** (the old level 33): three rooms teaching the classic two-guard riddle with WHO and
+  DOOR tokens, then pipes and commit levers. Its full write-up is earlier in this file.
+* **The Two Witnesses**: a statue asked while someone stands before the other answers what the other would
+  say, which is always false. Four doors; a wrong one killed. Level 38 contains the whole riddle.
+* **The Ring**: three possibly lying statues, each speaking for the next; an odd number of ticks meant yes.
+  Set aside because it read as a code to learn rather than something to reason out.
+* **The Deep Court**: level 37's world joined to level 39's witnesses. Too close to The Deep; level 40
+  replaced it.
 
-**Level 36, the Feeding**, uses echoes as bait: a tiger wakes on its ground, charges whoever got there first,
-and ignores everyone while it eats, naps and walks home. It blocks a doorway (the Meal) or weights a plate (the
-Full Belly) wherever it ends up. The level has its own tiger logic and borrows only the art from
-`shared/tiger-trap.js`. The world runs in fixed 1/60s steps so replays match. `node tools/echo36-harness.js .`
-tests it, including random lone runs that must fail (spoils the puzzle).
-
-**Level 37, the Errand**, combines 35 and 36: two gates, a plate in a niche the tiger can't enter, and a
-tiger that eats any echo it catches. One echo is bait so another can run the errand. The tiger's resting spot
-and wake time are what stop a lone dash to the niche, so rerun `node tools/echo37-harness.js .` after changing
-either (spoils the puzzle).
-
-**Level 38, the Deep** (rough layout), is the large one: five areas under a camera that follows the player,
-the tiger, an anvil that smashes through to a hidden undercroft, and three gates. An unmarked stone opens a
-hidden path below the den, and the plate at its end opens the gate to the anvil, which then stays open
-until the next life. Its sounds and animations match levels 34 to 37. **Q** drops only the newest
-echo here. `echo.js` jumps instead of interpolating across a fall or climb. `node tools/echo38-harness.js .`
-tests it (spoils the puzzle).
-
-**Level 39, the Two Witnesses** (rough prototype), reworks level 33's riddle around echoes (up to two). A statue asked
-while someone stands before the other answers what the other would say, which is always false. Four doors,
-opened only by two such answers about different pairs; the door and the liar re-roll every life.
-`node tools/echo39-harness.js .` tests it (spoils the puzzle).
-
-**Level 40, the Ring** (rough prototype): three statues, each possibly a liar, and four doors. Each speaks for
-the next one round the ring, only while that one is attended. Two questions, each answered by all three; no two
-answers to a question say anything. `node tools/echo40-harness.js .` tests it (spoils the puzzle).
-
-**Level 41, the Four Paths** (rough prototype), follows level 39. Same witnesses, but no door is deadly: each
-leads to a different carved order of four signs, and only the true door's order opens the lock all four paths
-share. One path per life; a wrong entry sends you back. `node tools/echo41-harness.js .` tests it (spoils it).
-
-**Level 42, the Doubtful Witnesses** (rough prototype): three statues that may or may not lie, so a borrowed
-answer is no longer always false. Each of the two answering statues can be tested on a plate in plain sight.
-As in level 41, no door is deadly: the true door's carving opens the lock.
-`node tools/echo42-harness.js .` tests it (spoils the puzzle).
-
-**Level 43, the Deep Court** (rough prototype): level 38's world joined to level 42's witnesses and lock. Echoes
-only do what never changes (bait, smash, stand); everything re-rolled each life is the living player's job.
-`node tools/echo43-harness.js .` tests it (spoils the puzzle).
+The code of all four is in git history before the renumbering.
 
 ## Not yet done (known follow-ups, unprompted)
 

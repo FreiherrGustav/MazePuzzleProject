@@ -1,7 +1,5 @@
-// Small synth SFX set for level 34 (Chamber of Echoes): plates, the door's
-// portcullis, the sacrificial plate's warning creak, and the soft bell an
-// echo gives when it settles. fallWhistle/winChime match every other
-// trap-door level.
+// Small synth SFX set for level 34 (The Porter's Relay): plates, the gates'
+// portcullises, and the anvil. winChime matches every other level.
 "use strict";
 
 const SFX = (() => {
@@ -9,7 +7,6 @@ const SFX = (() => {
   let masterGain = null;
   const SOUND_DIR = "../Sounds/";
   let exitOrbAudio = null;
-  let creakOsc = null, creakGain = null;
 
   function ensureContext() {
     if (ctx) return;
@@ -59,69 +56,47 @@ const SFX = (() => {
     tone(80, 0.08, "square", 0.1, now);
   }
 
-  // Portcullis rising (open) / dropping (closed): a heavy scrape.
-  function doorMove(opening) {
+  // Portcullis rising (open) / dropping (closed): a heavy scrape. `pitch`
+  // tells the gates apart by ear.
+  function doorMove(opening, pitch) {
     if (!ctx) return;
     const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    osc.type = "sawtooth";
-    osc.frequency.setValueAtTime(opening ? 60 : 160, now);
-    osc.frequency.exponentialRampToValueAtTime(opening ? 120 : 45, now + 0.5);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(opening ? 0.16 : 0.26, now + 0.06);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.55);
-    osc.connect(gain);
-    gain.connect(masterGain);
-    osc.start(now);
-    osc.stop(now + 0.57);
+    const k = pitch || 1;
+    tone((opening ? 60 : 160) * k, 0.55, "sawtooth", opening ? 0.16 : 0.26, now, { slideTo: (opening ? 120 : 45) * k });
   }
 
-  // The warning on a sacrificial plate: a low drone whose pitch climbs with
-  // `progress` (0..1), silent at 0. Call every frame; it owns one voice.
-  function setCreak(progress) {
+  // The cartoon falling whistle, lasting until the anvil lands.
+  function whistle(dur) {
     if (!ctx) return;
-    if (progress <= 0) {
-      if (creakGain) creakGain.gain.setTargetAtTime(0, ctx.currentTime, 0.05);
-      return;
-    }
-    if (!creakOsc) {
-      creakOsc = ctx.createOscillator();
-      creakOsc.type = "sawtooth";
-      creakGain = ctx.createGain();
-      creakGain.gain.value = 0;
-      creakOsc.connect(creakGain);
-      creakGain.connect(masterGain);
-      creakOsc.start();
-    }
-    const t = ctx.currentTime;
-    creakOsc.frequency.setTargetAtTime(48 + progress * 40, t, 0.05);
-    creakGain.gain.setTargetAtTime(0.05 + progress * 0.1, t, 0.05);
+    tone(1500, dur, "sine", 0.18, ctx.currentTime, { slideTo: 320 });
   }
 
-  // An echo settling on its final spot -- a soft two-note bell, quiet enough
-  // to read as a hush, not a reward.
-  function echoSettle() {
+  // Anvil on stone: a thud under a few ringing, clashing partials.
+  function clang(vol) {
     if (!ctx) return;
-    const now = ctx.currentTime;
-    tone(392, 0.9, "sine", 0.1, now);
-    tone(294, 1.2, "sine", 0.08, now + 0.12);
+    const now = ctx.currentTime, k = vol || 1;
+    tone(70, 0.25, "sine", 0.5 * k, now, { slideTo: 40 });
+    tone(523, 0.9, "triangle", 0.2 * k, now);
+    tone(1244, 0.6, "square", 0.05 * k, now);
+    tone(1870, 0.4, "sine", 0.08 * k, now);
   }
 
-  function fallWhistle() {
+  // E where no anvil hangs: a small, far-off clink.
+  function refuse() {
     if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(1200, now);
-    osc.frequency.exponentialRampToValueAtTime(90, now + 0.7);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.28, now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.75);
-    osc.connect(gain);
-    gain.connect(masterGain);
-    osc.start(now);
-    osc.stop(now + 0.78);
+    tone(900, 0.12, "triangle", 0.07, ctx.currentTime);
+  }
+
+  // The slow gate creeping down.
+  function ratchet() {
+    if (!ctx) return;
+    tone(240, 0.05, "square", 0.09, ctx.currentTime);
+  }
+
+  // Q: the echoes let go.
+  function forget() {
+    if (!ctx) return;
+    tone(520, 0.6, "sine", 0.16, ctx.currentTime, { slideTo: 130 });
   }
 
   function winChime() {
@@ -131,5 +106,5 @@ const SFX = (() => {
     node.play().catch(() => {});
   }
 
-  return { start, plateDown, plateUp, doorMove, setCreak, echoSettle, fallWhistle, winChime };
+  return { start, plateDown, plateUp, doorMove, whistle, clang, refuse, ratchet, forget, winChime };
 })();

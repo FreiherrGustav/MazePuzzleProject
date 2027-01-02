@@ -1,16 +1,15 @@
-// Small synth SFX library for level 21 — a mechanical lever/altar/statue
-// set plus the shared fallWhistle/winChime shapes every trap-door level
-// uses. Extended for the three-room rebuild: pickupChime (WHO/DOOR token
-// collection), bounceThud (room 1/2's harmless recoverable failures),
-// commitClunk + sealClang (room 3's commit lever and the portcullis it
-// drops), and a pitch-shifted armSwing for rooms 1/2's affirm/deny axis.
+// Small synth SFX set for level 33 (Chamber of Echoes): plates, the door's
+// portcullis, the sacrificial plate's warning creak, and the soft bell an
+// echo gives when it settles. fallWhistle/winChime match every other
+// trap-door level.
 "use strict";
 
 const SFX = (() => {
   let ctx = null;
   let masterGain = null;
   const SOUND_DIR = "../Sounds/";
-  let exitOrbAudio = null; // "Exit Orb Warp.mp3", preloaded in start()
+  let exitOrbAudio = null;
+  let creakOsc = null, creakGain = null;
 
   function ensureContext() {
     if (ctx) return;
@@ -45,103 +44,70 @@ const SFX = (() => {
     osc.stop(now + dur + 0.02);
   }
 
-  // A single mechanical clunk -- the lever committing to its one pull.
-  function leverPull() {
+  // A plate sinking under weight -- short, dull stone click.
+  function plateDown() {
     if (!ctx) return;
     const now = ctx.currentTime;
-    tone(150, 0.1, "square", 0.28, now);
-    tone(80, 0.16, "sine", 0.2, now + 0.04);
+    tone(110, 0.09, "square", 0.2, now);
+    tone(70, 0.14, "sine", 0.18, now + 0.03);
   }
 
-  // Touching an already-used lever -- a duller, shorter thud, reading as
-  // "this doesn't do anything anymore" rather than a real event.
-  function leverJammed() {
+  // The plate rising again.
+  function plateUp() {
     if (!ctx) return;
     const now = ctx.currentTime;
-    tone(90, 0.08, "square", 0.12, now);
+    tone(80, 0.08, "square", 0.1, now);
   }
 
-  // A low stone-grinding creak as the queried statue's arm swings into
-  // position -- distinct from the lever's own sharper click. `positive`
-  // (rooms 1/2's affirm/deny axis only; omitted for room 3's left/right
-  // swing) nudges the pitch up for an affirm, down for a deny, so the two
-  // read as different events even with the fog hiding the arm itself.
-  function armSwing(positive) {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const base = positive === true ? 85 : positive === false ? 58 : 70;
-    const osc = ctx.createOscillator();
-    osc.type = "sawtooth";
-    osc.frequency.setValueAtTime(base, now);
-    osc.frequency.linearRampToValueAtTime(base - 20, now + 0.4);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.16, now + 0.08);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
-    osc.connect(gain);
-    gain.connect(masterGain);
-    osc.start(now);
-    osc.stop(now + 0.47);
-  }
-
-  // A bright, light click -- picking up a WHO or DOOR token. Distinct
-  // from every other cue in the set (all lower and either sharper or
-  // more mechanical), so "you're now carrying something" reads instantly.
-  function pickupChime() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    tone(880, 0.07, "sine", 0.18, now);
-  }
-
-  // Room 1/2's harmless recoverable failure -- a soft, springy "boing,"
-  // not a zap or a thud, since nothing bad actually happened.
-  function bounceThud() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(220, now);
-    osc.frequency.exponentialRampToValueAtTime(340, now + 0.09);
-    osc.frequency.exponentialRampToValueAtTime(180, now + 0.22);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.22, now + 0.03);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
-    osc.connect(gain);
-    gain.connect(masterGain);
-    osc.start(now);
-    osc.stop(now + 0.28);
-  }
-
-  // Room 3's commit lever -- a heavier, more deliberate clunk than the
-  // altar's own lighter mechanism, reading as "this is final."
-  function commitClunk() {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    tone(120, 0.14, "square", 0.3, now);
-    tone(60, 0.22, "sine", 0.24, now + 0.05);
-  }
-
-  // The portcullis dropping the instant a commit locks in -- a short,
-  // heavy scrape-and-slam.
-  function sealClang() {
+  // Portcullis rising (open) / dropping (closed): a heavy scrape.
+  function doorMove(opening) {
     if (!ctx) return;
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     osc.type = "sawtooth";
-    osc.frequency.setValueAtTime(300, now);
-    osc.frequency.exponentialRampToValueAtTime(40, now + 0.3);
+    osc.frequency.setValueAtTime(opening ? 60 : 160, now);
+    osc.frequency.exponentialRampToValueAtTime(opening ? 120 : 45, now + 0.5);
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.3, now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(opening ? 0.16 : 0.26, now + 0.06);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.55);
     osc.connect(gain);
     gain.connect(masterGain);
     osc.start(now);
-    osc.stop(now + 0.34);
+    osc.stop(now + 0.57);
   }
 
-  // Classic cartoon "falling" slide-whistle -- same shape as every other
-  // level's floor-collapse trap.
+  // The warning on a sacrificial plate: a low drone whose pitch climbs with
+  // `progress` (0..1), silent at 0. Call every frame; it owns one voice.
+  function setCreak(progress) {
+    if (!ctx) return;
+    if (progress <= 0) {
+      if (creakGain) creakGain.gain.setTargetAtTime(0, ctx.currentTime, 0.05);
+      return;
+    }
+    if (!creakOsc) {
+      creakOsc = ctx.createOscillator();
+      creakOsc.type = "sawtooth";
+      creakGain = ctx.createGain();
+      creakGain.gain.value = 0;
+      creakOsc.connect(creakGain);
+      creakGain.connect(masterGain);
+      creakOsc.start();
+    }
+    const t = ctx.currentTime;
+    creakOsc.frequency.setTargetAtTime(48 + progress * 40, t, 0.05);
+    creakGain.gain.setTargetAtTime(0.05 + progress * 0.1, t, 0.05);
+  }
+
+  // An echo settling on its final spot -- a soft two-note bell, quiet enough
+  // to read as a hush, not a reward.
+  function echoSettle() {
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    tone(392, 0.9, "sine", 0.1, now);
+    tone(294, 1.2, "sine", 0.08, now + 0.12);
+  }
+
   function fallWhistle() {
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -158,10 +124,6 @@ const SFX = (() => {
     osc.stop(now + 0.78);
   }
 
-  // Real sample -- "Exit Orb Warp.mp3" -- in place of the old synthesized
-  // four-note chime. Plays whenever the player actually reaches the exit
-  // orb; the separate Music-module victory theme (Music.fadeOutAndStop()
-  // elsewhere, a new track picked up on the next level) is untouched.
   function winChime() {
     if (!exitOrbAudio) return;
     const node = exitOrbAudio.cloneNode();
@@ -169,8 +131,5 @@ const SFX = (() => {
     node.play().catch(() => {});
   }
 
-  return {
-    start, leverPull, leverJammed, armSwing, fallWhistle, winChime,
-    pickupChime, bounceThud, commitClunk, sealClang,
-  };
+  return { start, plateDown, plateUp, doorMove, setCreak, echoSettle, fallWhistle, winChime };
 })();

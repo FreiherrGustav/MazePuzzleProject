@@ -1,3 +1,11 @@
+# Changelog — Echo trials
+
+- Trials XXXIII–XL added to the game: the echo levels, listed on the hub and chained with "Next Trial".
+- Retired the hidden "Ask the Other Statue" level and three echo prototypes (notes kept in DESIGN.md).
+- The verdict ending moved to Trial XL; two of its lines were reworded, and level 32 lost its duplicate closing line.
+- Stats: 40 levels, chapter end added at 40, tiger deaths in trials XXXV–XXXVII now counted.
+- New art: anvil, iron gate, lock signs, plates, bells, floor damage, ladder, bones. Gates slide, swords swing.
+
 # Changelog — The Weighing overhaul
 
 ## Phase 1 — data fixes

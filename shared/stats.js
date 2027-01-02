@@ -26,9 +26,8 @@
 const Stats = (() => {
   const STORAGE_KEY = "sf_stats_v2";
   const LEGACY_KEY = "sf_stats_v1";
-  const TOTAL_LEVELS = 32;   // matches engine-core.js's own LAST_LEVEL -- duplicated independently, same convention music.js uses
-  const BONUS_LEVEL = 33;    // hidden level: tracked per-level, never counted toward totals / highest / shortcuts
-  const CHAPTER_ENDS = [1, 7, 12, 18, 25, 28, 32];
+  const TOTAL_LEVELS = 40;   // matches engine-core.js's own LAST_LEVEL -- duplicated independently, same convention music.js uses
+  const CHAPTER_ENDS = [1, 7, 12, 18, 25, 28, 32, 40];
 
   // A "pace" is accumulated player travel, not frames: PACE_PX of actual
   // movement. Every level runs MAX_SPEED = 230 px/s, so 80 px is ~2.9
@@ -82,7 +81,7 @@ const Stats = (() => {
       paceRemainder: 0,          // sub-pace px carried between saves
       levelsCompleted: [],       // distinct level numbers (replays don't double count)
       flawlessCompletions: 0,    // every flawless win, replays included (kept for v1 continuity)
-      highestLevel: 0,           // highest level REACHED (1..32)
+      highestLevel: 0,           // highest level REACHED (1..40)
       bonusReached: false,
       shortcuts: 0,              // first arrivals at a level with an earlier level still uncompleted
       replays: 0,                // arrivals at a level already completed
@@ -216,16 +215,12 @@ const Stats = (() => {
     const firstVisit = e.visits === 0;
     const alreadyCompleted = stats.levelsCompleted.indexOf(n) !== -1;
     e.visits += 1;
-    if (n === BONUS_LEVEL) {
-      stats.bonusReached = true;
-    } else {
-      if (n > stats.highestLevel) stats.highestLevel = n;
-      if (alreadyCompleted) stats.replays += 1;
-      if (firstVisit && n > 1) {
-        let skipped = false;
-        for (let i = 1; i < n; i++) if (stats.levelsCompleted.indexOf(i) === -1) { skipped = true; break; }
-        if (skipped) stats.shortcuts += 1;
-      }
+    if (n > stats.highestLevel) stats.highestLevel = n;
+    if (alreadyCompleted) stats.replays += 1;
+    if (firstVisit && n > 1) {
+      let skipped = false;
+      for (let i = 1; i < n; i++) if (stats.levelsCompleted.indexOf(i) === -1) { skipped = true; break; }
+      if (skipped) stats.shortcuts += 1;
     }
     lastMoveAt = lastClockAt = (typeof performance !== "undefined" ? performance.now() : 0);
     save();

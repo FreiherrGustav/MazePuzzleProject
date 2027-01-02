@@ -1,20 +1,10 @@
-// Sounds for level 38 (The Deep): the tiger's recordings plus a few synth
-// cues for the plate, the gate and forgetting.
+// Sounds for level 38 (The Four Paths): synth cues, as the echo levels use.
 "use strict";
 
 const SFX = (() => {
   let ctx = null;
   let masterGain = null;
-  const SOUND_DIR = "../Sounds/";
-  const FILES = {
-    purr: "sleeping tiger purr.mp3",
-    roar: "tiger_roar_#1-1784396563675.mp3",
-    chomp: "cartoon_tiger_eating_#2-1784396891920.mp3",
-    burp: "cartoon_tiger_burp_#3-1784396920341.mp3",
-    scream: "Goat Scream - Sound Effect (HD).mp3",
-    win: "Exit Orb Warp.mp3",
-  };
-  const clips = {};
+  let win = null;
 
   function start() {
     if (!ctx) {
@@ -22,29 +12,10 @@ const SFX = (() => {
       masterGain = ctx.createGain();
       masterGain.gain.value = 0.5;
       masterGain.connect(ctx.destination);
-      for (const [key, name] of Object.entries(FILES)) {
-        clips[key] = new Audio(SOUND_DIR + encodeURIComponent(name));
-        clips[key].preload = "auto";
-      }
-      clips.purr.loop = true;
+      win = new Audio("../Sounds/" + encodeURIComponent("Exit Orb Warp.mp3"));
+      win.preload = "auto";
     }
     if (ctx.state === "suspended") ctx.resume();
-  }
-
-  function play(key, volume) {
-    if (!clips[key]) return;
-    const node = clips[key].cloneNode();
-    node.volume = volume;
-    node.play().catch(() => {});
-  }
-
-  // The purr swells as you near a sleeping tiger; 0 stops it.
-  function purr(volume) {
-    const p = clips.purr;
-    if (!p) return;
-    if (volume <= 0.01) { if (!p.paused) p.pause(); return; }
-    p.volume = Math.min(1, volume);
-    if (p.paused) p.play().catch(() => {});
   }
 
   function tone(freq, dur, type, peak, slideTo) {
@@ -66,19 +37,17 @@ const SFX = (() => {
 
   return {
     start,
-    purr,
-    roar: () => play("roar", 0.6),
-    scream: () => play("scream", 0.5),
-    chomp: () => play("chomp", 0.6),
-    burp: () => play("burp", 0.6),
-    winChime: () => play("win", 0.7),
     plateDown: () => { tone(110, 0.09, "square", 0.2); tone(70, 0.14, "sine", 0.18); },
     plateUp: () => tone(80, 0.08, "square", 0.1),
-    gateMove: (opening, k = 1) => tone((opening ? 60 : 160) * k, 0.55, "sawtooth", opening ? 0.2 : 0.26, (opening ? 120 : 45) * k),
-    forget: () => tone(520, 0.6, "sine", 0.16, 130),
+    // stone grinding as the sword moves; up for yes, down for no
+    armSwing: (yes) => tone(yes ? 130 : 260, 0.4, "sawtooth", 0.14, yes ? 260 : 130),
+    // two notes when a statue speaks for the other
+    linked: () => { tone(392, 0.9, "sine", 0.12); tone(587, 1.1, "sine", 0.08); },
+    doorsOpen: () => tone(60, 0.8, "sawtooth", 0.24, 150),
     whistle: (dur) => tone(1500, dur, "sine", 0.18, 320),
     clang: (k = 1) => { tone(70, 0.25, "sine", 0.5 * k, 40); tone(523, 0.9, "triangle", 0.2 * k); tone(1244, 0.6, "square", 0.05 * k); tone(1870, 0.4, "sine", 0.08 * k); },
-    refuse: () => tone(900, 0.12, "triangle", 0.07),
     fallWhistle: () => tone(1200, 0.7, "sine", 0.28, 90),
+    forget: () => tone(520, 0.6, "sine", 0.16, 130),
+    winChime: () => { if (!win) return; const n = win.cloneNode(); n.volume = 0.7; n.play().catch(() => {}); },
   };
 })();

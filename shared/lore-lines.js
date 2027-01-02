@@ -11,7 +11,7 @@
 //   slot      anchors only: "open" (top) or "close" (bottom). Default "open".
 //   order     anchors only: sort within a slot, lowest first. Default 0.
 //   chapters  "*" (every chapter end) or an array of level numbers,
-//             e.g. [1, 7, 12, 18, 25, 28, 32].
+//             e.g. [1, 7, 12, 18, 25, 28, 32, 40].
 //   tags      free-form category labels, for your own filtering/searching.
 //   when(s)   optional. Returns true if the line is eligible. `s` is the
 //             stats snapshot plus the derived values listed below.
@@ -91,8 +91,7 @@ const LoreLines = (() => {
       text: "Whoever else is watching this has not said whether that disappoints them." },
     { id: "close.32", kind: "anchor", slot: "close", order: 1, chapters: [32], quiet: true, tags: ["closing"],
       text: "Whoever has been counting has not said whether the counting is finished." },
-    { id: "close.32.final", kind: "anchor", slot: "close", order: 2, chapters: [32], tags: ["closing", "verdict"],
-      text: "The weighing is complete. You will be informed. You will not be informed." },
+
 
     // ======================================================================
     // ANCHORS -- CHAPTER 28 (the Minotaur chapter). Fixed logic: the
@@ -255,16 +254,16 @@ const LoreLines = (() => {
   ];
 
   // ======================================================================
-  // LEVEL 33 -- THE VERDICT (hidden bonus level). Same engine; these
+  // LEVEL 40 -- THE VERDICT (the last level). Same engine; these
   // anchors replace the usual opening/closing. The ledger table and the
   // "copy ledger" button come from LEDGER_ROWS below.
   // ======================================================================
   LINES.push(
-    { id: "open.33", kind: "anchor", slot: "open", chapters: [33], tags: ["verdict"],
-      text: "The trial demanded {totalLevels} {pl:totalLevels|offering|offerings}. You have laid {levelsCompletedCount} upon the altar. A thirty-third was not requested." },
-    { id: "close.33", kind: "anchor", slot: "close", order: 1, chapters: [33], quiet: true, tags: ["verdict"],
-      text: "No such trial was prescribed. It has been entered regardless." },
-    { id: "close.33.final", kind: "anchor", slot: "close", order: 2, chapters: [33], tags: ["verdict"],
+    { id: "open.40", kind: "anchor", slot: "open", chapters: [40], tags: ["verdict"],
+      text: "The trial demanded {totalLevels} {pl:totalLevels|offering|offerings}. You have laid {levelsCompletedCount} upon the altar. Nothing further was requested." },
+    { id: "close.40", kind: "anchor", slot: "close", order: 1, chapters: [40], quiet: true, tags: ["verdict"],
+      text: "No further trial is prescribed. One may be entered regardless." },
+    { id: "close.40.final", kind: "anchor", slot: "close", order: 2, chapters: [40], tags: ["verdict"],
       text: "The weighing is complete. You will be informed. You will not be informed." }
   );
 
@@ -318,12 +317,12 @@ const LoreLines = (() => {
   // ======================================================================
   const CONFIG = {
     // Reactive lines drawn per appearance, by level.
-    reactiveCount: { 1: 2, 7: 2, 12: 2, 18: 3, 25: 3, 28: 2, 32: 4, 33: 3 },
+    reactiveCount: { 1: 2, 7: 2, 12: 2, 18: 3, 25: 3, 28: 2, 32: 4, 40: 3 },
     micro: { enabled: true, fadeInMs: 500, holdMs: 3200, fadeOutMs: 900 },
     // DELIBERATE MISCOUNT -- default OFF. When enabled, about 1 in 12
     // numbers shown in reactive/wildcard lines is off by a small amount, and
     // a correction line appears at the next appearance. The opening line,
-    // the ledger table and the level-33 verdict are never touched.
+    // the ledger table and the final verdict are never touched.
     miscount: {
       enabled: false,
       chance: 1 / 12,

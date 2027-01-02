@@ -1,4 +1,4 @@
-// Sounds for level 39 (The Two Witnesses): synth cues, as the echo levels use.
+// Sounds for level 39 (The Doubtful Witnesses): synth cues, as the echo levels use.
 "use strict";
 
 const SFX = (() => {
@@ -47,6 +47,7 @@ const SFX = (() => {
     whistle: (dur) => tone(1500, dur, "sine", 0.18, 320),
     clang: (k = 1) => { tone(70, 0.25, "sine", 0.5 * k, 40); tone(523, 0.9, "triangle", 0.2 * k); tone(1244, 0.6, "square", 0.05 * k); tone(1870, 0.4, "sine", 0.08 * k); },
     fallWhistle: () => tone(1200, 0.7, "sine", 0.28, 90),
+    refuse: () => tone(900, 0.12, "triangle", 0.07),
     forget: () => tone(520, 0.6, "sine", 0.16, 130),
     winChime: () => { if (!win) return; const n = win.cloneNode(); n.volume = 0.7; n.play().catch(() => {}); },
   };

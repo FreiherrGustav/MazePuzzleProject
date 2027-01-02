@@ -17,24 +17,44 @@ const state = {
   phase: "playing", // playing -> ending | falling -> playing ; playing -> won
   player: { x: MAZE.start.x, y: MAZE.start.y },
   correct: 0,        // which door, this life
-  liar: "A",         // which statue lies, this life
-  answers: {},       // statue id -> { pair, yes, linked }
+  liars: {},         // statue id -> does it lie, this life
+  answers: {},       // statue id + pair -> yes (bool), once it has spoken
   attended: {},      // statue id -> someone stands before it
   pressed: {},       // plate key -> bool
   dwell: {},         // stone key -> seconds someone has stood on it
   unlocked: false,
+  chosen: null,      // the door taken this life
+  clues: [],         // per door, an order of the four signs; one is true
+  entered: [],       // signs trodden at the lock
+  solved: false,
   timer: 0, accum: 0, now: 0, wantsAnvil: false,
 };
 
-// Every life: a new right door and a new liar. Nothing learned carries over
+// Four different orders, one behind each door.
+function rollClues() {
+  const clues = [];
+  while (clues.length < MAZE.doors.length) {
+    const order = MAZE.signs.slice();
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    if (!clues.some((c) => c.join() === order.join())) clues.push(order);
+  }
+  return clues;
+}
+
+// Every life: a new right door and new liars. Nothing learned carries over
 // except how to ask.
 function respawn() {
   Object.assign(state.player, MAZE.start);
   state.phase = "playing";
   state.correct = Math.floor(Math.random() * MAZE.doors.length);
-  state.liar = Math.random() < 0.5 ? "A" : "B";
+  for (const s of MAZE.statues) state.liars[s.id] = Math.random() < 0.5;
   state.answers = {}; state.attended = {}; state.pressed = {}; state.dwell = {};
   state.unlocked = false;
+  state.chosen = null; state.entered = []; state.solved = false;
+  state.clues = rollClues();
   state.timer = 0; state.accum = 0; state.wantsAnvil = false;
   echo.beginLife(MAZE.start.x, MAZE.start.y);
   for (const e of echo.sys.echoes) e.landed = false;
@@ -61,15 +81,14 @@ Engine.wireWinButtons();
 // ============================================================================
 
 const near = (a, spot) => Math.hypot(a.x - spot.x, a.y - spot.y) < spot.r;
-const other = (id) => MAZE.statues.find((s) => s.id !== id);
 
-// What statue `id` answers to "is it one of these doors?". Spoken for itself,
-// it depends on whether it is the liar. Spoken for the other -- someone stands
-// before that one -- exactly one lie is always in the chain.
-function answerOf(id, pair, linked) {
-  const truth = MAZE.pairs[pair].includes(state.correct);
-  if (linked) return !truth;
-  return state.liar === id ? !truth : truth;
+// What a statue says the NEXT one would answer. Its own lie and the other's are
+// both in the chain, so the truth comes through unless exactly one of them lies.
+function answerOf(s, pair) {
+  const truth = pair === "test"
+    ? bodies().some((b) => near(b, MAZE.testPlate))
+    : MAZE.pairs[pair].includes(state.correct);
+  return truth !== (state.liars[s.id] !== state.liars[s.next]);
 }
 
 // The player, plus each echo. A finished echo leaves its anvil behind, and
@@ -81,33 +100,36 @@ function press(key, on) {
   state.pressed[key] = on;
 }
 
+// A statue speaks only while someone stands before the one it looks at. It
+// never speaks for itself: its own word beside a borrowed one would give the
+// door away without the whole ring.
 function updateStatues(dt) {
   const all = bodies();
+  press("test", all.some((b) => near(b, MAZE.testPlate)));
   for (const s of MAZE.statues) {
+    if (!s.listen) continue;
     state.attended[s.id] = all.some((b) => near(b, s.listen));
     press(s.id, state.attended[s.id]);
   }
   for (const s of MAZE.statues) {
-    const linked = state.attended[other(s.id).id];
     for (const stone of s.stones) {
-      const on = all.some((b) => near(b, stone));
       const key = s.id + stone.pair;
+      const on = all.some((b) => near(b, stone));
       press(key, on);
-      state.dwell[key] = on ? (state.dwell[key] || 0) + dt : 0;
-      if (state.dwell[key] < ASK_TIME) continue;
-      const was = state.answers[s.id];
-      if (was && was.linked && !linked) continue; // a borrowed answer stands until another replaces it
-      const yes = answerOf(s.id, stone.pair, linked);
-      if (was && was.pair === stone.pair && was.linked === linked && was.yes === yes) continue;
-      state.answers[s.id] = { pair: stone.pair, yes, linked };
-      SFX.armSwing(yes);
-      if (linked) SFX.linked();
+      const was = state.dwell[key] || 0;
+      state.dwell[key] = on ? was + dt : 0;
+      if (state.dwell[key] < ASK_TIME || key in state.answers) continue;
+      if (!state.attended[s.next]) {
+        if (was < ASK_TIME) SFX.refuse();
+        continue;
+      }
+      state.answers[key] = answerOf(s, stone.pair);
+      SFX.armSwing(state.answers[key]);
+      SFX.linked();
     }
   }
-  // The doors open only once both witnesses have spoken for each other, about
-  // different things -- which is exactly enough to know the door.
-  const a = state.answers.A, b = state.answers.B;
-  if (!state.unlocked && a && b && a.linked && b.linked && a.pair !== b.pair) {
+  // The doors open on the two answers about them. Testing a witness is up to you.
+  if (!state.unlocked && "Aleft" in state.answers && "Balternate" in state.answers) {
     state.unlocked = true;
     SFX.doorsOpen();
   }
@@ -118,7 +140,15 @@ function updateStatues(dt) {
 // ============================================================================
 
 function currentFloorList() {
-  return MAZE.floors.concat(state.unlocked ? MAZE.doors.map((d) => d.floor) : []);
+  let floors = MAZE.floors;
+  if (state.chosen !== null) {
+    const d = MAZE.doors[state.chosen];
+    floors = floors.concat(d.mouth, d.rest, MAZE.hall);
+    if (state.solved) floors = floors.concat(MAZE.exitFloor);
+  } else if (state.unlocked) {
+    floors = floors.concat(MAZE.doors.map((d) => d.mouth));
+  }
+  return floors;
 }
 
 function resolveStatues(p) {
@@ -135,16 +165,32 @@ function dropAnvil() {
   SFX.whistle(IMPACT_AT);
 }
 
-// The wrong door is not a death that leaves an echo: it only ends this life.
 function checkDoors() {
-  if (!state.unlocked || state.player.y > MAZE.doorLine) return;
+  if (state.chosen !== null || !state.unlocked || state.player.y > MAZE.commitLine) return;
   const i = MAZE.doors.findIndex((d) => Math.abs(state.player.x - d.x) < 30);
-  if (i === state.correct) {
-    state.phase = "won";
-    interact.setInteractUIVisible(false);
-    SFX.winChime();
-    Music.fadeOutAndStop();
-    document.getElementById("winPanel").classList.remove("hidden");
+  if (i < 0) return;
+  state.chosen = i;
+  SFX.plateUp();
+}
+
+// The lock takes one order, judged only when all four are in. Only the living
+// can work it.
+function updateLock(dt) {
+  if (state.chosen === null || state.solved) return;
+  for (const plate of MAZE.lock) {
+    const key = "lock" + plate.sign;
+    const on = near(state.player, plate);
+    const was = state.dwell[key] || 0;
+    state.dwell[key] = on ? was + dt : 0;
+    if (was < ASK_TIME && state.dwell[key] >= ASK_TIME && !state.entered.includes(plate.sign)) {
+      state.entered.push(plate.sign);
+      SFX.plateDown();
+    }
+  }
+  if (state.entered.length < MAZE.signs.length) return;
+  if (state.entered.join() === state.clues[state.correct].join()) {
+    state.solved = true;
+    SFX.doorsOpen();
     return;
   }
   state.phase = "falling";
@@ -152,6 +198,15 @@ function checkDoors() {
   Music.noteDeath();
   SFX.fallWhistle();
   Engine.playFallScream();
+}
+
+function checkExit() {
+  if (!state.solved || Math.hypot(state.player.x - MAZE.exit.x, state.player.y - MAZE.exit.y) > MAZE.objectiveR) return;
+  state.phase = "won";
+  interact.setInteractUIVisible(false);
+  SFX.winChime();
+  Music.fadeOutAndStop();
+  document.getElementById("winPanel").classList.remove("hidden");
 }
 
 function finishEchoes() {
@@ -183,6 +238,8 @@ function worldStep(dt) {
   updateStatues(dt);
   if (wantsAnvil && echo.sys.lifeTime > 0.5) { dropAnvil(); return; }
   checkDoors();
+  updateLock(dt);
+  if (state.phase === "playing") checkExit();
 }
 
 function update(dt) {
@@ -213,6 +270,7 @@ swordImg.src = "sword.png";
 function disc(x, y, r, fill) { ctx.fillStyle = fill; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); }
 
 function drawAnvil(x, y, scale, color) {
+  if (!color && Sprites.anvil(ctx, x, y, scale)) return;
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(scale, scale);
@@ -227,10 +285,23 @@ function drawAnvil(x, y, scale, color) {
   ctx.restore();
 }
 
-// Four dots, one per door; the ones asked about are filled.
+// The test question: a figure standing on a plate.
+function drawTestMark(x, y, k, color) {
+  ctx.fillStyle = ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.ellipse(x, y + 6 * k, 9 * k, 3 * k, 0, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(x, y - 7 * k, 2.5 * k, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(x, y - 4 * k); ctx.lineTo(x, y + 2 * k);
+  ctx.moveTo(x - 3 * k, y + 6 * k); ctx.lineTo(x, y + 2 * k); ctx.lineTo(x + 3 * k, y + 6 * k);
+  ctx.stroke();
+}
+
+// A question: four dots, one per door; the ones asked about are filled.
 function drawPairMark(x, y, pair, color, gap) {
   ctx.fillStyle = ctx.strokeStyle = color;
   ctx.lineWidth = 1;
+  if (pair === "test") { drawTestMark(x, y - gap / 2, gap / 8, color); return; }
   for (let i = 0; i < 4; i++) {
     ctx.beginPath(); ctx.arc(x + (i - 1.5) * gap, y, gap * 0.32, 0, Math.PI * 2);
     if (MAZE.pairs[pair].includes(i)) ctx.fill(); else ctx.stroke();
@@ -242,11 +313,13 @@ function drawPlate(spot, held) {
   ctx.strokeStyle = held ? "rgba(255,190,110,0.8)" : "#4a4e63";
   ctx.lineWidth = 3;
   ctx.beginPath(); ctx.arc(spot.x, spot.y, spot.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  Sprites.plate(ctx, spot.x, spot.y, spot.r, held, held && "rgba(255,190,110,0.8)");
 }
 
 // Sword up for yes, down for no, half raised before any question.
 function drawStatue(s) {
-  const a = state.answers[s.id];
+  const given = Object.keys(state.answers).filter((k) => k.startsWith(s.id));
+  const a = state.answers[given[given.length - 1]];
   const W = 64, BASE = 36;
   ctx.save();
   ctx.translate(s.x, s.y);
@@ -258,7 +331,7 @@ function drawStatue(s) {
       const scale = (W / statueImg.naturalWidth) * 1.5;
       const sw = swordImg.naturalWidth * scale, sh = swordImg.naturalHeight * scale;
       ctx.translate(0, BASE - h + 178 * (W / statueImg.naturalWidth));
-      ctx.rotate(!a ? -0.35 : a.yes ? Math.PI : 0);
+      ctx.rotate(Sprites.ease("sword" + s.id, a === undefined ? -0.35 : a ? Math.PI : 0, 7));
       ctx.drawImage(swordImg, -sw / 2, 0, sw, sh);
     }
   } else {
@@ -268,26 +341,71 @@ function drawStatue(s) {
   ctx.restore();
 }
 
+// Who looks at whom: a carved ring of chevrons, each stretch lighting once
+// that statue has spoken.
+function drawRing() {
+  for (const s of MAZE.statues.filter((o) => o.next)) {
+    const t = MAZE.statues.find((o) => o.id === s.next);
+    const dx = t.x - s.x, dy = t.y - s.y, a = Math.atan2(dy, dx), len = Math.hypot(dx, dy);
+    ctx.strokeStyle = (s.id + s.stones[0].pair) in state.answers ? `rgba(${ECHO_RGB},0.8)` : "#5a5648";
+    ctx.lineWidth = 2;
+    for (let d = 50; d < len - 40; d += 22) {
+      ctx.save();
+      ctx.translate(s.x + (dx / len) * d, s.y + (dy / len) * d);
+      ctx.rotate(a);
+      ctx.beginPath(); ctx.moveTo(-4, -6); ctx.lineTo(3, 0); ctx.lineTo(-4, 6); ctx.stroke();
+      ctx.restore();
+    }
+  }
+}
+
 function drawFeatures() {
   ctx.save();
+  drawRing();
+  // the test plate: a double ring, marked like the stones that ask about it
+  const t = MAZE.testPlate;
+  drawPlate(t, state.pressed.test);
+  ctx.strokeStyle = "#a89c82";
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.arc(t.x, t.y, t.r + 6, 0, Math.PI * 2); ctx.stroke();
+  drawTestMark(t.x, t.y, 1.3, "#a89c82");
   for (const s of MAZE.statues) {
-    drawPlate(s.listen, state.pressed[s.id]);
+    if (s.listen) drawPlate(s.listen, state.pressed[s.id]);
     for (const stone of s.stones) {
       drawPlate(stone, state.pressed[s.id + stone.pair]);
       drawPairMark(stone.x, stone.y, stone.pair, "#a89c82", 7);
     }
   }
-  // bars across the four doorways
-  if (!state.unlocked) {
-    ctx.strokeStyle = "#6a6256";
-    ctx.lineWidth = 3;
-    for (const d of MAZE.doors) {
-      for (let bx = d.x - 24; bx <= d.x + 24; bx += 12) {
-        ctx.beginPath(); ctx.moveTo(bx, MAZE.barY - 14); ctx.lineTo(bx, MAZE.barY + 8); ctx.stroke();
-      }
+  // bars across whichever doorways are shut
+  ctx.strokeStyle = "#6a6256";
+  ctx.lineWidth = 3;
+  MAZE.doors.forEach((d, n) => {
+    const open = state.chosen === null ? state.unlocked : state.chosen === n;
+    if (Sprites.gate(ctx, d.x, MAZE.barY + 8, open ? 1 : 0, 60) || open) return;
+    for (let bx = d.x - 24; bx <= d.x + 24; bx += 12) {
+      ctx.beginPath(); ctx.moveTo(bx, MAZE.barY - 14); ctx.lineTo(bx, MAZE.barY + 8); ctx.stroke();
     }
+  });
+  // the carving at the end of the path taken
+  if (state.chosen !== null) {
+    const c = MAZE.doors[state.chosen].carving;
+    ctx.fillStyle = "#1c1e2e";
+    ctx.fillRect(c.x - 50, c.y - 16, 100, 32);
+    state.clues[state.chosen].forEach((sign, i) => drawSign(c.x + (i - 1.5) * 23, c.y, sign, 8, "#d8c9a0"));
   }
+  // the lock
+  for (const plate of MAZE.lock) {
+    const down = state.entered.includes(plate.sign);
+    drawPlate(plate, down);
+    drawSign(plate.x, plate.y, plate.sign, 10, down ? "#ffd9a0" : "#a89c82");
+  }
+  for (let i = 0; i < MAZE.signs.length; i++) disc(426 + i * 16, 272, 4, i < state.entered.length ? "#ffd9a0" : "#3a3d4d");
+  if (state.solved) Engine.drawOrb(ctx, MAZE.exit, MAZE.objectiveR, { color: "rgba(90, 220, 140, 0.9)", glow: true });
   ctx.restore();
+}
+
+function drawSign(x, y, sign, r, color) {
+  Sprites.sign(ctx, sign, x, y, r * 2.8, color);
 }
 
 function drawEcho(e) {
@@ -391,25 +509,10 @@ function drawPlayer() {
   }
 }
 
-// One lamp per witness over the doors: lit once it has spoken for the other,
-// showing what it was asked about. Two lamps asking the same thing open nothing.
-function drawLamps() {
-  MAZE.statues.forEach((s, i) => {
-    const a = state.answers[s.id], x = 420 + i * 60, y = 45;
-    const lit = !!(a && a.linked);
-    disc(x, y, 9, lit ? `rgba(${ECHO_RGB},0.9)` : "#23263a");
-    ctx.strokeStyle = state.unlocked ? "#ffd9a0" : "#4a4e63";
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(x, y, 12, 0, Math.PI * 2); ctx.stroke();
-    if (lit) drawPairMark(x, y + 22, a.pair, `rgb(${ECHO_RGB})`, 8);
-  });
-}
-
-// Above the fog: what each witness has said, who is attended, where the echo
-// is, and -- while you fall -- which door it was.
+// Above the fog: what each statue has said, who is attended, where the echoes
+// are.
 function drawThroughFog() {
   ctx.save();
-  drawLamps();
   for (const s of MAZE.statues) {
     if (state.attended[s.id]) {
       const g = ctx.createRadialGradient(s.x, s.y - 20, 0, s.x, s.y - 20, 46);
@@ -417,17 +520,19 @@ function drawThroughFog() {
       g.addColorStop(1, `rgba(${ECHO_RGB},0)`);
       disc(s.x, s.y - 20, 46, g);
     }
-    const a = state.answers[s.id];
-    if (!a) continue;
-    const color = a.linked ? `rgb(${ECHO_RGB})` : "rgba(200,200,205,0.6)";
-    const y = s.y - 88;
-    drawPairMark(s.x, y, a.pair, color, 11);
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    if (a.yes) { ctx.moveTo(s.x - 9, y + 16); ctx.lineTo(s.x - 2, y + 23); ctx.lineTo(s.x + 10, y + 10); }
-    else { ctx.moveTo(s.x - 8, y + 10); ctx.lineTo(s.x + 8, y + 24); ctx.moveTo(s.x + 8, y + 10); ctx.lineTo(s.x - 8, y + 24); }
-    ctx.stroke();
+    // its two answers side by side: the question, then tick or cross
+    s.stones.forEach((stone, i) => {
+      const a = state.answers[s.id + stone.pair];
+      if (a === undefined) return;
+      const color = `rgb(${ECHO_RGB})`, x = s.x + (i ? 24 : -24), y = s.y - 88;
+      drawPairMark(x, y, stone.pair, color, 10);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      if (a) { ctx.moveTo(x - 9, y + 16); ctx.lineTo(x - 2, y + 23); ctx.lineTo(x + 10, y + 10); }
+      else { ctx.moveTo(x - 8, y + 10); ctx.lineTo(x + 8, y + 24); ctx.moveTo(x + 8, y + 10); ctx.lineTo(x - 8, y + 24); }
+      ctx.stroke();
+    });
   }
   for (const e of echo.states()) {
     if (e.settled) continue;
@@ -435,13 +540,6 @@ function drawThroughFog() {
     g.addColorStop(0, `rgba(${ECHO_RGB},0.4)`);
     g.addColorStop(1, `rgba(${ECHO_RGB},0)`);
     disc(e.x, e.y, 14, g);
-  }
-  if (state.phase === "falling") {
-    const d = MAZE.doors[state.correct];
-    const g = ctx.createRadialGradient(d.x, 140, 0, d.x, 140, 55);
-    g.addColorStop(0, "rgba(90,220,140,0.8)");
-    g.addColorStop(1, "rgba(90,220,140,0)");
-    disc(d.x, 140, 55, g);
   }
   ctx.restore();
 }
@@ -468,16 +566,27 @@ function drawHud() {
   ctx.restore();
 }
 
+// The camera only ever moves up and down.
+const cameraY = () => Math.max(0, Math.min(state.player.y - CANVAS_H / 2, MAZE.world.h - CANVAS_H));
+
 function render() {
-  Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, state.player, FOG_RADIUS, () => {
+  const cam = cameraY();
+  const torches = MAZE.torches.map((t) => ({ x: t.x, y: t.y - cam }));
+  Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, { x: state.player.x, y: state.player.y - cam }, FOG_RADIUS, () => {
+    ctx.save();
+    ctx.translate(0, -cam);
     Engine.drawFloors(ctx, currentFloorList(), { litColor: FLOOR_LIT });
     Engine.drawTorches(ctx, MAZE.torches, { color: TORCH_COLOR });
     drawFeatures();
     for (const s of MAZE.statues) drawStatue(s);
     drawEchoes();
     drawPlayer();
-  }, { torches: MAZE.torches });
+    ctx.restore();
+  }, { torches });
+  ctx.save();
+  ctx.translate(0, -cam);
   drawThroughFog();
+  ctx.restore();
   drawHud();
 }
 

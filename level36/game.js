@@ -12,8 +12,8 @@ const ECHO_RGB = "150,190,255";
 // tiger whatever the frame rate is.
 const STEP = 1 / 60;
 
-const WAKE_TIME = 1.1;   // from being disturbed to the charge: long enough to choose where to be caught
-const EYES_OPEN = 0.6;   // ...of which this much is still spent sound asleep
+const WAKE_TIME = 0.9;   // a lighter sleeper than level 35: see tools/echo36-harness.js
+const EYES_OPEN = 0.5;   // ...of which this much is still spent sound asleep
 const CHARGE_SPEED = MAX_SPEED * 1.4;
 const WALK_SPEED = 110;
 const EAT_TIME = 2.5;
@@ -22,47 +22,37 @@ const TIGER_R = 22;
 const CATCH_DIST = (TIGER_R + PLAYER_R) * 0.8;
 const GATE_RISE = 0.6;   // seconds of steady weight to lift the gate
 const EATEN_TIME = 1.6;
-const BANNER_TIME = 3;
 
-const echo = Echo.create({ maxEchoes: 1 });
+const echo = Echo.create({ maxEchoes: MAZE.maxEchoes });
 
 const state = {
   phase: "playing", // playing -> eaten -> playing ; playing -> won
-  roomId: "meal",
   player: { x: MAZE.start.x, y: MAZE.start.y },
   tiger: null,      // { x, y, mode, t, prey, facing, runPhase, r }
-  weight: 0,        // 0..GATE_RISE
-  gateOpen: false,
-  pressed: false,
+  weight: {},       // gate id -> 0..GATE_RISE
+  open: {},         // gate id -> bool
+  pressed: {},      // plate id -> bool
   eatenTimer: 0,
-  banner: 0,
   accum: 0,
   now: 0,
 };
 
-function room() { return MAZE.rooms[state.roomId]; }
-
-function loadRoom(id) {
-  state.roomId = id;
-  state.banner = BANNER_TIME;
-  echo.clear();
-  echo.setMax(room().maxEchoes);
-  respawn();
-}
-
-// A new life resets the whole world: tiger asleep at home, gate down.
+// A new life resets the whole world: tiger asleep at home, gates down.
 function respawn() {
+  // counted while the phase still says how the life ended
+  if (state.phase === "eaten") { Music.noteDeath(); Music.setIntense(false); }
   state.player.x = MAZE.start.x;
   state.player.y = MAZE.start.y;
   state.phase = "playing";
-  state.weight = 0;
-  state.gateOpen = false;
-  state.pressed = false;
+  state.weight = {};
+  state.open = {};
+  state.pressed = {};
   state.eatenTimer = 0;
   state.accum = 0;
-  const h = room().tigerHome;
+  const h = MAZE.tigerHome;
   state.tiger = { x: h.x, y: h.y, mode: "asleep", t: 0, prey: null, facing: 0, runPhase: 0, r: TIGER_R };
   echo.beginLife(MAZE.start.x, MAZE.start.y);
+  for (const e of echo.sys.echoes) e.eaten = false;
 }
 
 function forgetEchoes() {
@@ -89,18 +79,14 @@ Engine.wireWinButtons();
 // Floors, prey and the tiger
 // ============================================================================
 
-function tigerIsHome() {
-  const h = room().tigerHome;
-  return Math.hypot(state.tiger.x - h.x, state.tiger.y - h.y) < 70; // still filling the doorway
+// Echoes still walking: not yet at their end, and not eaten.
+function liveEchoes() { return echo.states().filter((e) => !e.settled && !e.echo.eaten); }
+
+function tigerFloorList() {
+  return MAZE.floors.concat(MAZE.gates.filter((g) => state.open[g.id]).map(gapFloor));
 }
 
-function currentFloorList() {
-  const r = room();
-  const list = r.floors.slice();
-  if (r.mouth && !tigerIsHome()) list.push(gapFloor(r.mouth));
-  if (r.gate && state.gateOpen) list.push(gapFloor(r.gate));
-  return list;
-}
+function currentFloorList() { return tigerFloorList().concat(MAZE.niche); }
 
 function onGround(p) {
   const g = MAZE.ground;
@@ -109,15 +95,15 @@ function onGround(p) {
 
 // Echoes first, so a tie goes to the earlier self.
 function findPrey() {
-  for (const e of echo.states()) {
-    if (!e.settled && onGround(e)) return e.echo;
+  for (const e of liveEchoes()) {
+    if (onGround(e)) return e.echo;
   }
   return onGround(state.player) ? "player" : null;
 }
 
 function preyPosition(prey) {
   if (prey === "player") return state.player;
-  return echo.states().find((e) => e.echo === prey) || null;
+  return liveEchoes().find((e) => e.echo === prey) || null;
 }
 
 function moveTiger(tx, ty, speed, dt, floors) {
@@ -147,7 +133,10 @@ function updateTiger(dt) {
   t.t += dt;
   if (t.mode === "asleep") {
     const prey = findPrey();
-    if (prey) { t.mode = "waking"; t.t = 0; t.prey = prey; }
+    if (prey) {
+      t.mode = "waking"; t.t = 0; t.prey = prey;
+      if (prey === "player" && typeof Stats !== "undefined") Stats.recordTigerEncounter();
+    }
   } else if (t.mode === "waking") {
     const p = preyPosition(t.prey);
     if (!p || !onGround(p)) {
@@ -160,9 +149,15 @@ function updateTiger(dt) {
   } else if (t.mode === "charging") {
     // Once it charges there is no stepping back: it follows wherever you go.
     const p = preyPosition(t.prey);
-    if (p) moveTiger(p.x, p.y, CHARGE_SPEED, dt, currentFloorList());
-    if (t.prey === "player" && Math.hypot(state.player.x - t.x, state.player.y - t.y) < CATCH_DIST) {
+    if (p) moveTiger(p.x, p.y, CHARGE_SPEED, dt, tigerFloorList());
+    // An echo can be caught as surely as you can.
+    if (p && t.prey !== "player" && Math.hypot(p.x - t.x, p.y - t.y) < CATCH_DIST) {
+      t.prey.eaten = true;
+      startMeal(p.x, p.y);
+    } else if (t.prey === "player" && Math.hypot(state.player.x - t.x, state.player.y - t.y) < CATCH_DIST) {
       echo.commitDeath(state.player.x, state.player.y);
+      if (typeof Stats !== "undefined") Stats.recordTigerCatch();
+      Music.setIntense(true);
       state.phase = "eaten";
       state.eatenTimer = 0;
       startMeal(state.player.x, state.player.y);
@@ -172,7 +167,7 @@ function updateTiger(dt) {
   } else if (t.mode === "napping") {
     if (t.t >= NAP_TIME) { t.mode = "returning"; t.t = 0; }
   } else if (t.mode === "returning") {
-    const h = room().tigerHome;
+    const h = MAZE.tigerHome;
     if (moveTiger(h.x, h.y, WALK_SPEED, dt, null)) { t.mode = "asleep"; t.t = 0; }
   }
 }
@@ -185,37 +180,35 @@ function finishEchoes() {
     if (!e.settled || e.echo.settledFired) continue;
     e.echo.settledFired = true;
     const free = t.mode === "asleep" || ((t.mode === "waking" || t.mode === "charging") && t.prey === e.echo);
-    if (free) startMeal(e.x, e.y);
+    if (free && !e.echo.eaten) startMeal(e.x, e.y);
   }
 }
 
-function updateGate(dt) {
-  const r = room();
-  if (!r.plate) return;
-  const near = (a, reach) => Math.hypot(a.x - r.plate.x, a.y - r.plate.y) < reach;
-  const pressed = near(state.player, r.plate.r)
-    || echo.states().some((e) => !e.settled && near(e, r.plate.r))
-    || near(state.tiger, r.plate.r + 10);
-  if (pressed !== state.pressed) { if (pressed) SFX.plateDown(); else SFX.plateUp(); }
-  state.pressed = pressed;
-  state.weight = pressed ? Math.min(GATE_RISE, state.weight + dt) : Math.max(0, state.weight - dt * 3);
-  const open = pressed && state.weight >= GATE_RISE;
-  if (open !== state.gateOpen) { state.gateOpen = open; SFX.gateMove(open); }
+function updateGates(dt) {
+  const echoes = liveEchoes();
+  for (const pl of MAZE.plates) {
+    const on = (a) => Math.hypot(a.x - pl.x, a.y - pl.y) < pl.r;
+    const pressed = on(state.player) || echoes.some(on) || Math.hypot(state.tiger.x - pl.x, state.tiger.y - pl.y) < pl.r + 10;
+    if (pressed !== !!state.pressed[pl.id]) { if (pressed) SFX.plateDown(); else SFX.plateUp(); }
+    state.pressed[pl.id] = pressed;
+  }
+  for (const g of MAZE.gates) {
+    const pressed = state.pressed[g.plate];
+    const w = state.weight[g.id] || 0;
+    state.weight[g.id] = pressed ? Math.min(GATE_RISE, w + dt) : Math.max(0, w - dt * 3);
+    const open = pressed && state.weight[g.id] >= GATE_RISE;
+    if (open !== !!state.open[g.id]) { state.open[g.id] = open; SFX.gateMove(open); }
+  }
 }
 
 function checkExit() {
-  const r = room();
-  if (Math.hypot(state.player.x - r.exit.x, state.player.y - r.exit.y) > MAZE.objectiveR) return;
-  const i = MAZE.roomOrder.indexOf(state.roomId);
-  if (i + 1 < MAZE.roomOrder.length) { SFX.winChime(); loadRoom(MAZE.roomOrder[i + 1]); }
-  else {
-    state.phase = "won";
-    interact.setInteractUIVisible(false);
-    SFX.purr(0);
-    SFX.winChime();
-    Music.fadeOutAndStop();
-    document.getElementById("winPanel").classList.remove("hidden");
-  }
+  if (Math.hypot(state.player.x - MAZE.exit.x, state.player.y - MAZE.exit.y) > MAZE.objectiveR) return;
+  state.phase = "won";
+  interact.setInteractUIVisible(false);
+  SFX.purr(0);
+  SFX.winChime();
+  Music.fadeOutAndStop();
+  document.getElementById("winPanel").classList.remove("hidden");
 }
 
 // ============================================================================
@@ -240,7 +233,7 @@ function worldStep(dt) {
   finishEchoes();
   updateTiger(dt);
   if (state.phase !== "playing") return;
-  updateGate(dt);
+  updateGates(dt);
   checkExit();
 }
 
@@ -249,7 +242,6 @@ function update(dt) {
   const forget = interact.takeBackward();
   interact.takeForward();
   if (state.phase === "won") return;
-  state.banner = Math.max(0, state.banner - dt);
   if (forget && state.phase === "playing") { forgetEchoes(); return; }
   state.accum += dt;
   while (state.accum >= STEP - 1e-9 && state.phase !== "won") {
@@ -273,6 +265,7 @@ function drawBones() {
   ctx.lineWidth = 3;
   ctx.lineCap = "round";
   MAZE.bones.forEach(([x, y], i) => {
+    if (Sprites.bone(ctx, x, y, i * 1.9)) return;
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(i * 1.9);
@@ -284,39 +277,38 @@ function drawBones() {
 }
 
 // Plate and gate share the paw mark.
-function drawPaw(x, y, color) {
+// Roman-numeral pips tie a plate to its gate.
+function drawPips(x, y, n, color) {
   ctx.fillStyle = color;
-  ctx.beginPath(); ctx.ellipse(x, y + 3, 6, 5, 0, 0, Math.PI * 2); ctx.fill();
-  for (const [dx, dy] of [[-8, -3], [-3, -8], [3, -8], [8, -3]]) {
-    ctx.beginPath(); ctx.arc(x + dx, y + dy, 2.5, 0, Math.PI * 2); ctx.fill();
-  }
+  for (let i = 0; i < n; i++) ctx.fillRect(x + (i - (n - 1) / 2) * 7 - 1.5, y - 6, 3, 12);
 }
 
-function drawPlateAndGate() {
-  const r = room();
-  if (!r.plate) return;
-  const rise = state.gateOpen ? 1 : state.weight / GATE_RISE;
+function drawPlatesAndGates() {
   ctx.save();
-  ctx.fillStyle = "#23263a";
-  ctx.strokeStyle = state.pressed ? "rgba(255,190,110,0.8)" : "#4a4e63";
-  ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.arc(r.plate.x, r.plate.y, r.plate.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  drawPaw(r.plate.x, r.plate.y, "#a89c82");
-  const x0 = r.gate.x - CORRIDOR_W / 2;
-  ctx.fillStyle = "#4a443a";
-  ctx.fillRect(x0 - 6, r.gate.y, 6, GATE_GAP);
-  ctx.fillRect(x0 + CORRIDOR_W, r.gate.y, 6, GATE_GAP);
-  const h = GATE_GAP * (1 - rise);
-  if (h > 0.5) {
-    ctx.fillStyle = "#17171d";
-    ctx.fillRect(x0, r.gate.y, CORRIDOR_W, h);
-    ctx.strokeStyle = "#6a6256";
-    for (let bx = x0 + 6; bx <= x0 + CORRIDOR_W - 6; bx += 12) {
-      ctx.beginPath(); ctx.moveTo(bx, r.gate.y); ctx.lineTo(bx, r.gate.y + h); ctx.stroke();
-    }
+  for (const pl of MAZE.plates) {
+    ctx.fillStyle = "#23263a";
+    ctx.strokeStyle = state.pressed[pl.id] ? "rgba(255,190,110,0.8)" : "#4a4e63";
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(pl.x, pl.y, pl.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    Sprites.plate(ctx, pl.x, pl.y, pl.r, state.pressed[pl.id], state.pressed[pl.id] && "rgba(255,190,110,0.8)");
+    drawPips(pl.x, pl.y, pl.n, "#a89c82");
   }
-  drawPaw(x0 - 24, r.gate.y + 10, state.gateOpen ? "#ffd9a0" : "#a89c82");
+  for (const g of MAZE.gates) {
+    const rise = state.open[g.id] ? 1 : (state.weight[g.id] || 0) / GATE_RISE;
+    const x0 = g.x - CORRIDOR_W / 2;
+    ctx.fillStyle = FLOOR_LIT;
+    ctx.fillRect(x0, g.y, CORRIDOR_W, GATE_GAP);
+    Sprites.gate(ctx, g.x, g.y + GATE_GAP, rise);
+    drawPips(x0 - 24, g.y + 10, MAZE.plates.find((pl) => pl.id === g.plate).n, state.open[g.id] ? "#ffd9a0" : "#a89c82");
+  }
   ctx.restore();
+}
+
+// A gate is in front of anyone standing above it.
+function drawGateFronts() {
+  for (const g of MAZE.gates) {
+    if (state.player.y < g.y + GATE_GAP) Sprites.gate(ctx, g.x, g.y + GATE_GAP, state.open[g.id] ? 1 : (state.weight[g.id] || 0) / GATE_RISE);
+  }
 }
 
 function isSleeping(t) {
@@ -353,7 +345,7 @@ function drawEcho(e) {
 }
 
 function drawEchoes() {
-  for (const e of echo.states()) if (!e.settled) drawEcho(e); // a finished echo has been eaten
+  for (const e of liveEchoes()) drawEcho(e);
 }
 
 function drawPlayer() {
@@ -368,8 +360,7 @@ function drawPlayer() {
 // Above the fog: a mote per echo, and the tiger's eyes whenever it is awake.
 function drawThroughFog() {
   ctx.save();
-  for (const e of echo.states()) {
-    if (e.settled) continue;
+  for (const e of liveEchoes()) {
     const g = ctx.createRadialGradient(e.x, e.y, 0, e.x, e.y, 14);
     g.addColorStop(0, `rgba(${ECHO_RGB},0.4)`);
     g.addColorStop(1, `rgba(${ECHO_RGB},0)`);
@@ -427,12 +418,6 @@ function drawHud() {
   ctx.beginPath(); ctx.arc(cx + 18, y - 4, 4, 0, Math.PI * 2); ctx.fill();
   ctx.fillRect(cx + 16, y, 4, 9);
   ctx.beginPath(); ctx.moveTo(cx + 8, y + 9); ctx.lineTo(cx + 28, y - 9); ctx.stroke();
-  if (state.banner > 0) {
-    ctx.globalAlpha = 1;
-    ctx.font = "italic 20px Georgia, serif";
-    ctx.fillStyle = `rgba(230,220,200,${Math.min(0.8, state.banner)})`;
-    ctx.fillText(room().title, 140, 70);
-  }
   ctx.restore();
 }
 
@@ -441,10 +426,11 @@ function render() {
     Engine.drawFloors(ctx, currentFloorList(), { litColor: FLOOR_LIT });
     drawBones();
     Engine.drawTorches(ctx, MAZE.torches, { color: TORCH_COLOR });
-    drawPlateAndGate();
-    Engine.drawOrb(ctx, room().exit, MAZE.objectiveR, { color: MAZE.orbHaloColor, glow: true });
+    drawPlatesAndGates();
+    Engine.drawOrb(ctx, MAZE.exit, MAZE.objectiveR, { color: MAZE.orbHaloColor, glow: true });
     drawEchoes();
     drawPlayer();
+    drawGateFronts();
     drawTiger();
   }, { torches: MAZE.torches });
   drawThroughFog();
@@ -452,9 +438,9 @@ function render() {
 }
 
 Tiger.preload();
-loadRoom(state.roomId);
+respawn();
 
 // `?dev` -- inspection hooks only; nothing here is part of the game.
-if (/[?&]dev\b/.test(location.search)) window.__echoDebug = { state, echo, loadRoom };
+if (/[?&]dev\b/.test(location.search)) window.__echoDebug = { state, echo, forgetEchoes };
 
 Engine.startLoop(update, render);

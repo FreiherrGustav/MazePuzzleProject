@@ -1,52 +1,47 @@
 "use strict";
 
-// ============================================================================
-// Constants
-// ============================================================================
-
 const CANVAS_W = 900, CANVAS_H = 650;
 const PLAYER_R = MAZE.playerR;
 const MAX_SPEED = 230;
 const FOG_RADIUS = 130;
-
 const FLOOR_LIT = "#2c3049";
 const TORCH_COLOR = { r: 255, g: 140, b: 60 };
-
-const END_DURATION = 1.4;  // the anvil gag
-const IMPACT_AT = 0.75;    // seconds into it that the anvil lands
-const DROP_TIME = 0.25;    // how long the anvil is visibly falling
-const MIN_LIFE = 0.5;      // ignore E this early, so a double press can't replace an echo with a blank one
-const BANNER_TIME = 3;
-const GATE_PITCH = { g1: 0.8, g2: 1.1, g3: 1.5, gA: 0.6 }; // each gate has its own voice
-
 const ECHO_RGB = "150,190,255";
-const HELD_BY_PLAYER = "255,190,110";
 
-// ============================================================================
-// State
-// ============================================================================
+// The world advances in fixed steps, so a replayed life meets exactly the same
+// tiger whatever the frame rate is.
+const STEP = 1 / 60;
+
+const WAKE_TIME = 1.1;   // from being disturbed to the charge: long enough to choose where to be caught
+const EYES_OPEN = 0.6;   // ...of which this much is still spent sound asleep
+const CHARGE_SPEED = MAX_SPEED * 1.4;
+const WALK_SPEED = 110;
+const EAT_TIME = 2.5;
+const NAP_TIME = 4;
+const TIGER_R = 22;
+const CATCH_DIST = (TIGER_R + PLAYER_R) * 0.8;
+const GATE_RISE = 0.6;   // seconds of steady weight to lift the gate
+const EATEN_TIME = 1.6;
+const BANNER_TIME = 3;
 
 const echo = Echo.create({ maxEchoes: 1 });
 
 const state = {
-  phase: "playing", // playing -> ending -> playing ; playing -> won
-  roomId: "porter",
+  phase: "playing", // playing -> eaten -> playing ; playing -> won
+  roomId: "meal",
   player: { x: MAZE.start.x, y: MAZE.start.y },
-  endTimer: 0,
+  tiger: null,      // { x, y, mode, t, prey, facing, runPhase, r }
+  weight: 0,        // 0..GATE_RISE
+  gateOpen: false,
+  pressed: false,
+  eatenTimer: 0,
   banner: 0,
-  pressed: {},       // plate id -> { player:bool, echo:bool }
-  open: {},          // gate id -> bool
-  holdLeft: {},      // slow gate id -> seconds before it lands
-  refused: 0,        // HUD shake after E where no anvil hangs
-  landed: false,     // has the current anvil hit yet
-  tick: 0,           // ratchet timer
-  now: 0,            // wall clock for purely cosmetic animation
+  accum: 0,
+  now: 0,
 };
 
 function room() { return MAZE.rooms[state.roomId]; }
 
-// Entering a room is a checkpoint: its echoes start empty and every later
-// life begins here.
 function loadRoom(id) {
   state.roomId = id;
   state.banner = BANNER_TIME;
@@ -55,32 +50,21 @@ function loadRoom(id) {
   respawn();
 }
 
+// A new life resets the whole world: tiger asleep at home, gate down.
 function respawn() {
+  // counted while the phase still says how the life ended
+  if (state.phase === "eaten") { Music.noteDeath(); Music.setIntense(false); }
   state.player.x = MAZE.start.x;
   state.player.y = MAZE.start.y;
   state.phase = "playing";
-  state.endTimer = 0;
-  state.open = {};
-  state.holdLeft = {};
-  state.pressed = {};
+  state.weight = 0;
+  state.gateOpen = false;
+  state.pressed = false;
+  state.eatenTimer = 0;
+  state.accum = 0;
+  const h = room().tigerHome;
+  state.tiger = { x: h.x, y: h.y, mode: "asleep", t: 0, prey: null, facing: 0, runPhase: 0, r: TIGER_R };
   echo.beginLife(MAZE.start.x, MAZE.start.y);
-}
-
-function anvilHangs(p) {
-  const a = room().anvilRoom;
-  return !a || (p.x >= a.x && p.x <= a.x + a.w && p.y >= a.y && p.y <= a.y + a.h);
-}
-
-// Ending a life is a deliberate move, not a death: it is not reported to
-// Music.noteDeath(), so it never reaches the death count or the ledger.
-function endLife() {
-  if (echo.sys.lifeTime < MIN_LIFE) return;
-  if (!anvilHangs(state.player)) { state.refused = 0.5; SFX.refuse(); return; }
-  echo.commitDeath(state.player.x, state.player.y);
-  state.phase = "ending";
-  state.endTimer = 0;
-  state.landed = false;
-  SFX.whistle(IMPACT_AT);
 }
 
 function forgetEchoes() {
@@ -89,16 +73,12 @@ function forgetEchoes() {
   SFX.forget();
 }
 
-// ============================================================================
-// Input / audio — via shared Engine.
-// ============================================================================
-
 const input = Engine.initInput();
-const interact = Engine.initInteract(); // E = end this life, Q = forget all echoes
+const interact = Engine.initInteract(); // only Q is used here
 interact.setInteractUIVisible(true);
 if (document.querySelectorAll) {
   const btns = document.querySelectorAll(".interact-btn");
-  if (btns.length === 2) { btns[0].textContent = "\u21BA"; btns[1].textContent = "\u2715"; }
+  if (btns.length === 2) { btns[0].textContent = "\u21BA"; btns[1].style.display = "none"; }
 }
 
 function unlockAudio() { SFX.start(); Music.start(); Engine.initIdleVoice("../Sounds/"); }
@@ -108,52 +88,126 @@ window.addEventListener("keydown", unlockAudio, { once: true });
 Engine.wireWinButtons();
 
 // ============================================================================
-// Floors, plates and gates. A plate is held by ANY actor, the player or an
-// echo; a gate's rect is part of the floor only while its plate is held.
+// Floors, prey and the tiger
 // ============================================================================
+
+function tigerIsHome() {
+  const h = room().tigerHome;
+  return Math.hypot(state.tiger.x - h.x, state.tiger.y - h.y) < 70; // still filling the doorway
+}
 
 function currentFloorList() {
   const r = room();
-  return r.floors.concat(r.gates.filter((g) => state.open[g.id]).map(gateFloor));
+  const list = r.floors.slice();
+  if (r.mouth && !tigerIsHome()) list.push(gapFloor(r.mouth));
+  if (r.gate && state.gateOpen) list.push(gapFloor(r.gate));
+  return list;
 }
 
-function onPlate(actor, pl) { return Math.hypot(actor.x - pl.x, actor.y - pl.y) < pl.r; }
-
-function isHeld(id) {
-  const s = state.pressed[id];
-  return !!(s && (s.player || s.echo));
+function onGround(p) {
+  const g = MAZE.ground;
+  return p.x > g.x && p.x < g.x + g.w && p.y > g.y && p.y < g.y + g.h - 15;
 }
 
-function updatePlates(dt) {
-  const r = room();
-  const echoStates = echo.states();
-
-  for (const pl of r.plates) {
-    const wasHeld = isHeld(pl.id);
-    state.pressed[pl.id] = { player: onPlate(state.player, pl), echo: echoStates.some((e) => onPlate(e, pl)) };
-    const held = isHeld(pl.id);
-    if (held && !wasHeld) SFX.plateDown();
-    else if (!held && wasHeld) SFX.plateUp();
+// Echoes first, so a tie goes to the earlier self.
+function findPrey() {
+  for (const e of echo.states()) {
+    if (!e.settled && onGround(e)) return e.echo;
   }
+  return onGround(state.player) ? "player" : null;
+}
 
-  for (const g of r.gates) {
-    const weighted = g.plates.some(isHeld);
-    let open = weighted;
-    if (g.hold) {
-      state.holdLeft[g.id] = weighted ? g.hold : Math.max(0, (state.holdLeft[g.id] || 0) - dt);
-      open = state.holdLeft[g.id] > 0;
-      if (open && !weighted) { // ratchet while it creeps down
-        state.tick += dt;
-        if (state.tick >= 0.25) { state.tick = 0; SFX.ratchet(); }
-      }
+function preyPosition(prey) {
+  if (prey === "player") return state.player;
+  return echo.states().find((e) => e.echo === prey) || null;
+}
+
+function moveTiger(tx, ty, speed, dt, floors) {
+  const t = state.tiger;
+  const dx = tx - t.x, dy = ty - t.y, d = Math.hypot(dx, dy);
+  if (d < 0.5) return true;
+  const step = Math.min(d, speed * dt);
+  const res = floors ? Engine.resolveFloor(t.x + (dx / d) * step, t.y + (dy / d) * step, floors, 13)
+                     : { x: t.x + (dx / d) * step, y: t.y + (dy / d) * step };
+  t.x = res.x; t.y = res.y;
+  t.facing = Math.atan2(dy, dx);
+  t.runPhase += dt * (speed > 200 ? 14 : 7);
+  return false;
+}
+
+function startMeal(x, y) {
+  const t = state.tiger;
+  t.x = x; t.y = y;
+  t.mode = "eating";
+  t.t = 0;
+  t.prey = null;
+  SFX.chomp();
+}
+
+function updateTiger(dt) {
+  const t = state.tiger;
+  t.t += dt;
+  if (t.mode === "asleep") {
+    const prey = findPrey();
+    if (prey) {
+      t.mode = "waking"; t.t = 0; t.prey = prey;
+      if (prey === "player" && typeof Stats !== "undefined") Stats.recordTigerEncounter();
     }
-    if (open !== !!state.open[g.id]) { state.open[g.id] = open; SFX.doorMove(open, GATE_PITCH[g.id]); }
+  } else if (t.mode === "waking") {
+    const p = preyPosition(t.prey);
+    if (!p || !onGround(p)) {
+      t.mode = "asleep"; t.prey = null; // whoever it was thought better of it
+    } else {
+      t.facing = Math.atan2(p.y - t.y, p.x - t.x);
+      if (t.t >= EYES_OPEN && t.t - dt < EYES_OPEN) SFX.roar();
+      if (t.t >= WAKE_TIME) { t.mode = "charging"; t.t = 0; if (t.prey === "player") SFX.scream(); }
+    }
+  } else if (t.mode === "charging") {
+    // Once it charges there is no stepping back: it follows wherever you go.
+    const p = preyPosition(t.prey);
+    if (p) moveTiger(p.x, p.y, CHARGE_SPEED, dt, currentFloorList());
+    if (t.prey === "player" && Math.hypot(state.player.x - t.x, state.player.y - t.y) < CATCH_DIST) {
+      echo.commitDeath(state.player.x, state.player.y);
+      if (typeof Stats !== "undefined") Stats.recordTigerCatch();
+      Music.setIntense(true);
+      state.phase = "eaten";
+      state.eatenTimer = 0;
+      startMeal(state.player.x, state.player.y);
+    }
+  } else if (t.mode === "eating") {
+    if (t.t >= EAT_TIME) { t.mode = "napping"; t.t = 0; SFX.burp(); }
+  } else if (t.mode === "napping") {
+    if (t.t >= NAP_TIME) { t.mode = "returning"; t.t = 0; }
+  } else if (t.mode === "returning") {
+    const h = room().tigerHome;
+    if (moveTiger(h.x, h.y, WALK_SPEED, dt, null)) { t.mode = "asleep"; t.t = 0; }
   }
+}
 
-  // An echo reaching its end is flattened again, on schedule.
-  for (const e of echoStates) {
-    if (e.settled && !e.echo.settledFired) { e.echo.settledFired = true; e.echo.landedAt = state.now; SFX.clang(0.5); }
+// An echo's recording ends where that life was eaten, so that is where (and
+// when) the tiger eats it again -- unless it is busy with somebody else.
+function finishEchoes() {
+  const t = state.tiger;
+  for (const e of echo.states()) {
+    if (!e.settled || e.echo.settledFired) continue;
+    e.echo.settledFired = true;
+    const free = t.mode === "asleep" || ((t.mode === "waking" || t.mode === "charging") && t.prey === e.echo);
+    if (free) startMeal(e.x, e.y);
   }
+}
+
+function updateGate(dt) {
+  const r = room();
+  if (!r.plate) return;
+  const near = (a, reach) => Math.hypot(a.x - r.plate.x, a.y - r.plate.y) < reach;
+  const pressed = near(state.player, r.plate.r)
+    || echo.states().some((e) => !e.settled && near(e, r.plate.r))
+    || near(state.tiger, r.plate.r + 10);
+  if (pressed !== state.pressed) { if (pressed) SFX.plateDown(); else SFX.plateUp(); }
+  state.pressed = pressed;
+  state.weight = pressed ? Math.min(GATE_RISE, state.weight + dt) : Math.max(0, state.weight - dt * 3);
+  const open = pressed && state.weight >= GATE_RISE;
+  if (open !== state.gateOpen) { state.gateOpen = open; SFX.gateMove(open); }
 }
 
 function checkExit() {
@@ -161,51 +215,56 @@ function checkExit() {
   if (Math.hypot(state.player.x - r.exit.x, state.player.y - r.exit.y) > MAZE.objectiveR) return;
   const i = MAZE.roomOrder.indexOf(state.roomId);
   if (i + 1 < MAZE.roomOrder.length) { SFX.winChime(); loadRoom(MAZE.roomOrder[i + 1]); }
-  else triggerWin();
-}
-
-function triggerWin() {
-  state.phase = "won";
-  interact.setInteractUIVisible(false);
-  SFX.winChime();
-  Music.fadeOutAndStop();
-  document.getElementById("winPanel").classList.remove("hidden");
+  else {
+    state.phase = "won";
+    interact.setInteractUIVisible(false);
+    SFX.purr(0);
+    SFX.winChime();
+    Music.fadeOutAndStop();
+    document.getElementById("winPanel").classList.remove("hidden");
+  }
 }
 
 // ============================================================================
 // Update
 // ============================================================================
 
-function update(dt) {
-  state.now += dt;
-  const forget = interact.takeBackward();
-  const end = interact.takeForward();
-  if (state.phase === "won") return;
-  state.banner = Math.max(0, state.banner - dt);
-
-  state.refused = Math.max(0, state.refused - dt);
-  if (state.phase === "ending") {
-    state.endTimer += dt;
-    if (!state.landed && state.endTimer >= IMPACT_AT) { state.landed = true; SFX.clang(1); }
-    if (state.endTimer >= END_DURATION) respawn();
+function worldStep(dt) {
+  if (state.phase === "eaten") {
+    state.eatenTimer += dt;
+    if (state.eatenTimer >= EATEN_TIME) respawn();
     return;
   }
-  if (forget) { forgetEchoes(); return; }
-
   const useVec = input.getMoveVec();
-  const desiredX = state.player.x + useVec.x * MAX_SPEED * dt;
-  const desiredY = state.player.y + useVec.y * MAX_SPEED * dt;
-  const resolved = Engine.resolveFloor(desiredX, desiredY, currentFloorList(), PLAYER_R);
+  const resolved = Engine.resolveFloor(
+    state.player.x + useVec.x * MAX_SPEED * dt, state.player.y + useVec.y * MAX_SPEED * dt,
+    currentFloorList(), PLAYER_R);
   state.player.x = resolved.x;
   state.player.y = resolved.y;
 
-  // One shared life clock: record this frame's position, advance every echo.
   echo.record(dt, state.player.x, state.player.y);
   echo.advance(dt);
-
-  updatePlates(dt);
-  if (end) { endLife(); return; }
+  finishEchoes();
+  updateTiger(dt);
+  if (state.phase !== "playing") return;
+  updateGate(dt);
   checkExit();
+}
+
+function update(dt) {
+  state.now += dt;
+  const forget = interact.takeBackward();
+  interact.takeForward();
+  if (state.phase === "won") return;
+  state.banner = Math.max(0, state.banner - dt);
+  if (forget && state.phase === "playing") { forgetEchoes(); return; }
+  state.accum += dt;
+  while (state.accum >= STEP - 1e-9 && state.phase !== "won") {
+    state.accum -= STEP;
+    worldStep(STEP);
+  }
+  const t = state.tiger;
+  SFX.purr(isSleeping(t) ? Math.max(0, 1 - Math.hypot(t.x - state.player.x, t.y - state.player.y) / 600) : 0);
 }
 
 // ============================================================================
@@ -215,231 +274,165 @@ function update(dt) {
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
 
-function drawFloors() {
-  Engine.drawFloors(ctx, currentFloorList(), { litColor: FLOOR_LIT });
-}
-
-function drawTorches() {
-  Engine.drawTorches(ctx, MAZE.torches, { color: TORCH_COLOR });
-}
-
-// An anvil, seen side on, with its base resting at (x, y).
-function drawAnvil(x, y, scale, color) {
+function drawBones() {
   ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(scale, scale);
-  ctx.fillStyle = color || "#6f7482";
-  ctx.beginPath();
-  [[-24, -26], [16, -26], [16, -18], [7, -15], [6, -7], [13, -4], [13, 0], [-13, 0], [-13, -4], [-6, -7], [-7, -15], [-13, -18]]
-    .forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = "rgba(255,255,255,0.22)";
-  ctx.fillRect(-22, -26, 38, 2);
+  ctx.strokeStyle = ctx.fillStyle = "rgba(225,220,200,0.45)";
+  ctx.lineWidth = 3;
+  ctx.lineCap = "round";
+  MAZE.bones.forEach(([x, y], i) => {
+    if (Sprites.bone(ctx, x, y, i * 1.9)) return;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(i * 1.9);
+    ctx.beginPath(); ctx.moveTo(-8, 0); ctx.lineTo(8, 0); ctx.stroke();
+    for (const ex of [-9, 9]) for (const ey of [-3, 3]) { ctx.beginPath(); ctx.arc(ex, ey, 2.5, 0, Math.PI * 2); ctx.fill(); }
+    ctx.restore();
+  });
   ctx.restore();
 }
 
-// Marks tie a plate to its gate: roman-numeral pips, or a small anvil for n 0.
-function drawPips(x, y, n, color) {
-  if (!n) { drawAnvil(x + 1, y + 6, 0.45, color); return; }
+// Plate and gate share the paw mark.
+function drawPaw(x, y, color) {
   ctx.fillStyle = color;
-  for (let i = 0; i < n; i++) ctx.fillRect(x + (i - (n - 1) / 2) * 7 - 1.5, y - 6, 3, 12);
-}
-
-function drawPlates() {
-  for (const pl of room().plates) {
-    const s = state.pressed[pl.id] || { player: false, echo: false };
-    const held = s.player || s.echo;
-    ctx.save();
-    ctx.translate(pl.x, pl.y);
-    ctx.fillStyle = "#23263a";
-    ctx.strokeStyle = held ? `rgba(${s.echo ? ECHO_RGB : HELD_BY_PLAYER},0.8)` : "#4a4e63";
-    ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.arc(0, 0, pl.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = held ? "#15172a" : "#34384f";
-    ctx.beginPath(); ctx.arc(0, 0, pl.r - (held ? 9 : 6), 0, Math.PI * 2); ctx.fill();
-    drawPips(0, 0, pl.n, "#a89c82");
-    ctx.restore();
+  ctx.beginPath(); ctx.ellipse(x, y + 3, 6, 5, 0, 0, Math.PI * 2); ctx.fill();
+  for (const [dx, dy] of [[-8, -3], [-3, -8], [3, -8], [8, -3]]) {
+    ctx.beginPath(); ctx.arc(x + dx, y + dy, 2.5, 0, Math.PI * 2); ctx.fill();
   }
 }
 
-function drawGates() {
+function drawPlateAndGate() {
   const r = room();
-  for (const g of r.gates) {
-    const x0 = g.x - CORRIDOR_W / 2;
-    const pips = r.plates.find((pl) => pl.id === g.plates[0]).n;
-    // how far the portcullis has come down, 0..1
-    let down = state.open[g.id] ? 0 : 1;
-    if (g.hold && state.open[g.id]) down = 1 - state.holdLeft[g.id] / g.hold;
-    ctx.save();
-    ctx.fillStyle = "#4a443a";
-    ctx.fillRect(x0 - 6, g.y, 6, GATE_GAP);
-    ctx.fillRect(x0 + CORRIDOR_W, g.y, 6, GATE_GAP);
-    if (down > 0) {
-      const h = GATE_GAP * down;
-      ctx.fillStyle = state.open[g.id] ? "rgba(23,23,29,0.55)" : "#17171d";
-      ctx.fillRect(x0, g.y, CORRIDOR_W, h);
-      ctx.strokeStyle = "#6a6256";
-      ctx.lineWidth = 3;
-      for (let bx = x0 + 6; bx <= x0 + CORRIDOR_W - 6; bx += 12) {
-        ctx.beginPath(); ctx.moveTo(bx, g.y); ctx.lineTo(bx, g.y + h); ctx.stroke();
-      }
-    }
-    drawPips(x0 + CORRIDOR_W + 22, g.y + GATE_GAP / 2, pips, state.open[g.id] ? "#ffd9a0" : "#a89c82");
-    ctx.restore();
-  }
-}
-
-// The anvil waiting overhead in the anvil room, on its rope.
-function drawHangingAnvil() {
-  const a = room().anvilRoom;
-  if (!a) return;
-  const x = a.x + a.w / 2 + Math.sin(state.now * 1.3) * 3, y = a.y + 52;
+  if (!r.plate) return;
+  const rise = state.gateOpen ? 1 : state.weight / GATE_RISE;
   ctx.save();
-  ctx.strokeStyle = "#8a7a55";
-  ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(a.x + a.w / 2, a.y); ctx.lineTo(x, y - 24); ctx.stroke();
+  ctx.fillStyle = "#23263a";
+  ctx.strokeStyle = state.pressed ? "rgba(255,190,110,0.8)" : "#4a4e63";
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(r.plate.x, r.plate.y, r.plate.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  Sprites.plate(ctx, r.plate.x, r.plate.y, r.plate.r, state.pressed, state.pressed && "rgba(255,190,110,0.8)");
+  drawPaw(r.plate.x, r.plate.y, "#a89c82");
+  const x0 = r.gate.x - CORRIDOR_W / 2;
+  ctx.fillStyle = FLOOR_LIT;
+  ctx.fillRect(x0, r.gate.y, CORRIDOR_W, GATE_GAP);
+  Sprites.gate(ctx, r.gate.x, r.gate.y + GATE_GAP, rise);
+  drawPaw(x0 - 24, r.gate.y + 10, state.gateOpen ? "#ffd9a0" : "#a89c82");
   ctx.restore();
-  drawAnvil(x, y, 0.9);
 }
 
-// An echo is drawn by hand, NOT with Engine.drawPlayerFigure: that function
-// keeps one shared pose clock that assumes exactly one call per frame (the
-// player's), so calling it for echoes would corrupt the player's animation.
+// A gate is in front of anyone standing above it.
+function drawGateFronts() {
+  const r = room();
+  if (r.plate && state.player.y < r.gate.y + GATE_GAP) Sprites.gate(ctx, r.gate.x, r.gate.y + GATE_GAP, state.gateOpen ? 1 : state.weight / GATE_RISE);
+}
+
+function isSleeping(t) {
+  return t.mode === "asleep" || t.mode === "napping" || (t.mode === "waking" && t.t < EYES_OPEN);
+}
+
+function drawTiger() {
+  const t = state.tiger;
+  if (isSleeping(t) || t.mode === "waking") { Tiger.drawSleeping(ctx, t, state.now); return; }
+  const eating = t.mode === "eating";
+  Tiger.draw(ctx, { x: t.x, y: t.y, r: t.r, facing: t.facing, runPhase: t.runPhase, chasing: t.mode === "charging" || t.mode === "returning", caught: false },
+    eating ? (t.t % 0.6) / 0.6 : 0);
+}
+
 function drawEcho(e) {
-  const a = e.settled ? 0.8 : 0.9;
-  const phase = state.now * 11 + e.index * 1.7;
-  const swing = e.moving ? Math.sin(phase) * 6 : 0;
-  const bow = e.settled ? 3 : 0; // a settled echo hangs its head
+  const swing = e.moving ? Math.sin(state.now * 11) * 6 : 0;
   ctx.save();
   ctx.translate(e.x, e.y);
-  ctx.globalAlpha = a + (e.settled ? 0.05 * Math.sin(state.now * 2 + e.index) : 0);
-  ctx.strokeStyle = `rgb(${ECHO_RGB})`;
-  ctx.fillStyle = `rgb(${ECHO_RGB})`;
+  ctx.globalAlpha = 0.9;
+  ctx.strokeStyle = ctx.fillStyle = `rgb(${ECHO_RGB})`;
   ctx.shadowColor = `rgba(${ECHO_RGB},0.9)`;
   ctx.shadowBlur = 12;
   ctx.lineWidth = 2.5;
   ctx.lineCap = "round";
-  // head
-  ctx.beginPath(); ctx.arc(bow * 0.6, -17 + bow, 5, 0, Math.PI * 2); ctx.fill();
-  // body
-  ctx.beginPath(); ctx.moveTo(0, -11 + bow); ctx.lineTo(0, 4); ctx.stroke();
-  // arms
-  ctx.beginPath(); ctx.moveTo(0, -8 + bow); ctx.lineTo(-7 - swing * 0.5, 0); ctx.moveTo(0, -8 + bow); ctx.lineTo(7 + swing * 0.5, 0); ctx.stroke();
-  // legs
-  ctx.beginPath(); ctx.moveTo(0, 4); ctx.lineTo(-5 + swing, 16); ctx.moveTo(0, 4); ctx.lineTo(5 - swing, 16); ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, -17, 5, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(0, -11); ctx.lineTo(0, 4);
+  ctx.moveTo(0, -8); ctx.lineTo(-7 - swing * 0.5, 0);
+  ctx.moveTo(0, -8); ctx.lineTo(7 + swing * 0.5, 0);
+  ctx.moveTo(0, 4); ctx.lineTo(-5 + swing, 16);
+  ctx.moveTo(0, 4); ctx.lineTo(5 - swing, 16);
+  ctx.stroke();
   ctx.restore();
-}
-
-function drawExitOrb() {
-  Engine.drawOrb(ctx, room().exit, MAZE.objectiveR, { color: MAZE.orbHaloColor, glow: true });
-}
-
-// A falling anvil: its shadow, then the anvil itself. `t` is seconds until
-// impact (negative once landed), `lead` how long the shadow grows.
-function drawDrop(x, y, t, lead) {
-  const f = Math.max(0, Math.min(1, 1 - t / lead));
-  ctx.save();
-  ctx.fillStyle = `rgba(0,0,0,${0.25 + 0.4 * f})`;
-  ctx.beginPath(); ctx.ellipse(x, y + 16, 6 + 22 * f, 3 + 6 * f, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.restore();
-  if (t < DROP_TIME) {
-    const fall = Math.max(0, t / DROP_TIME);
-    drawAnvil(x, y + 18 - 170 * fall * fall, 1.1);
-  }
-  if (t < 0 && t > -0.35) { // dust
-    ctx.save();
-    ctx.fillStyle = `rgba(190,180,160,${0.6 * (1 + t / 0.35)})`;
-    for (const side of [-1, 1]) {
-      for (let i = 0; i < 3; i++) {
-        ctx.beginPath(); ctx.arc(x + side * (20 - t * 90 + i * 8), y + 16 - i * 4, 4 - i, 0, Math.PI * 2); ctx.fill();
-      }
-    }
-    ctx.restore();
-  }
 }
 
 function drawEchoes() {
-  for (const e of echo.states()) {
-    if (!e.settled) { drawEcho(e); continue; }
-    const since = state.now - (e.echo.landedAt || 0);
-    drawDrop(e.x, e.y, DROP_TIME - since, DROP_TIME);
-  }
+  for (const e of echo.states()) if (!e.settled) drawEcho(e); // a finished echo has been eaten
 }
 
-// The player, and what happens to them.
 function drawPlayer() {
   const p = state.player;
-  const ending = state.phase === "ending";
-  const left = IMPACT_AT - state.endTimer;
-  if (!ending || left > 0) {
-    ctx.save();
-    ctx.translate(p.x, p.y);
-    Engine.drawPlayerFigure(ctx, p, PLAYER_R, { color: "#eee", ringColor: "rgba(220,220,230,0.9)" });
-    ctx.restore();
-    if (ending && state.endTimer > 0.2) { // noticing
-      ctx.save();
-      ctx.fillStyle = "#ffd23f";
-      ctx.font = "bold 18px system-ui, sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText("!", p.x, p.y - 28);
-      ctx.restore();
-    }
-  }
-  if (!ending) return;
-  drawDrop(p.x, p.y, left, IMPACT_AT);
-  if (left <= 0) { // two feet, twitching
-    const kick = Math.sin(state.endTimer * 28) * 3 * Math.max(0, 1 + left * 2);
-    ctx.save();
-    ctx.strokeStyle = "#eee";
-    ctx.lineWidth = 3;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(p.x - 12, p.y + 16); ctx.lineTo(p.x - 24, p.y + 19 + kick);
-    ctx.moveTo(p.x + 12, p.y + 16); ctx.lineTo(p.x + 24, p.y + 19 - kick);
-    ctx.stroke();
-    ctx.restore();
-  }
+  if (state.phase === "eaten") { Tiger.drawEaten(ctx, p, Math.min(1, state.eatenTimer / 0.8), PLAYER_R); return; }
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  Engine.drawPlayerFigure(ctx, p, PLAYER_R, { color: "#eee", ringColor: "rgba(220,220,230,0.9)" });
+  ctx.restore();
 }
 
-// A faint mote over each echo, drawn above the fog so its schedule can be
-// followed from across the room.
-function drawEchoMotes() {
+// Above the fog: a mote per echo, and the tiger's eyes whenever it is awake.
+function drawThroughFog() {
   ctx.save();
   for (const e of echo.states()) {
+    if (e.settled) continue;
     const g = ctx.createRadialGradient(e.x, e.y, 0, e.x, e.y, 14);
     g.addColorStop(0, `rgba(${ECHO_RGB},0.4)`);
     g.addColorStop(1, `rgba(${ECHO_RGB},0)`);
     ctx.fillStyle = g;
     ctx.beginPath(); ctx.arc(e.x, e.y, 14, 0, Math.PI * 2); ctx.fill();
   }
+  const t = state.tiger;
+  if (isSleeping(t)) drawSnores(t);
+  else if (t.mode === "waking") { // lids open, still lying down
+    drawEyes(t.x + 5, t.x + 13, t.y - 3, Math.min(1, (t.t - EYES_OPEN) / 0.2));
+    ctx.fillStyle = "#ffd23f";
+    ctx.font = "bold 22px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("!", t.x, t.y - 40);
+  } else if (t.mode === "charging" || t.mode === "returning") {
+    const side = Math.cos(t.facing) < 0 ? -1 : 1;
+    drawEyes(t.x + side * 6, t.x + side * 16, t.y - 18, 1);
+  }
   ctx.restore();
 }
 
-function drawKey(x, y, letter) {
-  ctx.strokeRect(x - 11, y - 11, 22, 22);
-  ctx.fillText(letter, x, y + 5);
+function drawEyes(x1, x2, y, alpha) {
+  ctx.save();
+  ctx.fillStyle = `rgba(255,190,40,${0.9 * alpha})`;
+  ctx.shadowColor = "rgba(255,170,20,0.9)";
+  ctx.shadowBlur = 8;
+  for (const x of [x1, x2]) { ctx.beginPath(); ctx.arc(x, y, 2.5, 0, Math.PI * 2); ctx.fill(); }
+  ctx.restore();
 }
 
-// Wordless controls: E with an anvil (dim where none hangs), Q with a
-// struck-out echo.
+// Rising z's, seen even in the dark.
+function drawSnores(t) {
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#cfe0ff";
+  for (let i = 0; i < 3; i++) {
+    const phase = (state.now / 2.2 + i / 3) % 1;
+    ctx.globalAlpha = 0.6 * Math.sin(phase * Math.PI);
+    ctx.font = `bold ${Math.round(10 + phase * 8)}px system-ui, sans-serif`;
+    ctx.fillText("z", t.x + 8 + phase * 16, t.y - 26 - phase * 30);
+  }
+  ctx.restore();
+}
+
 function drawHud() {
   const y = CANVAS_H - 22, cx = CANVAS_W / 2;
-  const shake = state.refused > 0 ? Math.sin(state.refused * 60) * 4 : 0;
   ctx.save();
   ctx.textAlign = "center";
   ctx.font = "13px system-ui, sans-serif";
   ctx.lineWidth = 1.5;
-  ctx.globalAlpha = anvilHangs(state.player) ? 0.75 : 0.28;
-  ctx.strokeStyle = ctx.fillStyle = "#cfd2dd";
-  drawKey(cx - 60 + shake, y, "E");
-  drawAnvil(cx - 24 + shake, y + 9, 0.7, "#cfd2dd");
   ctx.globalAlpha = 0.45;
   ctx.strokeStyle = ctx.fillStyle = "#cfd2dd";
-  drawKey(cx + 30, y, "Q");
-  ctx.beginPath(); ctx.arc(cx + 64, y - 4, 4, 0, Math.PI * 2); ctx.fill();
-  ctx.fillRect(cx + 62, y, 4, 9);
-  ctx.beginPath(); ctx.moveTo(cx + 54, y + 9); ctx.lineTo(cx + 74, y - 9); ctx.stroke();
+  ctx.strokeRect(cx - 27, y - 11, 22, 22);
+  ctx.fillText("Q", cx - 16, y + 5);
+  ctx.beginPath(); ctx.arc(cx + 18, y - 4, 4, 0, Math.PI * 2); ctx.fill();
+  ctx.fillRect(cx + 16, y, 4, 9);
+  ctx.beginPath(); ctx.moveTo(cx + 8, y + 9); ctx.lineTo(cx + 28, y - 9); ctx.stroke();
   if (state.banner > 0) {
     ctx.globalAlpha = 1;
     ctx.font = "italic 20px Georgia, serif";
@@ -451,28 +444,24 @@ function drawHud() {
 
 function render() {
   Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, state.player, FOG_RADIUS, () => {
-    drawFloors();
-    drawTorches();
-    drawPlates();
-    drawGates();
-    drawExitOrb();
-    drawHangingAnvil();
+    Engine.drawFloors(ctx, currentFloorList(), { litColor: FLOOR_LIT });
+    drawBones();
+    Engine.drawTorches(ctx, MAZE.torches, { color: TORCH_COLOR });
+    drawPlateAndGate();
+    Engine.drawOrb(ctx, room().exit, MAZE.objectiveR, { color: MAZE.orbHaloColor, glow: true });
     drawEchoes();
     drawPlayer();
+    drawGateFronts();
+    drawTiger();
   }, { torches: MAZE.torches });
-  drawEchoMotes();
+  drawThroughFog();
   drawHud();
 }
 
-// ============================================================================
-// Boot
-// ============================================================================
-
+Tiger.preload();
 loadRoom(state.roomId);
 
 // `?dev` -- inspection hooks only; nothing here is part of the game.
-if (/[?&]dev\b/.test(location.search)) {
-  window.__echoDebug = { state, echo, loadRoom };
-}
+if (/[?&]dev\b/.test(location.search)) window.__echoDebug = { state, echo, loadRoom };
 
 Engine.startLoop(update, render);

@@ -36,7 +36,7 @@ function boot() {
       getElementById: () => fakeEl(), createElement: () => fakeEl(), addEventListener() {},
       body: { appendChild() {} }, head: { appendChild() {} }, readyState: "complete",
     },
-    location: { search: "", pathname: "/level34/index.html", href: "" },
+    location: { search: "", pathname: "/level33/index.html", href: "" },
     sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     Image: function () { this.complete = false; this.naturalWidth = 0; },
@@ -53,15 +53,16 @@ function boot() {
 
   run(read("shared/echo.js"), "echo.js");
   run(read("shared/engine-core.js"), "engine-core.js");
+  run(read("shared/sprites.js"));
 
   let vec = { x: 0, y: 0 };
   run("Engine.initInput = () => ({ getMoveVec: () => __vec() }); Engine.initIdleVoice = () => {}; Engine.playFallScream = () => {}; Engine.wireWinButtons = () => {};", "patch");
   sandbox.__vec = () => vec;
-  run(read("level34/maze-data.js"), "maze-data.js");
-  run(read("level34/audio.js"), "audio.js");
+  run(read("level33/maze-data.js"), "maze-data.js");
+  run(read("level33/audio.js"), "audio.js");
   // SFX needs no AudioContext in the harness: replace with a logger.
   run("SFX_LOG = []; const __real = SFX; for (const k of Object.keys(__real)) { const f = __real[k]; __real[k] = (...a) => { if (k !== 'setCreak') SFX_LOG.push(k); }; }", "sfxpatch");
-  run(read("level34/game.js"), "game.js");
+  run(read("level33/game.js"), "game.js");
 
   const api = {
     setVec(x, y) { vec = { x, y }; },

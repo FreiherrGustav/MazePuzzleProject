@@ -1,4 +1,4 @@
-// Sounds for level 36 (The Feeding): the tiger's recordings plus a few synth
+// Sounds for level 36 (The Errand): the tiger's recordings plus a few synth
 // cues for the plate, the gate and forgetting.
 "use strict";
 

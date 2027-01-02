@@ -1,4 +1,5 @@
-// Sprites -- the anvil, the stone gate and the four lock signs. Opt in with "sprites" in
+// Sprites -- the art of the echo trials: anvil, iron gate, lock signs, plates,
+// bells, floor damage, ladder and bones. Opt in with "sprites" in
 // tools/levels.json. Each draw returns false until its image has loaded, so a
 // level keeps its line-drawn version as a fallback.
 "use strict";
@@ -24,23 +25,69 @@ const Sprites = (() => {
     return true;
   }
 
-  // `x` is the middle of the gateway, `y` the ground the iron rests on, and
-  // `rise` runs from 0 (down) to 1 (raised).
-  function gate(ctx, x, y, rise) {
+  // Moves a value towards its target at `rate` units a second, so that gates
+  // slide and swords swing instead of jumping.
+  const eased = {};
+  function ease(key, target, rate) {
+    const now = performance.now() / 1000;
+    const e = eased[key] || (eased[key] = { v: target, t: now });
+    const step = Math.min(0.05, now - e.t) * rate;
+    e.v += Math.max(-step, Math.min(step, target - e.v));
+    e.t = now;
+    return e.v;
+  }
+
+  // `x` is the middle of the gateway, `y` the ground the iron rests on, `rise`
+  // runs from 0 (down) to 1 (raised) and `width` is the corridor's.
+  function gate(ctx, x, y, rise, width = 70) {
     if (!ready(postImg) || !ready(barsImg)) return false;
-    const w = BARS.w * S, h = BARS.h * S, left = x - w / 2, top = y - h;
+    const w = width, h = BARS.h * S, left = x - w / 2, top = y - h;
+    const at = ease("gate" + x + "," + y, rise, 2.4);
     ctx.save();
     ctx.imageSmoothingEnabled = false;
     ctx.save();
     ctx.beginPath();
     ctx.rect(left, top, w, h);
     ctx.clip();
-    ctx.drawImage(barsImg, left, top - rise * (BARS.h - PEEK) * S, w, h);
+    ctx.drawImage(barsImg, left, top - at * (BARS.h - PEEK) * S, w, h);
     ctx.restore();
     for (const px of [left - POST.w * S, left + w]) ctx.drawImage(postImg, px, y - POST.h * S + 2, POST.w * S, POST.h * S);
     ctx.restore();
     return true;
   }
+
+  const art = Object.fromEntries(["plate", "plate-down", "crack", "hole", "ladder", "bone", "bell"].map((n) => [n, load(n)]));
+
+  // Centred on (x,y), `w` by `h`, turned by `angle`.
+  function stamp(ctx, name, x, y, w, h, angle) {
+    const img = art[name];
+    if (!ready(img)) return false;
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.translate(x, y);
+    if (angle) ctx.rotate(angle);
+    ctx.drawImage(img, -w / 2, -h / 2, w, h);
+    ctx.restore();
+    return true;
+  }
+
+  // A pressure plate of radius `r`; `ring` is the colour of whoever holds it.
+  function plate(ctx, x, y, r, down, ring) {
+    if (!stamp(ctx, down ? "plate-down" : "plate", x, y, 2 * r + 4, 2 * r + 4)) return false;
+    if (ring) {
+      ctx.save();
+      ctx.strokeStyle = ring;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(x, y, r + 1, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
+    return true;
+  }
+  const crack = (ctx, x, y) => stamp(ctx, "crack", x, y, 80, 80);
+  const hole = (ctx, x, y, r) => stamp(ctx, "hole", x, y, 2.4 * r, 2.4 * r);
+  const ladder = (ctx, x, y) => stamp(ctx, "ladder", x, y - 8, 32, 72);
+  const bone = (ctx, x, y, angle) => stamp(ctx, "bone", x, y, 26, 16, angle);
+  const bell = (ctx, x, y, angle) => stamp(ctx, "bell", x, y, 36, 40, angle);
 
   // The dial's sun, moon, water and mountain: white line art, tinted to suit.
   const SIGN_NAMES = ["sun", "moon", "water", "mountain"];
@@ -66,5 +113,5 @@ const Sprites = (() => {
     return true;
   }
 
-  return { anvil, gate, sign };
+  return { anvil, gate, sign, ease, plate, crack, hole, ladder, bone, bell };
 })();

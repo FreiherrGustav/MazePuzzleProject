@@ -995,14 +995,9 @@ const Engine = (() => {
   // level -> "../levels.html" (loops back to the hub instead of a dead
   // link). LAST_LEVEL is the one number that has to be bumped by hand
   // whenever a new level is appended at the end of the sequence.
-  //
-  // level33 exists on disk (a work-in-progress level, directly playable via
-  // its own URL) but is deliberately NOT part of this chain and not listed
-  // in levels.html -- LAST_LEVEL stays 32 so level32's own Next Level
-  // button loops back to the hub instead of surfacing the hidden level.
   // ==========================================================================
 
-  const LAST_LEVEL = 32;
+  const LAST_LEVEL = 40;
 
   // At the end of every chapter except the first, "Next Trial" returns to
   // the opening sequence's own room (root index.html) instead of going
@@ -1147,7 +1142,7 @@ try {
       fired = true;
       const levelNum = Stats.currentLevelNumber();
       const flawless = Stats.recordLevelWin(levelNum);
-      if (typeof LorePassages !== "undefined" && LorePassages.isChapterEnd(levelNum)) { // chapter ends + the level-33 verdict
+      if (typeof LorePassages !== "undefined" && LorePassages.isChapterEnd(levelNum)) { // chapter ends + the final verdict
         LorePassages.show(levelNum, Stats.getSnapshot(), flawless);
       }
     });

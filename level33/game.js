@@ -13,187 +13,59 @@ const FLOOR_LIT = "#2c3049";
 const TORCH_COLOR = { r: 255, g: 140, b: 60 };
 
 const FALL_DURATION = 1.1;
-const PULSE_DURATION = 0.7; // room 3's lever->statue travel time, same as the original single-room version
+// Standing on a sacrificial plate this long drops the floor. The progress
+// ring and rising drone are the fair warning: stepping off in time is safe.
+const SACRIFICE_DWELL = 1.2;
+const DWELL_DECAY = 3; // how much faster the dwell timer drains once you step off
 
-// Vertical affirm/deny axis (rooms 1-2). Idle is a visible-but-relaxed
-// tilt (not dead vertical) so it never gets confused with a firm "deny"
-// once queried; affirm is a full flip to point straight up.
-const ARM_IDLE_TILT = -0.35;
-const ARM_DENY = 0;
-const ARM_AFFIRM = Math.PI;
-
-const statueImg = new Image();
-statueImg.src = "statue.png";
-const swordImg = new Image();
-swordImg.src = "sword.png";
-const STATUE_DRAW_W = 64;
-const STATUE_BASE_Y = 36;
-const SWORD_CROP_TOP_Y = 178;
-const SWORD_SCALE_BOOST = 1.5;
-
-// ============================================================================
-// Room 1 — self, verified. One statue, one fixed nature rolled once: is
-// this room's single door (the only path there is) actually reported
-// truthfully? Ground truth is always "yes, this is correct" (it's the
-// only door), so `answer` reduces to `room1Truthful` directly.
-// ============================================================================
-const room1Truthful = Math.random() < 0.5;
-
-// ============================================================================
-// Room 2 — self vs other, contrast. Two statues, opposite natures (one
-// true, one false, which is which rolled once), and a real correct door.
-//
-// Self+Door on statue X reports X's own opinion, filtered by X's own
-// nature: natureX ? (door===correct) : !(door===correct). Since natureA
-// and natureB are always opposite, Self+SAME-door on both statues always
-// produces opposite answers regardless of what the correct door actually
-// is — provably contradictory, not solvable from Self alone no matter
-// how many times or which door it's tried on.
-//
-// Other+Door on statue X reports what Y (the OTHER statue) would say,
-// filtered through X's OWN nature — the classic riddle's indirection.
-// Working through both cases (X truthful/Y lying, X lying/Y truthful)
-// always lands on !(door===correct): Other is a guaranteed, invertible
-// liar regardless of which statue answers or which door is asked about.
-// ============================================================================
-const room2NatureA = Math.random() < 0.5;
-const room2NatureB = !room2NatureA;
-const room2CorrectDoor = Math.random() < 0.5 ? "A" : "B";
-
-function room2Opinion(nature, door) {
-  const truth = door === room2CorrectDoor;
-  return nature ? truth : !truth;
-}
-function room2Query(statueKey, who, door) {
-  const nature = statueKey === "A" ? room2NatureA : room2NatureB;
-  if (who === "self") return room2Opinion(nature, door);
-  const otherNature = statueKey === "A" ? room2NatureB : room2NatureA;
-  const otherOpinion = room2Opinion(otherNature, door);
-  return nature ? otherOpinion : !otherOpinion;
-}
-
-// ============================================================================
-// Room 3 — final chamber. The original single-room version's own wiring,
-// untouched: whichever statue answers (always the OTHER one from
-// whichever altar the query was deposited at), its arm always ends up
-// pointing at trapDoor, regardless of which statue is which — see the
-// original file's own comment block (preserved in spirit) for the full
-// classic-riddle proof. Rolled once, same as room 1/2's facts above.
-// ============================================================================
-const correctDoor = Math.random() < 0.5 ? "A" : "B";
-const trapDoor = correctDoor === "A" ? "B" : "A";
-
-function otherOf(door) { return door === "A" ? "B" : "A"; }
-
-const ESCAPE_ORB = { x: MAZE.doorX[correctDoor], y: MAZE.orbY };
-
-function buildPulsePath(from, to) {
-  const room = MAZE.rooms.room3;
-  const leverFrom = room.altars[from];
-  const leverTo = room.altars[to];
-  const statueTo = room.statues[to];
-  return [
-    { x: leverFrom.x, y: leverFrom.y },
-    { x: leverFrom.x, y: MAZE.pipeDepthY },
-    { x: leverTo.x, y: MAZE.pipeDepthY },
-    { x: statueTo.x, y: statueTo.y },
-  ];
-}
-
-function pathLength(path) {
-  let len = 0;
-  for (let i = 1; i < path.length; i++) len += Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
-  return len;
-}
-
-function pointAlongPath(path, t) {
-  const total = pathLength(path);
-  let target = total * Math.max(0, Math.min(1, t));
-  for (let i = 1; i < path.length; i++) {
-    const segLen = Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
-    if (target <= segLen || i === path.length - 1) {
-      const segT = segLen > 0 ? Math.min(1, target / segLen) : 0;
-      return { x: path[i - 1].x + (path[i].x - path[i - 1].x) * segT, y: path[i - 1].y + (path[i].y - path[i - 1].y) * segT };
-    }
-    target -= segLen;
-  }
-  return path[path.length - 1];
-}
+const ECHO_RGB = "150,190,255";
+const HELD_BY_PLAYER = "255,190,110";
 
 // ============================================================================
 // State
 // ============================================================================
 
+const echo = Echo.create({ maxEchoes: 1 });
+
 const state = {
-  // playing -> falling -> playing (room 3 only: wrong door or wrong commit, respawn IN room 3)
-  // playing -> won (room 3's correct door)
-  phase: "playing",
+  phase: "playing", // playing -> falling -> playing ; playing -> won
   roomId: "room1",
   player: { x: MAZE.start.x, y: MAZE.start.y },
-
-  // What the player is currently carrying -- cleared on every room
-  // transition and on resetToStart(), since a token only ever makes
-  // sense within the room it was picked up in.
-  carriedWho: null,   // null | "self" | "other"
-  carriedDoor: null,  // null | "SOLO" | "A" | "B"
-  touchingAltar: {},
-  touchingCommit: {},
-
   fallTimer: 0,
-
-  room1: {
-    queried: false,
-    answer: null,   // null | true (affirm) | false (deny)
-    bounced: false, // the one-time harmless "no" bounce, already used this life?
-  },
-
-  // answerA/answerB persist across a retry (there's no failure state in
-  // room 2 that would need them to reset) -- same "learned knowledge
-  // sticks" convention as levels 12/13/15's button roles.
-  room2: {
-    sealedA: false, sealedB: false,
-    answerA: null, answerB: null, // null | true | false
-  },
-
-  room3: {
-    sealedA: false, sealedB: false,
-    armA: null, armB: null, // null | "A" | "B" -- which door that statue's arm names, once queried
-    pulses: [],
-    committed: null,   // null | "A" | "B" -- transient, resets on a fall retry
-    sealedDoor: null,  // null | "A" | "B" -- transient, resets on a fall retry
-  },
+  dwell: 0,          // seconds the player has stood on a lethal plate
+  pressed: {},       // plate id -> { player:bool, echo:bool }
+  doorOpen: false,
+  now: 0,            // wall clock for purely cosmetic animation
 };
 
-function transitionTo(roomId) {
-  state.roomId = roomId;
-  state.player.x = MAZE.start.x;
-  state.player.y = MAZE.start.y;
-  state.carriedWho = null;
-  state.carriedDoor = null;
-  state.touchingAltar = {};
-  state.touchingCommit = {};
+function room() { return MAZE.rooms[state.roomId]; }
+
+function loadRoom(id) {
+  state.roomId = id;
+  echo.clear();
+  echo.setMax(room().maxEchoes);
+  respawn();
 }
 
-function resetToStart() {
-  Music.noteDeath();
+function respawn() {
   state.player.x = MAZE.start.x;
   state.player.y = MAZE.start.y;
   state.phase = "playing";
   state.fallTimer = 0;
-  state.carriedWho = null;
-  state.carriedDoor = null;
-  state.touchingAltar = {};
-  state.touchingCommit = {};
-  // Room 3's commit/seal is the only transient failure state in the
-  // level -- a fresh attempt should find both doors open again. Every
-  // statue's own sealed/armed state (here and in rooms 1-2) is
-  // session-persistent and deliberately NOT touched.
-  state.room3.committed = null;
-  state.room3.sealedDoor = null;
+  state.dwell = 0;
+  state.doorOpen = false;
+  state.pressed = {};
+  echo.beginLife(MAZE.start.x, MAZE.start.y);
+  SFX.setCreak(0);
+}
+
+function resetAfterDeath() {
+  Music.noteDeath();
+  respawn();
 }
 
 // ============================================================================
-// Input — via shared Engine.
+// Input / audio — via shared Engine.
 // ============================================================================
 
 const input = Engine.initInput();
@@ -205,19 +77,16 @@ window.addEventListener("keydown", unlockAudio, { once: true });
 Engine.wireWinButtons();
 
 // ============================================================================
-// Floors — current room's rects, minus room 3's sealed door once committed.
+// Floors — the door's branch is only part of the floor union while open
+// (absent from the union = solid wall, same convention as level 15's
+// Invisible Door and level 33's sealed portcullis).
 // ============================================================================
 
 function currentFloorList() {
-  const room = MAZE.rooms[state.roomId];
-  const sealedFloorKey = state.roomId === "room3" && state.room3.sealedDoor
-    ? (state.room3.sealedDoor === "A" ? "doorA" : "doorB")
-    : null;
+  const r = room();
   const list = [];
-  for (const key in room.floors) {
-    if (key === sealedFloorKey) continue;
-    list.push(room.floors[key]);
-  }
+  for (const key in r.floors) list.push(r.floors[key]);
+  if (state.doorOpen) list.push(r.doorFloor);
   return list;
 }
 
@@ -228,182 +97,77 @@ function currentFloorList() {
 function triggerFall() {
   state.phase = "falling";
   state.fallTimer = 0;
+  SFX.setCreak(0);
   SFX.fallWhistle();
   Engine.playFallScream();
 }
 
 function triggerWin() {
   state.phase = "won";
+  SFX.setCreak(0);
   SFX.winChime();
   Music.fadeOutAndStop();
   document.getElementById("winPanel").classList.remove("hidden");
 }
 
 // ============================================================================
-// Statues -- solid obstacles in every room.
+// Plates — held by ANY actor: the player or any echo. This is the whole
+// interface between the Echo module and the level: a plate just asks "is
+// someone standing here", and an echo is someone.
 // ============================================================================
 
-function resolveStatueObstacles(x, y, room) {
-  for (const key in room.statues) {
-    const s = room.statues[key];
-    const dx = x - s.x, dy = y - s.y;
-    const dist = Math.hypot(dx, dy);
-    const minDist = MAZE.statueCollideR + PLAYER_R;
-    if (dist < minDist) {
-      if (dist < 0.01) { x = s.x; y = s.y - minDist; }
-      else { const push = minDist / dist; x = s.x + dx * push; y = s.y + dy * push; }
+function updatePlates(dt) {
+  const r = room();
+  const echoStates = echo.states();
+  let dwelling = false;
+
+  for (const pl of r.plates) {
+    const byPlayer = Math.hypot(state.player.x - pl.x, state.player.y - pl.y) < pl.r;
+    let byEcho = false;
+    for (const e of echoStates) {
+      if (Math.hypot(e.x - pl.x, e.y - pl.y) < pl.r) { byEcho = true; break; }
     }
+    const was = state.pressed[pl.id];
+    const wasHeld = !!(was && (was.player || was.echo));
+    state.pressed[pl.id] = { player: byPlayer, echo: byEcho };
+    const nowHeld = byPlayer || byEcho;
+    if (nowHeld && !wasHeld) SFX.plateDown();
+    else if (!nowHeld && wasHeld) SFX.plateUp();
+    if (pl.lethal && byPlayer) dwelling = true;
   }
-  return { x, y };
-}
 
-// ============================================================================
-// Token pickups -- idempotent, no edge-triggering needed (just "you're now
-// carrying this").
-// ============================================================================
-
-function checkTokenPickups() {
-  const room = MAZE.rooms[state.roomId];
-  for (const key in room.whoTokens) {
-    const t = room.whoTokens[key];
-    if (Math.hypot(state.player.x - t.x, state.player.y - t.y) < t.r && state.carriedWho !== key) {
-      state.carriedWho = key;
-      SFX.pickupChime();
-    }
+  // Echoes settling: a soft bell the first time each one stops moving.
+  for (const e of echoStates) {
+    if (e.settled && !e.echo.settledFired) { e.echo.settledFired = true; SFX.echoSettle(); }
   }
-  for (const key in room.doorTokens) {
-    const t = room.doorTokens[key];
-    if (Math.hypot(state.player.x - t.x, state.player.y - t.y) < t.r && state.carriedDoor !== key) {
-      state.carriedDoor = key;
-      SFX.pickupChime();
-    }
-  }
-}
 
-// ============================================================================
-// Altars -- deposit both tokens to fire one query. Edge-triggered per
-// altar per room so standing in the zone doesn't refire every frame.
-// ============================================================================
+  const open = r.need.every((id) => state.pressed[id] && (state.pressed[id].player || state.pressed[id].echo));
+  if (open !== state.doorOpen) { state.doorOpen = open; SFX.doorMove(open); }
 
-function fireAltar(statueKey) {
-  if (state.roomId === "room1") {
-    if (state.room1.queried) { SFX.leverJammed(); return; }
-    state.room1.queried = true;
-    state.room1.answer = room1Truthful;
-    SFX.armSwing(state.room1.answer);
-  } else if (state.roomId === "room2") {
-    const sealedKey = statueKey === "A" ? "sealedA" : "sealedB";
-    const answerKey = statueKey === "A" ? "answerA" : "answerB";
-    if (state.room2[sealedKey]) { SFX.leverJammed(); return; }
-    state.room2[sealedKey] = true;
-    const answer = room2Query(statueKey, state.carriedWho, state.carriedDoor);
-    state.room2[answerKey] = answer;
-    SFX.armSwing(answer);
-  } else if (state.roomId === "room3") {
-    if (state.carriedWho !== "other") { SFX.leverJammed(); return; } // must ask what the OTHER would say
-    const sealedKey = statueKey === "A" ? "sealedA" : "sealedB";
-    if (state.room3[sealedKey]) { SFX.leverJammed(); return; }
-    state.room3[sealedKey] = true;
-    SFX.leverPull();
-    const other = otherOf(statueKey);
-    state.room3.pulses.push({ to: other, path: buildPulsePath(statueKey, other), progress: 0 });
-  }
-}
+  if (dwelling) state.dwell += dt;
+  else state.dwell = Math.max(0, state.dwell - dt * DWELL_DECAY);
+  SFX.setCreak(Math.min(1, state.dwell / SACRIFICE_DWELL));
 
-function checkAltars() {
-  const room = MAZE.rooms[state.roomId];
-  for (const key in room.altars) {
-    const a = room.altars[key];
-    const touching = Math.hypot(state.player.x - a.x, state.player.y - a.y) < a.r;
-    if (touching && !state.touchingAltar[key] && state.carriedWho && state.carriedDoor) {
-      fireAltar(key);
-    }
-    state.touchingAltar[key] = touching;
+  if (dwelling && state.dwell >= SACRIFICE_DWELL) {
+    // The sacrifice: this life's recording becomes an echo, then the floor
+    // gives way. The echo is committed at the exact death position.
+    echo.commitDeath(state.player.x, state.player.y);
+    triggerFall();
   }
 }
 
 // ============================================================================
-// Room 3 -- pulse travel + commit levers.
+// Room exit — only possible through the door's branch, which only exists
+// while the door is open.
 // ============================================================================
 
-function updateRoom3Pulses(dt) {
-  for (let i = state.room3.pulses.length - 1; i >= 0; i--) {
-    const p = state.room3.pulses[i];
-    p.progress += dt / PULSE_DURATION;
-    if (p.progress >= 1) {
-      if (p.to === "A") state.room3.armA = trapDoor; else state.room3.armB = trapDoor;
-      SFX.armSwing();
-      state.room3.pulses.splice(i, 1);
-    }
-  }
-}
-
-function commitTo(door) {
-  if (state.room3.committed) { SFX.leverJammed(); return; }
-  state.room3.committed = door;
-  state.room3.sealedDoor = otherOf(door);
-  SFX.commitClunk();
-  SFX.sealClang();
-  if (door !== correctDoor) { triggerFall(); return; }
-}
-
-function checkCommitLevers() {
-  const room = MAZE.rooms.room3;
-  for (const key in room.commitLevers) {
-    const c = room.commitLevers[key];
-    const touching = Math.hypot(state.player.x - c.x, state.player.y - c.y) < c.r;
-    if (touching && !state.touchingCommit[key]) commitTo(key);
-    state.touchingCommit[key] = touching;
-  }
-}
-
-// ============================================================================
-// Room exits.
-// ============================================================================
-
-function checkRoomExit() {
+function checkExit() {
   const p = state.player;
-
-  if (state.roomId === "room1") {
-    const doorX = MAZE.doorX.SOLO;
-    if (Math.abs(p.x - doorX) < 35 && p.y <= MAZE.orbY) {
-      if (state.room1.queried && state.room1.answer === false && !state.room1.bounced) {
-        state.room1.bounced = true;
-        SFX.bounceThud();
-        p.y = MAZE.orbY + 40; // gentle knockback south, not a reset -- harmless, reversible
-        return;
-      }
-      transitionTo("room2");
-    }
-    return;
-  }
-
-  if (state.roomId === "room2") {
-    for (const key of ["A", "B"]) {
-      const doorX = MAZE.doorX[key];
-      if (Math.abs(p.x - doorX) < 35 && p.y <= MAZE.orbY) {
-        if (key === room2CorrectDoor) { transitionTo("room3"); return; }
-        SFX.bounceThud();
-        p.x = MAZE.start.x; p.y = MAZE.start.y; // recoverable -- back to room 2's own spawn, no fail state
-        return;
-      }
-    }
-    return;
-  }
-
-  if (state.roomId === "room3") {
-    // Fallback: wandering straight into trapDoor's branch without ever
-    // committing still gives way, same trigger the original single-room
-    // version used.
-    const trapX = MAZE.doorX[trapDoor];
-    if (state.room3.sealedDoor !== trapDoor && Math.abs(p.x - trapX) < 35 && p.y <= MAZE.trapTriggerY) {
-      triggerFall();
-      return;
-    }
-    const correctX = MAZE.doorX[correctDoor];
-    if (Math.abs(p.x - correctX) < 35 && p.y <= MAZE.orbY) {
-      triggerWin();
-    }
+  if (!state.doorOpen) return;
+  if (Math.abs(p.x - MAZE.doorX) < 35 && p.y <= MAZE.exitY) {
+    const i = MAZE.roomOrder.indexOf(state.roomId);
+    if (i + 1 < MAZE.roomOrder.length) loadRoom(MAZE.roomOrder[i + 1]);
+    else triggerWin();
   }
 }
 
@@ -412,31 +176,30 @@ function checkRoomExit() {
 // ============================================================================
 
 function update(dt) {
+  state.now += dt;
   if (state.phase === "won") return;
 
   if (state.phase === "falling") {
     state.fallTimer += dt;
-    if (state.fallTimer >= FALL_DURATION) resetToStart();
+    if (state.fallTimer >= FALL_DURATION) resetAfterDeath();
     return;
   }
 
-  const room = MAZE.rooms[state.roomId];
   const useVec = input.getMoveVec();
   const desiredX = state.player.x + useVec.x * MAX_SPEED * dt;
   const desiredY = state.player.y + useVec.y * MAX_SPEED * dt;
   const resolved = Engine.resolveFloor(desiredX, desiredY, currentFloorList(), PLAYER_R);
-  const unstuck = resolveStatueObstacles(resolved.x, resolved.y, room);
-  state.player.x = unstuck.x; state.player.y = unstuck.y;
+  state.player.x = resolved.x;
+  state.player.y = resolved.y;
 
-  checkTokenPickups();
-  checkAltars();
-  if (state.roomId === "room3") {
-    updateRoom3Pulses(dt);
-    checkCommitLevers();
-  }
-  if (state.phase !== "playing") return; // a commit this frame may have already triggered a fall
+  // One shared life clock: record this frame's position, advance every echo.
+  echo.record(dt, state.player.x, state.player.y);
+  echo.advance(dt);
 
-  checkRoomExit();
+  updatePlates(dt);
+  if (state.phase !== "playing") return; // the sacrifice may have just fired
+
+  checkExit();
 }
 
 // ============================================================================
@@ -447,186 +210,129 @@ const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
 
 function drawFloors() {
-  const room = MAZE.rooms[state.roomId];
-  Engine.drawFloors(ctx, room.floors, { hiddenKeys: [], litColor: FLOOR_LIT });
+  const r = room();
+  const floors = {};
+  for (const key in r.floors) floors[key] = r.floors[key];
+  if (state.doorOpen) floors.door = r.doorFloor;
+  Engine.drawFloors(ctx, floors, { hiddenKeys: [], litColor: FLOOR_LIT });
 }
 
 function drawTorches() {
-  Engine.drawTorches(ctx, MAZE.torches, { color: TORCH_COLOR });
+  Engine.drawTorches(ctx, MAZE.torches.concat(MAZE.doorTorches), { color: TORCH_COLOR });
 }
 
-function drawPipe() {
-  if (state.roomId !== "room3") return;
-  const room = MAZE.rooms.room3;
+// Conduits: a dashed line from each plate to the door, lit while that plate
+// is held (warm when the player holds it, cool blue when an echo does).
+function drawConduits() {
+  const r = room();
+  const mouthX = MAZE.doorX, mouthY = r.floors.room.y + 6;
   ctx.save();
-  ctx.strokeStyle = "rgba(120,110,90,0.35)";
-  ctx.lineWidth = 6;
-  ctx.setLineDash([4, 6]);
-  ctx.beginPath();
-  ctx.moveTo(room.altars.A.x, room.altars.A.y);
-  ctx.lineTo(room.altars.A.x, MAZE.pipeDepthY);
-  ctx.lineTo(room.altars.B.x, MAZE.pipeDepthY);
-  ctx.lineTo(room.altars.B.x, room.altars.B.y);
-  ctx.stroke();
+  ctx.lineWidth = 3;
+  ctx.setLineDash([4, 7]);
+  for (const pl of r.plates) {
+    const s = state.pressed[pl.id] || { player: false, echo: false };
+    const lit = s.player || s.echo;
+    ctx.strokeStyle = lit ? `rgba(${s.echo ? ECHO_RGB : HELD_BY_PLAYER},0.75)` : "rgba(120,110,90,0.3)";
+    ctx.beginPath();
+    ctx.moveTo(pl.x, pl.y);
+    ctx.lineTo(pl.x, mouthY + 28);
+    ctx.lineTo(mouthX, mouthY + 28);
+    ctx.lineTo(mouthX, mouthY);
+    ctx.stroke();
+  }
   ctx.setLineDash([]);
   ctx.restore();
 }
 
-function drawPulses() {
-  if (state.roomId !== "room3") return;
-  for (const p of state.room3.pulses) {
-    const pos = pointAlongPath(p.path, p.progress);
+function drawPlates() {
+  const r = room();
+  for (const pl of r.plates) {
+    const s = state.pressed[pl.id] || { player: false, echo: false };
+    const held = s.player || s.echo;
     ctx.save();
-    ctx.fillStyle = "rgba(255,220,140,0.95)";
-    ctx.shadowColor = "rgba(255,200,100,0.9)";
-    ctx.shadowBlur = 12;
-    ctx.beginPath(); ctx.arc(pos.x, pos.y, 6, 0, Math.PI * 2); ctx.fill();
+    ctx.translate(pl.x, pl.y);
+    // base
+    ctx.fillStyle = "#23263a";
+    ctx.strokeStyle = "#4a4e63";
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(0, 0, pl.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // inset slab -- sinks (darker, smaller) when held
+    ctx.fillStyle = held ? "#15172a" : "#34384f";
+    ctx.beginPath(); ctx.arc(0, 0, pl.r - (held ? 9 : 6), 0, Math.PI * 2); ctx.fill();
+    Sprites.plate(ctx, 0, 0, pl.r, held, held && `rgba(${s.echo ? ECHO_RGB : HELD_BY_PLAYER},0.8)`);
+    if (held) {
+      ctx.strokeStyle = `rgba(${s.echo ? ECHO_RGB : HELD_BY_PLAYER},0.55)`;
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(0, 0, pl.r - 4, 0, Math.PI * 2); ctx.stroke();
+    }
+    // sacrifice warning: a red ring that closes as the dwell timer climbs
+    if (pl.lethal && s.player && state.dwell > 0) {
+      const f = Math.min(1, state.dwell / SACRIFICE_DWELL);
+      ctx.strokeStyle = `rgba(210,70,60,${0.35 + 0.6 * f})`;
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(0, 0, pl.r + 5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * f); ctx.stroke();
+    }
     ctx.restore();
   }
 }
 
-function drawAltars() {
-  const room = MAZE.rooms[state.roomId];
+function drawDoor() {
+  const r = room();
+  const x0 = MAZE.doorX - 35, w = 70;
+  const y = r.floors.room.y - 2;
   ctx.save();
-  ctx.strokeStyle = "rgba(200,180,120,0.55)";
-  ctx.lineWidth = 3;
-  for (const key in room.altars) {
-    const a = room.altars[key];
-    ctx.beginPath(); ctx.arc(a.x, a.y, a.r, 0, Math.PI * 2); ctx.stroke();
+  if (state.doorOpen) {
+    // light spilling out of the opened branch
+    const g = ctx.createLinearGradient(0, y, 0, y - 90);
+    g.addColorStop(0, "rgba(160,190,255,0.22)");
+    g.addColorStop(1, "rgba(160,190,255,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(x0, y - 90, w, 90);
+  }
+  ctx.fillStyle = FLOOR_LIT;
+  if (!state.doorOpen) ctx.fillRect(x0, y - 2, w, 20);
+  if (!Sprites.gate(ctx, MAZE.doorX, y + 18, state.doorOpen ? 1 : 0) && !state.doorOpen) {
+    ctx.fillStyle = "#6a6256";
+    ctx.fillRect(x0, y - 2, w, 20);
   }
   ctx.restore();
 }
 
-function drawTokens() {
-  const room = MAZE.rooms[state.roomId];
+// An echo is drawn by hand, NOT with Engine.drawPlayerFigure: that function
+// keeps one shared pose clock that assumes exactly one call per frame (the
+// player's), so calling it for echoes would corrupt the player's animation.
+function drawEcho(e) {
+  const a = e.settled ? 0.55 : 0.75;
+  const phase = state.now * 11 + e.index * 1.7;
+  const swing = e.moving ? Math.sin(phase) * 6 : 0;
+  const bow = e.settled ? 3 : 0; // a settled echo hangs its head
   ctx.save();
-  for (const key in room.whoTokens) {
-    const t = room.whoTokens[key];
-    if (state.carriedWho === key) continue; // picked up -- not on the floor anymore
-    ctx.fillStyle = key === "self" ? "#e8e6da" : "#e0b24a";
-    ctx.strokeStyle = "rgba(0,0,0,0.4)";
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(t.x, t.y, 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  }
-  for (const key in room.doorTokens) {
-    const t = room.doorTokens[key];
-    if (state.carriedDoor === key) continue;
-    ctx.fillStyle = "#5a7fa0";
-    ctx.strokeStyle = "rgba(0,0,0,0.4)";
-    ctx.lineWidth = 2;
-    ctx.fillRect(t.x - 8, t.y - 8, 16, 16);
-    ctx.strokeRect(t.x - 8, t.y - 8, 16, 16);
-  }
+  ctx.translate(e.x, e.y);
+  ctx.globalAlpha = a + (e.settled ? 0.05 * Math.sin(state.now * 2 + e.index) : 0);
+  ctx.strokeStyle = `rgb(${ECHO_RGB})`;
+  ctx.fillStyle = `rgb(${ECHO_RGB})`;
+  ctx.shadowColor = `rgba(${ECHO_RGB},0.9)`;
+  ctx.shadowBlur = 12;
+  ctx.lineWidth = 2.5;
+  ctx.lineCap = "round";
+  // head
+  ctx.beginPath(); ctx.arc(bow * 0.6, -17 + bow, 5, 0, Math.PI * 2); ctx.fill();
+  // body
+  ctx.beginPath(); ctx.moveTo(0, -11 + bow); ctx.lineTo(0, 4); ctx.stroke();
+  // arms
+  ctx.beginPath(); ctx.moveTo(0, -8 + bow); ctx.lineTo(-7 - swing * 0.5, 0); ctx.moveTo(0, -8 + bow); ctx.lineTo(7 + swing * 0.5, 0); ctx.stroke();
+  // legs
+  ctx.beginPath(); ctx.moveTo(0, 4); ctx.lineTo(-5 + swing, 16); ctx.moveTo(0, 4); ctx.lineTo(5 - swing, 16); ctx.stroke();
   ctx.restore();
 }
 
-function drawCommitLevers() {
-  if (state.roomId !== "room3") return;
-  const room = MAZE.rooms.room3;
-  for (const key in room.commitLevers) {
-    const c = room.commitLevers[key];
-    const pulled = state.room3.committed === key;
-    ctx.save();
-    ctx.translate(c.x, c.y);
-    ctx.fillStyle = "#3a3d4d";
-    ctx.strokeStyle = "#20222c";
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(0, 0, 12, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.strokeStyle = pulled ? "#7a5a44" : "#c9b98a";
-    ctx.lineWidth = 4;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    if (pulled) ctx.lineTo(10, 8); else ctx.lineTo(0, -16);
-    ctx.stroke();
-    ctx.restore();
-  }
+function drawExitOrb() {
+  if (!state.doorOpen) return;
+  Engine.drawOrb(ctx, { x: MAZE.doorX, y: MAZE.exitY }, MAZE.objectiveR, { color: MAZE.orbHaloColor, glow: true });
 }
 
-// Carried-token indicator -- small icons hovering just above the player,
-// same footprint as the shared idle-voice speech-bubble icon.
-function drawCarriedIndicator() {
-  if (!state.carriedWho && !state.carriedDoor) return;
-  const p = state.player;
-  let ix = p.x - 10;
-  ctx.save();
-  if (state.carriedWho) {
-    ctx.fillStyle = state.carriedWho === "self" ? "#e8e6da" : "#e0b24a";
-    ctx.strokeStyle = "rgba(0,0,0,0.5)";
-    ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.arc(ix, p.y - 28, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ix += 16;
-  }
-  if (state.carriedDoor) {
-    ctx.fillStyle = "#5a7fa0";
-    ctx.strokeStyle = "rgba(0,0,0,0.5)";
-    ctx.lineWidth = 1.5;
-    ctx.fillRect(ix - 5, p.y - 34, 10, 10);
-    ctx.strokeRect(ix - 5, p.y - 34, 10, 10);
-  }
-  ctx.restore();
-}
-
-function drawStatue(statue, mode, value) {
-  ctx.save();
-  ctx.translate(statue.x, statue.y);
-
-  let drawH = 0;
-  if (statueImg.complete && statueImg.naturalWidth) {
-    drawH = STATUE_DRAW_W * (statueImg.naturalHeight / statueImg.naturalWidth);
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(statueImg, -STATUE_DRAW_W / 2, STATUE_BASE_Y - drawH, STATUE_DRAW_W, drawH);
-  } else {
-    ctx.fillStyle = "#5a5f70";
-    ctx.fillRect(-16, -8, 32, 38);
-  }
-
-  // Two angle modes share the same sprite/pivot: "vertical" (rooms 1-2,
-  // self-report — idle tilt / straight down for deny / straight up for
-  // affirm) and "horizontal" (room 3, unchanged from the original
-  // single-room version — door A always left, door B always right, keyed
-  // off the door's own identity rather than relative position so there's
-  // no degenerate case to default an arbitrary side for).
-  let angle;
-  if (mode === "vertical") {
-    angle = value === null ? ARM_IDLE_TILT : value ? ARM_AFFIRM : ARM_DENY;
-  } else {
-    angle = 0;
-    if (value === "A") angle = Math.PI / 2;
-    else if (value === "B") angle = -Math.PI / 2;
-  }
-
-  if (statueImg.complete && statueImg.naturalWidth && swordImg.complete && swordImg.naturalWidth) {
-    const scale = (STATUE_DRAW_W / statueImg.naturalWidth) * SWORD_SCALE_BOOST;
-    const swordW = swordImg.naturalWidth * scale;
-    const swordH = swordImg.naturalHeight * scale;
-    const pivotY = STATUE_BASE_Y - drawH + SWORD_CROP_TOP_Y * (STATUE_DRAW_W / statueImg.naturalWidth);
-    ctx.save();
-    ctx.translate(0, pivotY);
-    ctx.rotate(angle);
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(swordImg, -swordW / 2, 0, swordW, swordH);
-    ctx.restore();
-  }
-  ctx.restore();
-}
-
-function drawStatues() {
-  const room = MAZE.rooms[state.roomId];
-  if (state.roomId === "room1") {
-    drawStatue(room.statues.SOLO, "vertical", state.room1.queried ? state.room1.answer : null);
-  } else if (state.roomId === "room2") {
-    drawStatue(room.statues.A, "vertical", state.room2.answerA);
-    drawStatue(room.statues.B, "vertical", state.room2.answerB);
-  } else if (state.roomId === "room3") {
-    drawStatue(room.statues.A, "horizontal", state.room3.armA);
-    drawStatue(room.statues.B, "horizontal", state.room3.armB);
-  }
-}
-
-function drawEscapeOrb() {
-  if (state.roomId !== "room3") return;
-  Engine.drawOrb(ctx, ESCAPE_ORB, MAZE.objectiveR, { color: MAZE.orbHaloColor, glow: true });
+function drawEchoes() {
+  for (const e of echo.states()) drawEcho(e);
 }
 
 function drawPlayer() {
@@ -664,17 +370,27 @@ function render() {
   Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, state.player, FOG_RADIUS, () => {
     drawFloors();
     drawTorches();
-    drawPipe();
-    drawAltars();
-    drawCommitLevers();
-    drawTokens();
-    drawStatues();
-    drawPulses();
-    drawEscapeOrb();
+    drawConduits();
+    drawPlates();
+    drawDoor();
+    drawExitOrb();
+    drawEchoes();
     drawPlayer();
-    drawCarriedIndicator();
     drawFallingSequence();
-  });
+  }, { torches: MAZE.torches.concat(MAZE.doorTorches) });
+}
+
+// ============================================================================
+// Boot
+// ============================================================================
+
+echo.setMax(room().maxEchoes);
+echo.beginLife(MAZE.start.x, MAZE.start.y);
+
+// `?dev` -- inspection hooks only; nothing here is part of the game.
+if (/[?&]dev\b/.test(location.search)) {
+  window.__echoDebug = { state, echo, loadRoom };
+  window.addEventListener("keydown", (e) => { if (e.key === "r" || e.key === "R") loadRoom(state.roomId); });
 }
 
 Engine.startLoop(update, render);

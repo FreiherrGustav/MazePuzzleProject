@@ -12,11 +12,12 @@ const FOG_RADIUS = 130;
 const FLOOR_LIT = "#2c3049";
 const TORCH_COLOR = { r: 255, g: 140, b: 60 };
 
-const FALL_DURATION = 1.1;
-// Standing on a sacrificial plate this long drops the floor. The progress
-// ring and rising drone are the fair warning: stepping off in time is safe.
-const SACRIFICE_DWELL = 1.2;
-const DWELL_DECAY = 3; // how much faster the dwell timer drains once you step off
+const END_DURATION = 1.4;  // the anvil gag
+const IMPACT_AT = 0.75;    // seconds into it that the anvil lands
+const DROP_TIME = 0.25;    // how long the anvil is visibly falling
+const MIN_LIFE = 0.5;      // ignore E this early, so a double press can't replace an echo with a blank one
+const BANNER_TIME = 3;
+const GATE_PITCH = { g1: 0.8, g2: 1.1, g3: 1.5, gA: 0.6 }; // each gate has its own voice
 
 const ECHO_RGB = "150,190,255";
 const HELD_BY_PLAYER = "255,190,110";
@@ -28,20 +29,27 @@ const HELD_BY_PLAYER = "255,190,110";
 const echo = Echo.create({ maxEchoes: 1 });
 
 const state = {
-  phase: "playing", // playing -> falling -> playing ; playing -> won
-  roomId: "room1",
+  phase: "playing", // playing -> ending -> playing ; playing -> won
+  roomId: "porter",
   player: { x: MAZE.start.x, y: MAZE.start.y },
-  fallTimer: 0,
-  dwell: 0,          // seconds the player has stood on a lethal plate
+  endTimer: 0,
+  banner: 0,
   pressed: {},       // plate id -> { player:bool, echo:bool }
-  doorOpen: false,
+  open: {},          // gate id -> bool
+  holdLeft: {},      // slow gate id -> seconds before it lands
+  refused: 0,        // HUD shake after E where no anvil hangs
+  landed: false,     // has the current anvil hit yet
+  tick: 0,           // ratchet timer
   now: 0,            // wall clock for purely cosmetic animation
 };
 
 function room() { return MAZE.rooms[state.roomId]; }
 
+// Entering a room is a checkpoint: its echoes start empty and every later
+// life begins here.
 function loadRoom(id) {
   state.roomId = id;
+  state.banner = BANNER_TIME;
   echo.clear();
   echo.setMax(room().maxEchoes);
   respawn();
@@ -51,17 +59,34 @@ function respawn() {
   state.player.x = MAZE.start.x;
   state.player.y = MAZE.start.y;
   state.phase = "playing";
-  state.fallTimer = 0;
-  state.dwell = 0;
-  state.doorOpen = false;
+  state.endTimer = 0;
+  state.open = {};
+  state.holdLeft = {};
   state.pressed = {};
   echo.beginLife(MAZE.start.x, MAZE.start.y);
-  SFX.setCreak(0);
 }
 
-function resetAfterDeath() {
-  Music.noteDeath();
+function anvilHangs(p) {
+  const a = room().anvilRoom;
+  return !a || (p.x >= a.x && p.x <= a.x + a.w && p.y >= a.y && p.y <= a.y + a.h);
+}
+
+// Ending a life is a deliberate move, not a death: it is not reported to
+// Music.noteDeath(), so it never reaches the death count or the ledger.
+function endLife() {
+  if (echo.sys.lifeTime < MIN_LIFE) return;
+  if (!anvilHangs(state.player)) { state.refused = 0.5; SFX.refuse(); return; }
+  echo.commitDeath(state.player.x, state.player.y);
+  state.phase = "ending";
+  state.endTimer = 0;
+  state.landed = false;
+  SFX.whistle(IMPACT_AT);
+}
+
+function forgetEchoes() {
+  echo.clear();
   respawn();
+  SFX.forget();
 }
 
 // ============================================================================
@@ -69,6 +94,12 @@ function resetAfterDeath() {
 // ============================================================================
 
 const input = Engine.initInput();
+const interact = Engine.initInteract(); // E = end this life, Q = forget all echoes
+interact.setInteractUIVisible(true);
+if (document.querySelectorAll) {
+  const btns = document.querySelectorAll(".interact-btn");
+  if (btns.length === 2) { btns[0].textContent = "\u21BA"; btns[1].textContent = "\u2715"; }
+}
 
 function unlockAudio() { SFX.start(); Music.start(); Engine.initIdleVoice("../Sounds/"); }
 window.addEventListener("pointerdown", unlockAudio, { once: true });
@@ -77,98 +108,68 @@ window.addEventListener("keydown", unlockAudio, { once: true });
 Engine.wireWinButtons();
 
 // ============================================================================
-// Floors — the door's branch is only part of the floor union while open
-// (absent from the union = solid wall, same convention as level 15's
-// Invisible Door and level 33's sealed portcullis).
+// Floors, plates and gates. A plate is held by ANY actor, the player or an
+// echo; a gate's rect is part of the floor only while its plate is held.
 // ============================================================================
 
 function currentFloorList() {
   const r = room();
-  const list = [];
-  for (const key in r.floors) list.push(r.floors[key]);
-  if (state.doorOpen) list.push(r.doorFloor);
-  return list;
+  return r.floors.concat(r.gates.filter((g) => state.open[g.id]).map(gateFloor));
 }
 
-// ============================================================================
-// Outcomes
-// ============================================================================
+function onPlate(actor, pl) { return Math.hypot(actor.x - pl.x, actor.y - pl.y) < pl.r; }
 
-function triggerFall() {
-  state.phase = "falling";
-  state.fallTimer = 0;
-  SFX.setCreak(0);
-  SFX.fallWhistle();
-  Engine.playFallScream();
+function isHeld(id) {
+  const s = state.pressed[id];
+  return !!(s && (s.player || s.echo));
 }
-
-function triggerWin() {
-  state.phase = "won";
-  SFX.setCreak(0);
-  SFX.winChime();
-  Music.fadeOutAndStop();
-  document.getElementById("winPanel").classList.remove("hidden");
-}
-
-// ============================================================================
-// Plates — held by ANY actor: the player or any echo. This is the whole
-// interface between the Echo module and the level: a plate just asks "is
-// someone standing here", and an echo is someone.
-// ============================================================================
 
 function updatePlates(dt) {
   const r = room();
   const echoStates = echo.states();
-  let dwelling = false;
 
   for (const pl of r.plates) {
-    const byPlayer = Math.hypot(state.player.x - pl.x, state.player.y - pl.y) < pl.r;
-    let byEcho = false;
-    for (const e of echoStates) {
-      if (Math.hypot(e.x - pl.x, e.y - pl.y) < pl.r) { byEcho = true; break; }
+    const wasHeld = isHeld(pl.id);
+    state.pressed[pl.id] = { player: onPlate(state.player, pl), echo: echoStates.some((e) => onPlate(e, pl)) };
+    const held = isHeld(pl.id);
+    if (held && !wasHeld) SFX.plateDown();
+    else if (!held && wasHeld) SFX.plateUp();
+  }
+
+  for (const g of r.gates) {
+    const weighted = g.plates.some(isHeld);
+    let open = weighted;
+    if (g.hold) {
+      state.holdLeft[g.id] = weighted ? g.hold : Math.max(0, (state.holdLeft[g.id] || 0) - dt);
+      open = state.holdLeft[g.id] > 0;
+      if (open && !weighted) { // ratchet while it creeps down
+        state.tick += dt;
+        if (state.tick >= 0.25) { state.tick = 0; SFX.ratchet(); }
+      }
     }
-    const was = state.pressed[pl.id];
-    const wasHeld = !!(was && (was.player || was.echo));
-    state.pressed[pl.id] = { player: byPlayer, echo: byEcho };
-    const nowHeld = byPlayer || byEcho;
-    if (nowHeld && !wasHeld) SFX.plateDown();
-    else if (!nowHeld && wasHeld) SFX.plateUp();
-    if (pl.lethal && byPlayer) dwelling = true;
+    if (open !== !!state.open[g.id]) { state.open[g.id] = open; SFX.doorMove(open, GATE_PITCH[g.id]); }
   }
 
-  // Echoes settling: a soft bell the first time each one stops moving.
+  // An echo reaching its end is flattened again, on schedule.
   for (const e of echoStates) {
-    if (e.settled && !e.echo.settledFired) { e.echo.settledFired = true; SFX.echoSettle(); }
-  }
-
-  const open = r.need.every((id) => state.pressed[id] && (state.pressed[id].player || state.pressed[id].echo));
-  if (open !== state.doorOpen) { state.doorOpen = open; SFX.doorMove(open); }
-
-  if (dwelling) state.dwell += dt;
-  else state.dwell = Math.max(0, state.dwell - dt * DWELL_DECAY);
-  SFX.setCreak(Math.min(1, state.dwell / SACRIFICE_DWELL));
-
-  if (dwelling && state.dwell >= SACRIFICE_DWELL) {
-    // The sacrifice: this life's recording becomes an echo, then the floor
-    // gives way. The echo is committed at the exact death position.
-    echo.commitDeath(state.player.x, state.player.y);
-    triggerFall();
+    if (e.settled && !e.echo.settledFired) { e.echo.settledFired = true; e.echo.landedAt = state.now; SFX.clang(0.5); }
   }
 }
 
-// ============================================================================
-// Room exit — only possible through the door's branch, which only exists
-// while the door is open.
-// ============================================================================
-
 function checkExit() {
-  const p = state.player;
-  if (!state.doorOpen) return;
-  if (Math.abs(p.x - MAZE.doorX) < 35 && p.y <= MAZE.exitY) {
-    const i = MAZE.roomOrder.indexOf(state.roomId);
-    if (i + 1 < MAZE.roomOrder.length) loadRoom(MAZE.roomOrder[i + 1]);
-    else triggerWin();
-  }
+  const r = room();
+  if (Math.hypot(state.player.x - r.exit.x, state.player.y - r.exit.y) > MAZE.objectiveR) return;
+  const i = MAZE.roomOrder.indexOf(state.roomId);
+  if (i + 1 < MAZE.roomOrder.length) { SFX.winChime(); loadRoom(MAZE.roomOrder[i + 1]); }
+  else triggerWin();
+}
+
+function triggerWin() {
+  state.phase = "won";
+  interact.setInteractUIVisible(false);
+  SFX.winChime();
+  Music.fadeOutAndStop();
+  document.getElementById("winPanel").classList.remove("hidden");
 }
 
 // ============================================================================
@@ -177,13 +178,19 @@ function checkExit() {
 
 function update(dt) {
   state.now += dt;
+  const forget = interact.takeBackward();
+  const end = interact.takeForward();
   if (state.phase === "won") return;
+  state.banner = Math.max(0, state.banner - dt);
 
-  if (state.phase === "falling") {
-    state.fallTimer += dt;
-    if (state.fallTimer >= FALL_DURATION) resetAfterDeath();
+  state.refused = Math.max(0, state.refused - dt);
+  if (state.phase === "ending") {
+    state.endTimer += dt;
+    if (!state.landed && state.endTimer >= IMPACT_AT) { state.landed = true; SFX.clang(1); }
+    if (state.endTimer >= END_DURATION) respawn();
     return;
   }
+  if (forget) { forgetEchoes(); return; }
 
   const useVec = input.getMoveVec();
   const desiredX = state.player.x + useVec.x * MAX_SPEED * dt;
@@ -197,8 +204,7 @@ function update(dt) {
   echo.advance(dt);
 
   updatePlates(dt);
-  if (state.phase !== "playing") return; // the sacrifice may have just fired
-
+  if (end) { endLife(); return; }
   checkExit();
 }
 
@@ -210,103 +216,100 @@ const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
 
 function drawFloors() {
-  const r = room();
-  const floors = {};
-  for (const key in r.floors) floors[key] = r.floors[key];
-  if (state.doorOpen) floors.door = r.doorFloor;
-  Engine.drawFloors(ctx, floors, { hiddenKeys: [], litColor: FLOOR_LIT });
+  Engine.drawFloors(ctx, currentFloorList(), { litColor: FLOOR_LIT });
 }
 
 function drawTorches() {
-  Engine.drawTorches(ctx, MAZE.torches.concat(MAZE.doorTorches), { color: TORCH_COLOR });
+  Engine.drawTorches(ctx, MAZE.torches, { color: TORCH_COLOR });
 }
 
-// Conduits: a dashed line from each plate to the door, lit while that plate
-// is held (warm when the player holds it, cool blue when an echo does).
-function drawConduits() {
-  const r = room();
-  const mouthX = MAZE.doorX, mouthY = r.floors.room.y + 6;
+// An anvil, seen side on, with its base resting at (x, y).
+function drawAnvil(x, y, scale, color) {
+  if (!color && Sprites.anvil(ctx, x, y, scale)) return;
   ctx.save();
-  ctx.lineWidth = 3;
-  ctx.setLineDash([4, 7]);
-  for (const pl of r.plates) {
-    const s = state.pressed[pl.id] || { player: false, echo: false };
-    const lit = s.player || s.echo;
-    ctx.strokeStyle = lit ? `rgba(${s.echo ? ECHO_RGB : HELD_BY_PLAYER},0.75)` : "rgba(120,110,90,0.3)";
-    ctx.beginPath();
-    ctx.moveTo(pl.x, pl.y);
-    ctx.lineTo(pl.x, mouthY + 28);
-    ctx.lineTo(mouthX, mouthY + 28);
-    ctx.lineTo(mouthX, mouthY);
-    ctx.stroke();
-  }
-  ctx.setLineDash([]);
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = color || "#6f7482";
+  ctx.beginPath();
+  [[-24, -26], [16, -26], [16, -18], [7, -15], [6, -7], [13, -4], [13, 0], [-13, 0], [-13, -4], [-6, -7], [-7, -15], [-13, -18]]
+    .forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = "rgba(255,255,255,0.22)";
+  ctx.fillRect(-22, -26, 38, 2);
   ctx.restore();
 }
 
+// Marks tie a plate to its gate: roman-numeral pips, or a small anvil for n 0.
+function drawPips(x, y, n, color) {
+  if (!n) { drawAnvil(x + 1, y + 6, 0.45, color); return; }
+  ctx.fillStyle = color;
+  for (let i = 0; i < n; i++) ctx.fillRect(x + (i - (n - 1) / 2) * 7 - 1.5, y - 6, 3, 12);
+}
+
 function drawPlates() {
-  const r = room();
-  for (const pl of r.plates) {
+  for (const pl of room().plates) {
     const s = state.pressed[pl.id] || { player: false, echo: false };
     const held = s.player || s.echo;
     ctx.save();
     ctx.translate(pl.x, pl.y);
-    // base
     ctx.fillStyle = "#23263a";
-    ctx.strokeStyle = "#4a4e63";
+    ctx.strokeStyle = held ? `rgba(${s.echo ? ECHO_RGB : HELD_BY_PLAYER},0.8)` : "#4a4e63";
     ctx.lineWidth = 3;
     ctx.beginPath(); ctx.arc(0, 0, pl.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    // inset slab -- sinks (darker, smaller) when held
     ctx.fillStyle = held ? "#15172a" : "#34384f";
     ctx.beginPath(); ctx.arc(0, 0, pl.r - (held ? 9 : 6), 0, Math.PI * 2); ctx.fill();
-    if (held) {
-      ctx.strokeStyle = `rgba(${s.echo ? ECHO_RGB : HELD_BY_PLAYER},0.55)`;
-      ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(0, 0, pl.r - 4, 0, Math.PI * 2); ctx.stroke();
-    }
-    // sacrifice warning: a red ring that closes as the dwell timer climbs
-    if (pl.lethal && s.player && state.dwell > 0) {
-      const f = Math.min(1, state.dwell / SACRIFICE_DWELL);
-      ctx.strokeStyle = `rgba(210,70,60,${0.35 + 0.6 * f})`;
-      ctx.lineWidth = 4;
-      ctx.beginPath(); ctx.arc(0, 0, pl.r + 5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * f); ctx.stroke();
-    }
+    Sprites.plate(ctx, 0, 0, pl.r, held, held && `rgba(${s.echo ? ECHO_RGB : HELD_BY_PLAYER},0.8)`);
+    drawPips(0, 0, pl.n, "#a89c82");
     ctx.restore();
   }
 }
 
-function drawDoor() {
+function drawGates() {
   const r = room();
-  const x0 = MAZE.doorX - 35, w = 70;
-  const y = r.floors.room.y - 2;
-  ctx.save();
-  if (state.doorOpen) {
-    // light spilling out of the opened branch
-    const g = ctx.createLinearGradient(0, y, 0, y - 90);
-    g.addColorStop(0, "rgba(160,190,255,0.22)");
-    g.addColorStop(1, "rgba(160,190,255,0)");
-    ctx.fillStyle = g;
-    ctx.fillRect(x0, y - 90, w, 90);
-    ctx.fillStyle = "#4a443a";
-    ctx.fillRect(x0, y - 2, w, 4); // raised portcullis lintel
-  } else {
-    ctx.fillStyle = "#17171d";
-    ctx.fillRect(x0, y - 2, w, 20);
-    ctx.strokeStyle = "#6a6256";
-    ctx.lineWidth = 3;
-    for (let bx = x0 + 6; bx <= x0 + w - 6; bx += 12) {
-      ctx.beginPath(); ctx.moveTo(bx, y - 2); ctx.lineTo(bx, y + 18); ctx.stroke();
-    }
-    ctx.beginPath(); ctx.moveTo(x0, y + 8); ctx.lineTo(x0 + w, y + 8); ctx.stroke();
+  for (const g of r.gates) {
+    const x0 = g.x - CORRIDOR_W / 2;
+    const pips = r.plates.find((pl) => pl.id === g.plates[0]).n;
+    // how far the portcullis has come down, 0..1
+    let down = state.open[g.id] ? 0 : 1;
+    if (g.hold && state.open[g.id]) down = 1 - state.holdLeft[g.id] / g.hold;
+    ctx.save();
+    ctx.fillStyle = FLOOR_LIT;
+    ctx.fillRect(x0, g.y, CORRIDOR_W, GATE_GAP);
+    Sprites.gate(ctx, g.x, g.y + GATE_GAP, 1 - down);
+    drawPips(x0 + CORRIDOR_W + 22, g.y + GATE_GAP / 2, pips, state.open[g.id] ? "#ffd9a0" : "#a89c82");
+    ctx.restore();
   }
+}
+
+// A gate is in front of anyone standing above it.
+function drawGateFronts() {
+  for (const g of room().gates) {
+    if (state.player.y >= g.y + GATE_GAP) continue;
+    let down = state.open[g.id] ? 0 : 1;
+    if (g.hold && state.open[g.id]) down = 1 - state.holdLeft[g.id] / g.hold;
+    Sprites.gate(ctx, g.x, g.y + GATE_GAP, 1 - down);
+  }
+}
+
+// The anvil waiting overhead in the anvil room, on its rope.
+function drawHangingAnvil() {
+  const a = room().anvilRoom;
+  if (!a) return;
+  const x = a.x + a.w / 2 + Math.sin(state.now * 1.3) * 3, y = a.y + 52;
+  ctx.save();
+  ctx.strokeStyle = "#8a7a55";
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(a.x + a.w / 2, a.y); ctx.lineTo(x, y - 24); ctx.stroke();
   ctx.restore();
+  drawAnvil(x, y, 0.9);
 }
 
 // An echo is drawn by hand, NOT with Engine.drawPlayerFigure: that function
 // keeps one shared pose clock that assumes exactly one call per frame (the
 // player's), so calling it for echoes would corrupt the player's animation.
 function drawEcho(e) {
-  const a = e.settled ? 0.55 : 0.75;
+  const a = e.settled ? 0.8 : 0.9;
   const phase = state.now * 11 + e.index * 1.7;
   const swing = e.moving ? Math.sin(phase) * 6 : 0;
   const bow = e.settled ? 3 : 0; // a settled echo hangs its head
@@ -331,42 +334,120 @@ function drawEcho(e) {
 }
 
 function drawExitOrb() {
-  if (!state.doorOpen) return;
-  Engine.drawOrb(ctx, { x: MAZE.doorX, y: MAZE.exitY }, MAZE.objectiveR, { color: MAZE.orbHaloColor, glow: true });
+  Engine.drawOrb(ctx, room().exit, MAZE.objectiveR, { color: MAZE.orbHaloColor, glow: true });
+}
+
+// A falling anvil: its shadow, then the anvil itself. `t` is seconds until
+// impact (negative once landed), `lead` how long the shadow grows.
+function drawDrop(x, y, t, lead) {
+  const f = Math.max(0, Math.min(1, 1 - t / lead));
+  ctx.save();
+  ctx.fillStyle = `rgba(0,0,0,${0.25 + 0.4 * f})`;
+  ctx.beginPath(); ctx.ellipse(x, y + 16, 6 + 22 * f, 3 + 6 * f, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  if (t < DROP_TIME) {
+    const fall = Math.max(0, t / DROP_TIME);
+    drawAnvil(x, y + 18 - 170 * fall * fall, 1.1);
+  }
+  if (t < 0 && t > -0.35) { // dust
+    ctx.save();
+    ctx.fillStyle = `rgba(190,180,160,${0.6 * (1 + t / 0.35)})`;
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath(); ctx.arc(x + side * (20 - t * 90 + i * 8), y + 16 - i * 4, 4 - i, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
 }
 
 function drawEchoes() {
-  for (const e of echo.states()) drawEcho(e);
+  for (const e of echo.states()) {
+    if (!e.settled) { drawEcho(e); continue; }
+    const since = state.now - (e.echo.landedAt || 0);
+    drawDrop(e.x, e.y, DROP_TIME - since, DROP_TIME);
+  }
 }
 
+// The player, and what happens to them.
 function drawPlayer() {
-  if (state.phase === "falling") return;
+  const p = state.player;
+  const ending = state.phase === "ending";
+  const left = IMPACT_AT - state.endTimer;
+  if (!ending || left > 0) {
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    Engine.drawPlayerFigure(ctx, p, PLAYER_R, { color: "#eee", ringColor: "rgba(220,220,230,0.9)" });
+    ctx.restore();
+    if (ending && state.endTimer > 0.2) { // noticing
+      ctx.save();
+      ctx.fillStyle = "#ffd23f";
+      ctx.font = "bold 18px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("!", p.x, p.y - 28);
+      ctx.restore();
+    }
+  }
+  if (!ending) return;
+  drawDrop(p.x, p.y, left, IMPACT_AT);
+  if (left <= 0) { // two feet, twitching
+    const kick = Math.sin(state.endTimer * 28) * 3 * Math.max(0, 1 + left * 2);
+    ctx.save();
+    ctx.strokeStyle = "#eee";
+    ctx.lineWidth = 3;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(p.x - 12, p.y + 16); ctx.lineTo(p.x - 24, p.y + 19 + kick);
+    ctx.moveTo(p.x + 12, p.y + 16); ctx.lineTo(p.x + 24, p.y + 19 - kick);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+// A faint mote over each echo, drawn above the fog so its schedule can be
+// followed from across the room.
+function drawEchoMotes() {
   ctx.save();
-  ctx.translate(state.player.x, state.player.y);
-  Engine.drawPlayerFigure(ctx, state.player, PLAYER_R, { color: "#eee", ringColor: "rgba(220,220,230,0.9)" });
+  for (const e of echo.states()) {
+    const g = ctx.createRadialGradient(e.x, e.y, 0, e.x, e.y, 14);
+    g.addColorStop(0, `rgba(${ECHO_RGB},0.4)`);
+    g.addColorStop(1, `rgba(${ECHO_RGB},0)`);
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(e.x, e.y, 14, 0, Math.PI * 2); ctx.fill();
+  }
   ctx.restore();
 }
 
-// Comic "floor gives way" sequence -- same shape as every other trap-door
-// level, self-contained (not built on engine-core's shared pose clock).
-function drawFallingSequence() {
-  if (state.phase !== "falling") return;
-  const progress = Math.min(1, state.fallTimer / FALL_DURATION);
-  const p = state.player;
-  const holeR = PLAYER_R * (1.5 + progress * 3);
-  ctx.save();
-  ctx.globalAlpha = Math.min(1, progress * 2.5);
-  ctx.fillStyle = "#000";
-  ctx.beginPath(); ctx.arc(p.x, p.y, holeR, 0, Math.PI * 2); ctx.fill();
-  ctx.restore();
+function drawKey(x, y, letter) {
+  ctx.strokeRect(x - 11, y - 11, 22, 22);
+  ctx.fillText(letter, x, y + 5);
+}
 
-  const shrink = Math.max(0.02, 1 - progress);
+// Wordless controls: E with an anvil (dim where none hangs), Q with a
+// struck-out echo.
+function drawHud() {
+  const y = CANVAS_H - 22, cx = CANVAS_W / 2;
+  const shake = state.refused > 0 ? Math.sin(state.refused * 60) * 4 : 0;
   ctx.save();
-  ctx.translate(p.x, p.y);
-  ctx.rotate(progress * 10);
-  ctx.scale(shrink, shrink);
-  ctx.globalAlpha = Math.max(0, 1 - progress * 1.2);
-  Engine.drawPlayerFigure(ctx, { x: 0, y: 0 }, PLAYER_R, { color: "#eee", ringColor: "rgba(220,220,230,0.9)" });
+  ctx.textAlign = "center";
+  ctx.font = "13px system-ui, sans-serif";
+  ctx.lineWidth = 1.5;
+  ctx.globalAlpha = anvilHangs(state.player) ? 0.75 : 0.28;
+  ctx.strokeStyle = ctx.fillStyle = "#cfd2dd";
+  drawKey(cx - 60 + shake, y, "E");
+  drawAnvil(cx - 24 + shake, y + 9, 0.7, "#cfd2dd");
+  ctx.globalAlpha = 0.45;
+  ctx.strokeStyle = ctx.fillStyle = "#cfd2dd";
+  drawKey(cx + 30, y, "Q");
+  ctx.beginPath(); ctx.arc(cx + 64, y - 4, 4, 0, Math.PI * 2); ctx.fill();
+  ctx.fillRect(cx + 62, y, 4, 9);
+  ctx.beginPath(); ctx.moveTo(cx + 54, y + 9); ctx.lineTo(cx + 74, y - 9); ctx.stroke();
+  if (state.banner > 0) {
+    ctx.globalAlpha = 1;
+    ctx.font = "italic 20px Georgia, serif";
+    ctx.fillStyle = `rgba(230,220,200,${Math.min(0.8, state.banner)})`;
+    ctx.fillText(room().title, 140, 70);
+  }
   ctx.restore();
 }
 
@@ -374,27 +455,27 @@ function render() {
   Engine.renderWithFog(ctx, CANVAS_W, CANVAS_H, state.player, FOG_RADIUS, () => {
     drawFloors();
     drawTorches();
-    drawConduits();
     drawPlates();
-    drawDoor();
+    drawGates();
     drawExitOrb();
+    drawHangingAnvil();
     drawEchoes();
     drawPlayer();
-    drawFallingSequence();
-  }, { torches: MAZE.torches.concat(MAZE.doorTorches) });
+    drawGateFronts();
+  }, { torches: MAZE.torches });
+  drawEchoMotes();
+  drawHud();
 }
 
 // ============================================================================
 // Boot
 // ============================================================================
 
-echo.setMax(room().maxEchoes);
-echo.beginLife(MAZE.start.x, MAZE.start.y);
+loadRoom(state.roomId);
 
 // `?dev` -- inspection hooks only; nothing here is part of the game.
 if (/[?&]dev\b/.test(location.search)) {
   window.__echoDebug = { state, echo, loadRoom };
-  window.addEventListener("keydown", (e) => { if (e.key === "r" || e.key === "R") loadRoom(state.roomId); });
 }
 
 Engine.startLoop(update, render);

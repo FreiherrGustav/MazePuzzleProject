@@ -1,6 +1,6 @@
 "use strict";
-// Level 40 in a Node vm: real engine, echo, tiger art and level code with a
-// stubbed DOM. Spoils the puzzle.  node tools/echo40-harness.js .
+// Level 40 in a Node vm: real engine, echo and level code with a stubbed DOM.
+// Spoils the puzzle.  node tools/echo40-harness.js .
 const vm = require("node:vm");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -34,7 +34,7 @@ function boot() {
   const keys = {};
   sandbox.__take = (k) => { const v = !!keys[k]; keys[k] = false; return v; };
   run("Engine.initInput = () => ({ getMoveVec: () => __vec() }); Engine.initIdleVoice = () => {}; Engine.wireWinButtons = () => {}; Engine.initInteract = () => ({ takeBackward: () => __take('q'), takeForward: () => __take('e'), setInteractUIVisible() {} });");
-  run(read("shared/tiger-trap.js"));
+  run(read("shared/sprites.js"));
   run(read("level40/maze-data.js"));
   run(read("level40/audio.js"));
   run(read("level40/game.js"));
@@ -62,102 +62,163 @@ function walkTo(g, x, y, dt) {
 }
 function wait(g, sec, dt) { g.setVec(0, 0); for (let t = 0; t < sec; t += dt) g.step(dt); }
 function until(g, expr, dt, max) { for (let t = 0; t < (max || 12) && !g.get(expr); t += dt) wait(g, dt, dt); return g.get(expr); }
-// Walk somewhere on the tiger's ground and wait to be eaten there.
-function feed(g, x, y, dt) {
-  walkTo(g, x, y, dt);
-  const eaten = until(g, "state.phase === 'eaten'", dt);
-  until(g, "state.phase === 'playing'", dt);
-  return eaten;
-}
 
 let failures = 0;
 function check(name, ok, extra) {
   if (ok) console.log("  ok   " + name);
   else { failures++; console.log("  FAIL " + name + (extra !== undefined ? "  -> " + JSON.stringify(extra) : "")); }
 }
-const room = (g) => g.get("state.roomId");
-
 const route = (g, dt, ...pts) => pts.every(([x, y]) => walkTo(g, x, y, dt));
 const phase = (g) => g.get("state.phase");
-const ask = (g, dt, spot) => { route(g, dt, spot); wait(g, 0.6, dt); };
-const LISTEN = { A: [260, 345], B: [640, 345], C: [450, 383] };
-const STONE = { A: [[200, 440], [290, 440]], B: [[610, 440], [700, 440]], C: [[375, 440], [525, 440]] };
-const MID = [450, 470], DOORS = [240, 380, 520, 660];
-const said = (g) => g.get("Object.keys(state.answers).sort().join('')");
+const px = (g) => g.get("state.player.x"), py = (g) => g.get("state.player.y");
+const life = (g) => g.get("echo.sys.lifeTime");
+// stand still until the life clock reads t
+function at(g, t, dt) { if (life(g) > t) return false; g.setVec(0, 0); while (life(g) < t) g.step(dt); return true; }
+function anvil(g, dt) { g.press("e"); wait(g, 0.05, dt); const ok = phase(g) === "crushed"; until(g, "state.phase === 'playing'", dt, 8); return ok; }
 
-function leaveEcho(g, dt, id) {
-  route(g, dt, MID, LISTEN[id]); wait(g, 0.6, dt); g.press("e"); wait(g, 0.05, dt);
-  until(g, "state.phase === 'playing'", dt, 6);
+const START = [750, 1285], FOOT = [750, 1200], BL = [300, 1200], TL = [300, 300], TM = [750, 300], TR = [1200, 300], RM = [1200, 750];
+const LATCH1 = [960, 1200], LATCH2 = [200, 900], LATCH3 = [1000, 205];
+const SBELL = [900, 1300], WBELL = [200, 750], NBELL = [750, 205], EBELL = [1300, 750];
+const LA = [500, 1300], LB = [400, 750], LC = [750, 380];
+const T = { W: 9, S: 11, E: 14, N: 17 };
+
+// Three lives. Each latches the way on, rings on cue, and leaves its weight.
+function south(g, dt, ring) {
+  route(g, dt, START, FOOT, LATCH1, [900, 1200]);
+  const ok = at(g, ring, dt);
+  route(g, dt, SBELL, [900, 1200], [500, 1200], LA);
+  return ok && anvil(g, dt);
+}
+function west(g, dt, ring) {
+  route(g, dt, FOOT, BL);
+  if (!until(g, "state.open.I", dt, 30)) return false;
+  route(g, dt, [300, 900], LATCH2, [300, 900], [300, 750]);
+  const ok = at(g, ring, dt);
+  route(g, dt, WBELL, [300, 750], LB);
+  return ok && anvil(g, dt);
+}
+function north(g, dt, ring) {
+  route(g, dt, FOOT, BL);
+  if (!until(g, "state.open.I", dt, 30)) return false;
+  route(g, dt, [300, 1040]);
+  if (!until(g, "state.open.II", dt, 30)) return false;
+  // latch the east gate, then come back for the bell
+  route(g, dt, TL, [1000, 300], LATCH3, [1000, 300], TM);
+  const ok = at(g, ring, dt);
+  route(g, dt, NBELL, TM, LC);
+  return ok && anvil(g, dt);
+}
+
+function prepare(g, dt) {
+  return { south: south(g, dt, T.S), west: west(g, dt, T.W), north: north(g, dt, T.N) };
+}
+// The living ring the third bell, in the east, then go round to the court.
+function ringEast(g, dt) {
+  route(g, dt, FOOT, BL);
+  until(g, "state.open.I", dt, 30); route(g, dt, [300, 1040]);
+  until(g, "state.open.II", dt, 30); route(g, dt, TL, [1000, 300]);
+  until(g, "state.open.III", dt, 30); route(g, dt, TR, RM);
+  at(g, T.E, dt); route(g, dt, EBELL);
+}
+function toCourt(g, dt) {
+  route(g, dt, RM, TR, TL, BL, FOOT);
+  until(g, "state.open.court", dt, 15);
+  route(g, dt, [750, 960]);
+  return py(g) < 1000;
 }
 function askAll(g, dt) {
-  for (const id of ["A", "B", "C"]) for (const spot of STONE[id]) { route(g, dt, MID); ask(g, dt, spot); }
-  until(g, "state.unlocked", dt, 10);
+  const stones = g.get("MAZE.statues.flatMap((s) => s.stones.map((t) => [t.x, t.y]))");
+  for (const [x, y] of stones) { route(g, dt, [x, y]); wait(g, 0.5, dt); }
+  return g.get("Object.keys(state.answers).length");
 }
-// For each question, an odd number of ticks means yes.
-const yes = (g, pair) => g.get(`["A","B","C"].filter((id) => state.answers[id + "${pair}"]).length`) % 2 === 1;
-const deduce = (g) => (yes(g, "left") ? (yes(g, "alternate") ? 0 : 1) : (yes(g, "alternate") ? 2 : 3));
-const go = (g, dt, door) => route(g, dt, [450, 225], [DOORS[door], 215], [DOORS[door], 90]);
-const setRoll = (g, n) => g.get(`(respawn(), state.liars = { A: ${!!(n & 1)}, B: ${!!(n & 2)}, C: ${!!(n & 4)} }, state.correct = ${n >> 3})`);
-
-for (const dt of [1 / 144, 1 / 60, 1 / 30, 0.05]) {
-  console.log(`--- all 32 rolls at ${Math.round(1 / dt)} fps ---`);
-  const g = boot();
-  for (const id of ["A", "B", "C"]) leaveEcho(g, dt, id);
-  let open = 0, right = 0;
-  const seen = [];
-  for (let n = 0; n < 32; n++) {
-    setRoll(g, n);
-    askAll(g, dt);
-    open += g.get("state.unlocked") ? 1 : 0;
-    right += deduce(g) === g.get("state.correct") ? 1 : 0;
-    seen.push({ door: n >> 3, ans: Object.fromEntries(["left", "alternate"].map((q) => [q, g.get(`["A","B","C"].map((id) => state.answers[id + "${q}"])`)])) });
-  }
-  check("the doors open every time", open === 32, open);
-  check("odd ticks mean yes, every time", right === 32, right);
-  // any two answers to a question must be equally common either way
-  const blind = ["left", "alternate"].every((q) => [[0, 1], [1, 2], [0, 2]].every(([i, j]) => {
-    const count = {};
-    for (const s of seen) {
-      const k = `${s.ans[q][i]}${s.ans[q][j]}`, truth = [[0, 1], [0, 2]][q === "left" ? 0 : 1].includes(s.door);
-      count[k] = count[k] || [0, 0]; count[k][truth ? 1 : 0]++;
+function deduce(g) {
+  return g.get(`(() => {
+    const before = {};
+    for (const s of MAZE.statues) {
+      const lies = !state.answers[s.id + "test"];
+      for (const t of s.stones.filter((t) => t.ask !== "test")) {
+        const first = state.answers[s.id + t.ask] !== lies;
+        before[t.pair[first ? 0 : 1]] = (before[t.pair[first ? 0 : 1]] || 0) + 1;
+      }
     }
-    return Object.values(count).every(([no, ya]) => no === ya);
-  }));
-  check("no two answers tell you anything", blind);
-  setRoll(g, 5); askAll(g, dt); go(g, dt, deduce(g));
-  check("the right door wins", phase(g) === "won", phase(g));
+    return MAZE.signs.slice().sort((a, b) => (before[b] || 0) - (before[a] || 0));
+  })()`);
+}
+function work(g, dt, order) {
+  for (const s of order) {
+    const p = g.get(`MAZE.lock.find((l) => l.sign === "${s}")`);
+    route(g, dt, [p.x, p.y]); wait(g, 0.6, dt);
+    if (phase(g) !== "playing") return;
+  }
+}
+const leave = (g, dt) => { route(g, dt, [750, 640], [750, 600], [750, 495]); return phase(g) === "won"; };
+const setRoll = (g, liars, order) => g.get(`(state.liars = { A: ${!!(liars & 1)}, B: ${!!(liars & 2)}, C: ${!!(liars & 4)} }, state.order = ${JSON.stringify(order)})`);
+const ORDERS = [];
+(function perm(a, rest) { if (!rest.length) ORDERS.push(a); else rest.forEach((s, i) => perm([...a, s], rest.filter((_, j) => j !== i))); })([], ["sun", "moon", "water", "mountain"]);
+
+for (const [dt, liars] of [[1 / 144, [0, 5]], [1 / 60, [1, 2, 3, 4, 6, 7]], [1 / 30, [2, 7]], [0.05, [1, 4]]]) {
+  console.log(`--- full solve at ${Math.round(1 / dt)} fps ---`);
+  const g = boot();
+  const st = prepare(g, dt);
+  check("the three echo lives work", Object.values(st).every(Boolean) && g.get("echo.sys.echoes.length") === 3, st);
+  liars.forEach((l, i) => {
+    g.get("respawn()"); setRoll(g, l, ORDERS[(l * 7 + i * 5 + 3) % 24]);
+    const s = {};
+    ringEast(g, dt);
+    s.court = toCourt(g, dt);
+    wait(g, 3, dt);
+    s.peal = g.get("state.open.court") === true;
+    s.asked = askAll(g, dt) === 9;
+    const order = deduce(g);
+    s.deduced = order.join() === g.get("state.order.join()");
+    work(g, dt, order);
+    s.solved = g.get("state.solved");
+    s.won = leave(g, dt);
+    check(`liars ${l}: peal, ask, lock, out`, Object.values(s).every(Boolean), s);
+    if (i === 0) console.log(`  that life took ${life(g).toFixed(0)}s`);
+  });
 }
 
 console.log("--- what must not work ---");
 const dt = 1 / 60;
 {
   const g = boot();
-  for (const id of ["A", "B", "C"]) leaveEcho(g, dt, id);
-  for (const spot of [STONE.A[0], STONE.A[1], STONE.B[0], STONE.B[1], STONE.C[0]]) { route(g, dt, MID); ask(g, dt, spot); }
-  check("five answers of six leave the doors shut", !g.get("state.unlocked"), said(g));
+  route(g, dt, FOOT, BL, [300, 900]);
+  check("the west is shut without the first latch", py(g) > 1000, py(g));
+  route(g, dt, BL, FOOT, [750, 960]);
+  check("the court is shut without the peal", py(g) > 1090, py(g));
+}
+{
+  // ring the first bell at once, and the west cannot get in ahead of it
+  const g = boot();
+  south(g, dt, 0);
+  west(g, dt, T.W);
+  north(g, dt, T.N);
+  g.get("respawn()"); ringEast(g, dt); wait(g, 6, dt);
+  check("echoes made to ring in the order they were made never open the court", !g.get("state.open.court"));
+}
+for (const [name, key, v] of [["the south echo a little late", "S", 16], ["the north echo far too late", "N", 26]]) {
+  const g = boot(), keep = T[key];
+  T[key] = v; prepare(g, dt); T[key] = keep;
+  g.get("respawn()"); ringEast(g, dt); wait(g, 20, dt);
+  check(`${name} breaks the peal`, !g.get("state.open.court"));
 }
 {
   const g = boot();
-  for (const id of ["A", "B", "C"]) for (const spot of STONE[id]) ask(g, dt, spot);
-  check("alone, no statue ever speaks", said(g) === "", said(g));
-  route(g, dt, [380, 225], [380, 90]);
-  check("a barred doorway cannot be walked", g.get("state.player.y") > 190);
+  prepare(g, dt);
+  g.get("respawn()"); ringEast(g, dt); toCourt(g, dt); askAll(g, dt);
+  const right = deduce(g);
+  work(g, dt, [right[1], right[0], right[2], right[3]]);
+  check("a wrong order at the lock is a fall", phase(g) === "falling", phase(g));
+  until(g, "state.phase === 'playing'", dt, 8);
+  check("and all three echoes remain", g.get("echo.sys.echoes.length") === 3);
 }
 {
   const g = boot();
-  leaveEcho(g, dt, "B"); leaveEcho(g, dt, "C");
-  askAll(g, dt);
-  check("two standing echoes leave the third statue silent", said(g) === "AalternateAleftBalternateBleft" && !g.get("state.unlocked"), said(g));
-}
-{
-  const g = boot();
-  for (const id of ["A", "B", "C"]) leaveEcho(g, dt, id);
-  askAll(g, dt);
-  go(g, dt, (g.get("state.correct") + 1) % 4);
-  check("the wrong door drops you", phase(g) === "falling", phase(g));
-  until(g, "state.phase === 'playing'", dt, 6);
-  check("a fall keeps all three echoes", g.get("echo.sys.echoes.length") === 3);
-  check("and clears every answer", said(g) === "" && !g.get("state.unlocked"));
+  prepare(g, dt);
+  g.get("echo.sys.echoes[0].samples.length && echo.sys.echoes.splice(0, 1); respawn()");
+  route(g, dt, FOOT, BL, [300, 900]);
+  check("without the first life nothing further round opens for the living", py(g) > 1000, py(g));
 }
 
 console.log(failures === 0 ? "\nALL CHECKS PASSED" : `\n${failures} CHECK(S) FAILED`);

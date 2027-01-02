@@ -177,81 +177,62 @@
    ]
   },
   "33": {
-   "title": "Trial XXXIII — Ask the Other Statue"
+   "title": "Trial XXXIII — The Chamber of Echoes",
+   "modules": [
+    "echo",
+    "sprites"
+   ]
   },
   "34": {
-   "title": "Trial XXXIV — The Chamber of Echoes",
+   "title": "Trial XXXIV — The Porter's Relay",
    "modules": [
-    "echo"
+    "echo",
+    "sprites"
    ]
   },
   "35": {
-   "title": "Trial XXXV — The Porter's Relay",
+   "title": "Trial XXXV — The Feeding",
    "modules": [
-    "echo"
+    "tiger-trap",
+    "echo",
+    "sprites"
    ]
   },
   "36": {
-   "title": "Trial XXXVI — The Feeding",
+   "title": "Trial XXXVI — The Errand",
    "modules": [
-      "tiger-trap",
-      "echo"
+    "tiger-trap",
+    "echo",
+    "sprites"
    ]
   },
   "37": {
-   "title": "Trial XXXVII — The Errand",
+   "title": "Trial XXXVII — The Deep",
    "modules": [
-      "tiger-trap",
-      "echo"
+    "tiger-trap",
+    "echo",
+    "sprites"
    ]
   },
   "38": {
-   "title": "Trial XXXVIII — The Deep",
+   "title": "Trial XXXVIII — The Four Paths",
    "modules": [
-      "tiger-trap",
-      "echo",
-      "sprites"
+    "echo",
+    "sprites"
    ]
   },
   "39": {
-   "title": "Trial XXXIX — The Two Witnesses",
+   "title": "Trial XXXIX — The Doubtful Witnesses",
    "modules": [
-      "echo"
+    "echo",
+    "sprites"
    ]
   },
   "40": {
-   "title": "Trial XL — The Ring",
+   "title": "Trial XL — The Bell Cloister",
    "modules": [
-      "echo"
-   ]
-  },
-  "41": {
-   "title": "Trial XLI — The Four Paths",
-   "modules": [
-      "echo",
-      "sprites"
-   ]
-  },
-  "42": {
-   "title": "Trial XLII — The Doubtful Witnesses",
-   "modules": [
-      "echo",
-      "sprites"
-   ]
-  },
-  "43": {
-   "title": "Trial XLIII — The Deep Court",
-   "modules": [
-      "tiger-trap",
-      "echo",
-      "sprites"
-   ]
-  },
-  "44": {
-   "title": "Trial XLIV — The Bell Cloister",
-   "modules": [
-      "echo",
-      "sprites"
+    "echo",
+    "sprites"
    ]
   }
  },
